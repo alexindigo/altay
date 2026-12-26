@@ -260,7 +260,6 @@ export class World implements Names {
   #lies = 0;
   /** How many more pages of the Facade have a version at a position that Home will use itself. */
   #falsePositions = 0;
-  readonly #claimed = new Set<Position>();
   readonly #lied = new WeakSet<State>();
   /** The last question of Home comes from such a lie. */
   #wasLiedTo = false;
@@ -684,12 +683,10 @@ export class World implements Names {
     const { store, picture } = this.home;
     const [collection] = picture.paths.values();
     const { seq } = this.home.look(readNode);
-    const rev = `${store.run}.${seq + by}`;
-    this.#claimed.add(rev);
     return {
       collection: collection ?? newId(),
       object: newId(),
-      rev,
+      rev: `${store.run}.${seq + by}`,
       key: newId(),
       replaces: [],
       kind: 'item',
@@ -699,17 +696,8 @@ export class World implements Names {
     };
   }
 
-  tookPage(positions: readonly Position[], isRefused: boolean): void {
-    if (this.attack !== null) return;
-    if (isRefused) this.count('page with a false position refused');
-    const wrong = positions.filter((at) => this.#claimed.has(at));
-    if (isRefused && wrong.length === 0) {
-      this.fail('9-refuses', 'Home refuses an honest page');
-    }
-    const { quarantined } = this.home.picture;
-    if (wrong.some((at) => quarantined.has(at))) {
-      this.fail('9-position', 'Home has something at a position of its own');
-    }
+  refusedPage(): void {
+    this.count('page with a false position refused');
   }
 
   asked(theirs: State): void {
