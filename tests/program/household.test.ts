@@ -15,6 +15,7 @@ import {
   shownBy,
   until,
 } from './household.ts';
+import type { Browser } from '../admin/web.ts';
 import { Phone } from './phones.ts';
 import { event, type Home } from './setup.ts';
 
@@ -332,5 +333,96 @@ Deno.test('after a break-in everything that the server had is replaced at once',
       ca.revoked.some(({ certificate }) => certificate === ready),
       false,
     );
+  });
+});
+
+Deno.test('a restore does not undo deletions that the Facade knows, except in the way of the guide', async () => {
+  await using house = new Household();
+  const { home: folder } = house;
+  const file = `${folder.dir}/backup.sqlite`;
+  await house.startFacade();
+  let phone: Phone;
+  let extra: string;
+  const names = async (browser: Browser) =>
+    (await browser.call('GET /collections')).map(({ name }) => name).sort();
+  await folder.run(async (home) => {
+    const browser = await setUp(home);
+    await pair(browser, house.pairingCode());
+    const [person] = await browser.call('GET /people');
+    const added = await browser.call('POST /collections', {
+      body: {
+        name: 'Choir',
+        color: '#2f7d6b',
+        owner: person.id,
+        contents: 'events',
+      },
+    });
+    extra = added.id;
+    const login = await addDevice(browser);
+    const near = house.near(home);
+    phone = new Phone(login, await calendarOf(near, login));
+    await phone.save(near, 'a.ics', event('a', 'One'));
+    await phone.save(near, 'b.ics', event('b', 'Two'));
+    await pairedAgain(home);
+    await backUp(folder.data, file);
+    await phone.remove(near, 'a.ics');
+    await phone.remove(near, 'b.ics');
+    await browser.call('DELETE /collections/:id', { path: [extra] });
+    await pairedAgain(home);
+  });
+  const restored = async (home: Home) => {
+    const browser = browserAt(home);
+    await browser.signIn('anna', PASSWORD);
+    return browser;
+  };
+  const seen = async (node: Parameters<Phone['refresh']>[0]) => {
+    phone.items.clear();
+    await phone.refresh(node);
+    return phone.titles();
+  };
+
+  restore(folder.data, file);
+  await folder.run(async (home) => {
+    const browser = await restored(home);
+    await until(async () => {
+      const state = await browser.call('GET /recovery');
+      return state.state === 'review' && !state.waiting;
+    }, 'everything from the Facade');
+    assertEquals(await seen(house.near(home)), {});
+    assert(!(await names(browser)).includes('Choir'));
+    // One event comes back from its history, on both.
+    const { items } = await browser.call('GET /history');
+    const item = items.find(({ title }) => title === 'One')!;
+    const { versions } = await browser.call('GET /items/:item', {
+      path: [item.id],
+    });
+    const before = versions.find(({ content }) => content !== null)!;
+    await browser.call('POST /items/:item/restore', {
+      path: [item.id],
+      body: {
+        version: before.id,
+        seen: versions.filter(({ state }) =>
+          state === 'shown' || state === 'competing'
+        ).map(({ id }) => id),
+      },
+    });
+    assertEquals(Object.values(await seen(house.near(home))), ['One']);
+  });
+
+  await house.stopFacade();
+  forgetHome(house.facadeData);
+  restore(folder.data, file, Date.now() + 60_000);
+  await house.startFacade();
+  await folder.run(async (home) => {
+    const browser = await restored(home);
+    await browser.call('DELETE /server', { body: { exposed: false } });
+    await pair(browser, house.pairingCode());
+    const all = { 'a.ics': 'One', 'b.ics': 'Two' };
+    assertEquals(await seen(house.near(home)), all);
+    assert((await names(browser)).includes('Choir'));
+    await until(async () => {
+      const titles = await seen(house.away).catch(() => null);
+      return JSON.stringify(titles) === JSON.stringify(all);
+    }, 'the same at the new Facade');
   });
 });

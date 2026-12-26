@@ -337,6 +337,24 @@ from after the backup are not in it, so a device that you had removed since then
 is back. With a Facade, Home gets back the calendars and contacts that crossed,
 but not edits that were listed as not applied after the backup.
 
+### Get back what was deleted
+
+Without a Facade, a restore brings back everything that is in the backup. With a
+Facade it does not bring back what was deleted since then: the Facade still
+knows the deletions and sends them again.
+
+- **One event, task or contact** needs no restore. Open its history in the pages
+  of Home, under **Conflicts and history**, and restore the version from before.
+- **A whole calendar, or many events**, need the backup and a Facade that has
+  forgotten its Home. What only the Facade has is lost then, and so is every
+  change since the backup:
+
+  1. End the pairing on the Facade with `altay unpair --yes`, as in section 6.
+  2. Restore the backup at home, as above.
+  3. In the pages of Home, remove the public server. The backup still has the
+     old one.
+  4. Pair again, with the new code from the log of the Facade.
+
 ### Restore on another machine
 
 Install Altay there first, as in section 3 or 4. Then bring the file to the

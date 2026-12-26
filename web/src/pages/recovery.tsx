@@ -44,6 +44,10 @@ const text = {
   waiting: 'Changes from the public server are still coming back',
   waitingText:
     'Access differences appear here when that is done. Finish the review after that.',
+  deletions: 'What was deleted since the backup stays deleted',
+  deletionsText:
+    'The public server sends the deletions again. A single event can be restored from its history. To get everything back, end the pairing on the public server first, restore the backup again, remove the public server here, and pair again.',
+  history: 'View history',
   unpaired: 'This backup has no public server',
   unpairedText:
     'If you had one to keep phones in sync away from home, it has to be paired again.',
@@ -184,11 +188,20 @@ function Review(props: {
           : text.restored(app.formats.date(props.review.backupAt))}
         text={(props.review.old ? text.old : '') + text.lost}
       />
-      <Show when={!props.review.paired}>
+      <Show
+        when={props.review.paired}
+        fallback={
+          <Notice
+            title={text.unpaired}
+            text={text.unpairedText}
+            action={<Link to={address('repair')}>{text.unpairedLink}</Link>}
+          />
+        }
+      >
         <Notice
-          title={text.unpaired}
-          text={text.unpairedText}
-          action={<Link to={address('repair')}>{text.unpairedLink}</Link>}
+          title={text.deletions}
+          text={text.deletionsText}
+          action={<Link to={address('conflicts')}>{text.history}</Link>}
         />
       </Show>
       <Show when={props.review.waiting}>
