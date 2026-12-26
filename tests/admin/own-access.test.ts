@@ -4,6 +4,7 @@ import {
   listCollections,
   replaceKey,
   share,
+  stopSharing,
   viewCollection,
 } from '#altay/store/admin/collections.ts';
 import { addMember } from '#altay/store/admin/people.ts';
@@ -80,7 +81,7 @@ Deno.test('the owner removes it for everyone', async () => {
   assert(left.every(({ id }) => id !== shared));
 });
 
-Deno.test('ending access works on a full disk', async () => {
+Deno.test('access can be taken away on a full disk', async () => {
   let isFull = false;
   let left = 3;
   const { node, jun, shared } = await family({
@@ -88,6 +89,12 @@ Deno.test('ending access works on a full disk', async () => {
   });
   await using _ = node;
   await share(node.store, shared, jun, 'write');
+  const nina = await addMember(
+    node.store,
+    { name: 'Nina', username: 'nina', password: null },
+  );
+  await share(node.store, shared, nina, 'write');
+  const ninas = await gadget(node, nina, 'nina');
   const his = await gadget(node, jun, 'jun');
   const { path } = await openNamed(node, his, 'Family');
   const own = await collectionNamed(node, "Jun's calendar");
@@ -95,6 +102,8 @@ Deno.test('ending access works on a full disk', async () => {
   const session = await signIn(node, his);
   assertEquals((await session.removeCollection(path)).kind, 'ok');
   assertEquals(await seenBy(node, his), OWN);
+  await stopSharing(node.store, shared, nina);
+  assert(!('Family' in await seenBy(node, ninas)));
   await assertRejects(
     () => replaceKey(node.store, own),
     StorageFullError,

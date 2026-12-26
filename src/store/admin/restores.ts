@@ -17,14 +17,20 @@ import { describeCollection } from './collections.ts';
 import { listDevices, viewDevice } from './devices.ts';
 import { readGrants } from './household.ts';
 
-/** The program calls this when it has put a backup in place. `backup`: when that was made, if it is known. */
+/**
+ * The program calls this when it has put a backup in place. `backup`: when that was made, if it is known. Everyone
+ * signs in again: a session that was ended since then must not come back.
+ */
 export async function beginReview(
   store: Store,
   backup: number | null,
 ): Promise<void> {
   await store.write((db) => {
     const insert = 'INSERT OR REPLACE INTO restores VALUES (1, ?)';
-    store.commit(() => run(db, insert, backup));
+    store.commit(() => {
+      run(db, insert, backup);
+      run(db, 'DELETE FROM sessions');
+    });
     return Promise.resolve();
   });
 }

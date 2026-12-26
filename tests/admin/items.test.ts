@@ -235,6 +235,31 @@ Deno.test('two events under one name can both be kept', async () => {
   await requireConsistent(both.node);
 });
 
+Deno.test('an old version that needs a new name still ends the conflict', async () => {
+  await using both = await pair();
+  await (await both.here()).put('a.ics', event('zero', 'Zero'), {});
+  await both.meet();
+  for (const [side, uid] of [['there', 'one'], ['here', 'two']] as const) {
+    both.node.clock.tick();
+    const calendar = await both[side]();
+    await calendar.remove('a.ics', {});
+    await calendar.put('a.ics', event(uid, uid), {});
+  }
+  await both.meet();
+  const [{ id }] = (await conflictsOf(both)).conflicts;
+  const before = await view(both, id);
+  const old = before.versions.find((one) => one.content?.title === 'Zero')!;
+  assertEquals(old.state, 'replaced');
+  const restored = await restoreVersion(both.node.store, id, {
+    version: old.id,
+    seen: seenIn(before),
+  });
+  assertEquals((await view(both, restored)).title, 'Zero');
+  assertEquals((await view(both, id)).title, 'two');
+  assertEquals((await conflictsOf(both)).conflicts, []);
+  await requireConsistent(both.node);
+});
+
 Deno.test('a deleted event comes back from its history', async () => {
   await using both = await pair();
   const calendar = await both.here();

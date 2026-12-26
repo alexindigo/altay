@@ -179,7 +179,7 @@ export class Administration {
     client: Client,
   ): Promise<Entrance> {
     if (!await this.isSetUp()) throw new Refusal('setup_needed');
-    const name = foldUsername(username.trim());
+    const name = nameToTry(username);
     this.#requireNoPause(this.#signIns, name);
     const person = await this.store.read((db) =>
       Promise.resolve(personByUsername(db, name))
@@ -378,4 +378,10 @@ export class Administration {
 
 export function serverUrl({ name, port }: Address): string {
   return `https://${name}${port === 443 ? '' : `:${port}`}/`;
+}
+
+/** The names are counted in memory. Nobody has one that is this long, so all of these are the same. */
+export function nameToTry(typed: string): string {
+  const name = foldUsername(typed.trim());
+  return name.length > 1000 ? '' : name;
 }
