@@ -15,7 +15,6 @@ import {
 } from '#altay/store/token.ts';
 import {
   addToHome,
-  closePair,
   etagOf,
   event,
   listOf,
@@ -64,7 +63,7 @@ Deno.test('everything else is no token', () => {
 });
 
 Deno.test('what a token covers, and when it is accepted and current', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { home, facade, entry } = both;
   const { id } = entry;
   const ask = (
@@ -95,7 +94,6 @@ Deno.test('what a token covers, and when it is accepted and current', async () =
   await (await both.atHome()).put('y', event('v'), {});
   assert(!await current());
   assert(await accepted(token));
-  await closePair(both);
 });
 
 Deno.test('a write in one calendar leaves the token of another one alone', async () => {
@@ -141,7 +139,7 @@ Deno.test('a token made right after a clean-up is accepted', async () => {
 });
 
 Deno.test('every kind of change gives the collection another token', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { home, facade } = both;
   const there = await both.atFacade();
   let last = (await both.atHome()).token;
@@ -186,5 +184,4 @@ Deno.test('every kind of change gives the collection another token', async () =>
   await mustChange('a rejected revision');
   await calendar.remove('x', {});
   await mustChange('a deletion');
-  await closePair(both);
 });

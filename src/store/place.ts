@@ -27,7 +27,10 @@ export type Open = {
   propsRev: Position;
 };
 
-/** The device or its access was taken away during the request. Never answer with an empty list then. */
+/**
+ * The device or its access was taken away during the request. Never answer with an empty list then, and
+ * never as if the item did not exist: the app would delete what it has, or forget an edit.
+ */
 export class AccessLostError extends Error {
   override name = 'AccessLostError';
   constructor() {
@@ -35,13 +38,14 @@ export class AccessLostError extends Error {
   }
 }
 
-/** The keyring as it is stored now. `null` when the device was removed. */
+/** The keyring as it is stored now. Throws when the device was removed, so nothing can go on without it. */
 export async function currentKeyring(
   db: Database,
   device: Device,
-): Promise<Keyring | null> {
+): Promise<Keyring> {
   const record = deviceById(db, device.id);
-  return record === undefined ? null : await openKeyring(device.unlock, record);
+  if (record === undefined) throw new AccessLostError();
+  return await openKeyring(device.unlock, record);
 }
 
 /** `unknown`: not in the keyring. `gone`: a collection without properties does not exist for apps. */
@@ -51,7 +55,7 @@ export async function findPlace(
   path: string,
 ): Promise<Open | 'unknown' | 'gone'> {
   const keyring = await currentKeyring(db, device);
-  const entry = keyring?.collections.find((one) => one.path === path);
+  const entry = keyring.collections.find((one) => one.path === path);
   return entry === undefined ? 'unknown' : await openPlace(db, entry) ?? 'gone';
 }
 

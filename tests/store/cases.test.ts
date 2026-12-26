@@ -8,7 +8,6 @@ import { rows } from '#altay/store/database.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import {
   addToHome,
-  closePair,
   conflictsIn,
   DAY,
   etagOf,
@@ -34,7 +33,7 @@ type Case = Pair & { h: Collection; f: Collection; x: string };
 
 /** Both nodes have `x`; the link is off. */
 async function apart(work: (both: Case) => Promise<void>): Promise<void> {
-  const both = await pair();
+  await using both = await pair();
   const always = () => Promise.resolve(true);
   const h = await both.atHome();
   const f = await both.atFacade();
@@ -45,7 +44,6 @@ async function apart(work: (both: Case) => Promise<void>): Promise<void> {
   both.home.store.setCatchUp(always);
   await requireConsistent(both.home);
   await requireConsistent(both.facade);
-  await closePair(both);
 }
 
 async function put(
@@ -228,7 +226,7 @@ function lostEdit(etag: string): string {
 }
 
 Deno.test('case 34: a calendar is removed and one with the same name is created', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { home, facade, phone, entry } = both;
   await (await both.atHome()).put('a', event('a'), {});
   await exchange(both);
@@ -266,7 +264,6 @@ Deno.test('case 34: a calendar is removed and one with the same name is created'
   assertEquals(await shownIn(early), { b });
   assertNotEquals(next.id, entry.id);
   await requireConsistent(home);
-  await closePair(both);
 });
 
 Deno.test('case 36: of two lost edits only the first arrived, and a deletion names the second', async () => {

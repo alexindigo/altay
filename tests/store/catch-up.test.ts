@@ -62,3 +62,16 @@ Deno.test('a refusal lasts until the node has caught up with a later question', 
   assert(await waits.now());
   assert(!waits.wasRefused('d', 'work'));
 });
+
+Deno.test('an answer of an earlier link does not count for the next one', async () => {
+  const { waits } = catchUps();
+  const old = Promise.withResolvers<boolean>();
+  waits.set(() => old.promise);
+  const first = waits.now();
+  waits.set(() => Promise.resolve(false));
+  waits.refuse('d', 'work');
+  old.resolve(true);
+  assert(!await first);
+  assertEquals(waits.since, -Infinity);
+  assert(waits.wasRefused('d', 'work'));
+});

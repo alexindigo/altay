@@ -170,15 +170,17 @@ export class Store {
   openSnapshot(): { db: Database; close: () => void } {
     if (this.#closed) throw new Error('the store is closed');
     const db = this.#idle.pop() ?? openReader(this.#path);
-    run(db, 'BEGIN');
-    readNode(db); // SQLite fixes the view at the first read.
+    closingOnError(db, () => {
+      run(db, 'BEGIN');
+      readNode(db); // SQLite fixes the view at the first read.
+    });
     let open = true;
     return {
       db,
       close: () => {
         if (!open) return;
         open = false;
-        run(db, 'COMMIT');
+        closingOnError(db, () => run(db, 'COMMIT'));
         if (this.#closed || this.#idle.length >= MAX_IDLE_READERS) db.close();
         else this.#idle.push(db);
       },
@@ -193,5 +195,15 @@ export class Store {
     await last;
     for (const db of this.#idle.splice(0)) db.close();
     this.#db.close();
+  }
+}
+
+/** A reader that failed is in an unknown state: nobody may use it again. */
+function closingOnError(db: Database, work: () => void): void {
+  try {
+    work();
+  } catch (error) {
+    db.close();
+    throw error;
   }
 }
