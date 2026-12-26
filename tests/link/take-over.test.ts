@@ -14,6 +14,8 @@ import { rows, run } from '#altay/store/database.ts';
 import { listRefused } from '#altay/store/refused.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
+import type { FalseRemovals } from '#altay/store/link/take-over.ts';
+import { beginReview } from '#altay/store/admin/restores.ts';
 import { share, stopSharing } from '#altay/store/admin/collections.ts';
 import { family, gadget, seenBy } from '../admin/family.ts';
 import { removeCollection, setCollections } from './admin.ts';
@@ -34,6 +36,7 @@ import {
 const PEER = { url: 'https://facade:1', pin: 'pin', node: 'a'.repeat(26) };
 const LIMITS = { bytes: 1e6, items: 2 };
 const go = () => {};
+const NONE: FalseRemovals = { devices: [], collections: [], cleared: [] };
 
 type Lost = { unrecoverable: string[] };
 
@@ -43,13 +46,13 @@ async function exchange(
   facade: TestNode,
   stopAfter?: 'hello' | 'merged',
 ): Promise<
-  { full: boolean; lost: Lost | null; falseMarks?: ClearedMark[] }
+  { full: boolean; lost: Lost | null; wrong?: FalseRemovals }
 > {
   const [h, f] = [home, facade].map(({ store }) =>
     new LinkStore(store, LIMITS)
   );
   const answer = await f.greet(h.state(), go);
-  const { full, rollback, rolledBack } = await h.greeted(
+  const { full, rollback, restored } = await h.greeted(
     answer,
     answer.filled,
     go,
@@ -67,15 +70,15 @@ async function exchange(
     await h.putAside(page, go);
     cursor = page.next;
   } while (cursor !== null);
-  const from = { facade: answer.head, rollback, rolledBack };
+  const from = { facade: answer.head, rollback, restored };
   const result = await h.takeOver(from, go);
   if ('unrecoverable' in result) return { full, lost: result };
-  const { falseMarks } = result;
-  if (stopAfter === 'merged') return { full, lost: null, falseMarks };
+  const { falseRemovals: wrong } = result;
+  if (stopAfter === 'merged') return { full, lost: null, wrong };
   for (const page of h.mergePages()) await f.putAside(page, go);
   await f.resume(result.merged, h.runs(), go);
   await h.resumed(answer.runs, go);
-  return { full, lost: null, falseMarks };
+  return { full, lost: null, wrong };
 }
 
 async function pull(to: LinkStore, from: LinkStore): Promise<void> {
@@ -131,6 +134,7 @@ async function rollBack(both: Both, lost: () => Promise<void>): Promise<void> {
   await lost();
   await both.home[Symbol.asyncDispose]();
   both.home = new TestNode({ clock: both.clock, dir: backup });
+  await beginReview(both.home.store, null);
 }
 
 const recordOf = (node: TestNode, { record }: Phone) =>
@@ -163,7 +167,7 @@ Deno.test('after a rollback the lower access counts, and every difference is lis
     assertEquals(await exchange(both.home, both.facade), {
       full: true,
       lost: null,
-      falseMarks: [],
+      wrong: NONE,
     });
     await rollBack(both, async () => {
       await setCollections(both.home.store, phone.account, [
@@ -650,15 +654,15 @@ Deno.test('after a restore Home takes the marks of the Facade, over several page
     assertEquals([marks.length, await marksAt(both.home)], [3, []]);
     for (const { replaces } of marks) assertEquals(replaces.length, 1);
     for (const rev of lost) assert((await revsAt(both.home, id)).includes(rev));
-    // The exchange stops, and the next one still knows that Home was restored.
+    // The exchange stops. Home has everything of it by then, so the next one asks nothing and believes nothing new.
     const first = await exchange(both.home, both.facade, 'merged');
-    assertEquals([first.full, first.falseMarks], [true, []]);
+    assertEquals([first.full, first.wrong], [true, NONE]);
     const [h, f] = [both.home, both.facade]
       .map(({ store }) => new LinkStore(store));
     const theirs = await f.greet(h.state(), go);
-    const { rollback, rolledBack } = await h.greeted(theirs, true, go);
-    assertEquals([rollback, rolledBack], [null, true]);
-    assertEquals((await exchange(both.home, both.facade)).falseMarks, []);
+    const { full, rollback, restored } = await h.greeted(theirs, true, go);
+    assertEquals([full, rollback, restored], [true, null, false]);
+    assertEquals((await exchange(both.home, both.facade)).wrong, NONE);
     for (const node of [both.home, both.facade]) {
       assertEquals(await marksAt(node), marks);
       for (const rev of await revsAt(node, id)) assert(!lost.includes(rev));
@@ -720,12 +724,12 @@ Deno.test('a new Facade gets every mark, and Home believes none that it did not 
       marks[0].rev,
       victim,
     );
-    const { full, falseMarks } = await exchange(
+    const { full, wrong: told } = await exchange(
       both.home,
       both.facade,
       'merged',
     );
-    assertEquals([full, falseMarks], [true, [wrong]]);
+    assertEquals([full, told], [true, { ...NONE, cleared: [wrong] }]);
     assertEquals(await marksAt(both.home), marks);
     assertEquals(await revsAt(both.home, id), held);
     assertEquals(await shownIn(await open(both.home, phone, 'work')), shown);

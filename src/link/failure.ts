@@ -1,5 +1,6 @@
 // What Home does after a failure. See the table in section 8.4 of the Home-Facade API.
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
+import { UnexpectedRollback } from '#altay/store/link/exchange.ts';
 import { StorageFullError } from '#altay/store/store.ts';
 
 export type LinkProblem =
@@ -16,10 +17,15 @@ export type LinkProblem =
   /** The Facade has collections that Home cannot open. The admin has to agree to lose them (10.1). */
   | 'unrecoverable'
   /**
-   * The Facade says that conflicts were deleted that Home never deleted (7.5). It was ignored, and the link goes on, but
-   * somebody else may control the Facade.
+   * The Facade says that Home removed devices, collections or conflicts that Home never removed (7.5, amendment 25). It
+   * was ignored, and the link goes on, but somebody else may control the Facade.
    */
-  | 'false-marks';
+  | 'false-marks'
+  /**
+   * The Facade says that Home was rolled back, and nobody at Home knows of a restore (amendment 25). Nothing was applied.
+   * Tried again until the Facade says something else or the admin says that it is true.
+   */
+  | 'unexpected-rollback';
 
 export type Reaction = {
   problem: LinkProblem | null;
@@ -72,6 +78,7 @@ export function reactTo(error: unknown, failures: number): Reaction {
     return again(error.reason === 'unreachable' ? null : 'failed');
   }
   if (error instanceof StartAgain) return startAgain(failures);
+  if (error instanceof UnexpectedRollback) return again('unexpected-rollback');
   return again('failed');
 }
 

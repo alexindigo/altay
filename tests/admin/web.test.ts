@@ -677,6 +677,7 @@ Deno.test('after a restore the admin sees every difference, and ends the review'
   exchange.result = {
     waiting: true,
     unrecoverable: [lost],
+    asked: false,
     lostDevices: 2,
     differences: [
       { device: device.id, collection: family, home: 'write', facade: 'read' },

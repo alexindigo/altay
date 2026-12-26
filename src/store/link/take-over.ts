@@ -31,6 +31,7 @@ import { Draft } from '../draft.ts';
 import {
   applyImport,
   type Arrival,
+  isRemoved,
   keysFrom,
   prepareImport,
 } from '../import.ts';
@@ -61,8 +62,19 @@ export type TakeOver = {
   facade: Cut;
   /** Home was rolled back, and has not decided about access since. */
   rollback: { processed: Cut } | null;
-  /** Home was rolled back (8.4), also if it has decided about access already. Only then it believes marks (7.5). */
-  rolledBack: boolean;
+  /**
+   * Home was rolled back (8.4), and `altay restore` or the admin says so too. Otherwise Home knows every device,
+   * removal, key and mark, because only Home makes them, and it takes none from the Facade.
+   */
+  restored: boolean;
+};
+
+/** What the Facade says and Home does not know, though only Home could have made it. */
+export type FalseRemovals = {
+  /** Also devices that Home has never added. */
+  devices: Id[];
+  collections: Id[];
+  cleared: ClearedMark[];
 };
 
 type Verdict = Omit<Arrival, 'revision'>;
@@ -80,6 +92,7 @@ type Plan = {
   verdicts: Map<Position, Verdict>;
   refused: PreparedRefused[];
   cleared: PreparedCleared[];
+  falseIds: Omit<FalseRemovals, 'cleared'>;
   records: NewRecord[];
   differences: (Difference & { device: Id })[];
   /** What each device may use from now on, if that was decided anew. */
@@ -90,18 +103,19 @@ export type Prepared =
   | { unrecoverable: Id[] }
   | {
     unrecoverable: null;
-    apply: () => { merged: Position; falseMarks: ClearedMark[] };
+    apply: () => { merged: Position; falseRemovals: FalseRemovals };
     removes: boolean;
   };
 
-/** Within a write. `apply` belongs into its `commit`, and returns `H` and the marks that Home has never made. */
+/** Within a write. `apply` belongs into its `commit`, and returns `H` and what Home has never removed. */
 export async function prepareTakeOver(
   store: Store,
   db: Database,
   exchange: TakeOver,
 ): Promise<Prepared> {
-  const { rollback } = exchange;
-  const outline = readOutline(db);
+  const { rollback, restored } = exchange;
+  const all = readOutline(db);
+  const outline = restored ? all : withoutDecisions(all);
   const goneDevices = new Set([
     ...outline.removedDevices,
     ...removedIds(db, 'device'),
@@ -139,7 +153,8 @@ export async function prepareTakeOver(
   }
   const unrecoverable = [...outline.keys]
     .filter(([id, keys]) =>
-      !goneCollections.has(id) &&
+      // Without a restore no key can be missing, and nobody is asked to give a calendar up.
+      restored && !goneCollections.has(id) &&
       [...keys].some((key) =>
         !known.get(id)?.seals.some((seal) => seal.key === key)
       )
@@ -147,7 +162,7 @@ export async function prepareTakeOver(
   if (unrecoverable.length > 0) return { unrecoverable };
 
   const { verdicts, refused } = await verify(store, db, known, outline.refused);
-  const cleared = await prepareCleared(outline.cleared);
+  const cleared = await prepareCleared(all.cleared);
   const records: NewRecord[] = [];
   const differences: Plan['differences'] = [];
   const decisions: Plan['decisions'] = rollback === null ? null : new Map();
@@ -205,6 +220,7 @@ export async function prepareTakeOver(
     verdicts,
     refused,
     cleared,
+    falseIds: restored ? { devices: [], collections: [] } : unknownIds(db, all),
     records,
     differences,
     decisions,
@@ -249,6 +265,21 @@ function readOutline(db: Database): Outline {
     }
   }
   return outline;
+}
+
+/** Only Home decides about devices and removals (P8). What the Facade says of them counts after a restore only. */
+function withoutDecisions(all: Outline): Outline {
+  return { ...all, devices: [], removedDevices: [], removedCollections: [] };
+}
+
+function unknownIds(db: Database, all: Outline): Plan['falseIds'] {
+  const isLive = (id: Id) => !isRemoved(db, id);
+  const devices = all.devices.map(({ device }) => device)
+    .filter((id) => deviceById(db, id) === undefined);
+  return {
+    devices: [...new Set([...all.removedDevices, ...devices])].filter(isLive),
+    collections: all.removedCollections.filter(isLive),
+  };
 }
 
 function knownCollections(db: Database): Map<Id, Known> {
@@ -311,8 +342,8 @@ function applyPlan(
   store: Store,
   db: Database,
   plan: Plan,
-  { facade, rollback, rolledBack }: TakeOver,
-): { merged: Position; falseMarks: ClearedMark[] } {
+  { facade, rollback, restored }: TakeOver,
+): { merged: Position; falseRemovals: FalseRemovals } {
   const now = store.clock();
   for (const device of plan.goneDevices) forgetDevice(db, device);
   for (const device of plan.lostDevices) {
@@ -322,7 +353,7 @@ function applyPlan(
   for (const [id, one] of plan.known) storeRoots(db, id, one);
   for (const id of plan.goneCollections) dropCollection(db, id);
   // Before the revisions: nothing that they name may be shown, or stored again.
-  const falseMarks = takeCleared(store, db, plan.cleared, { rolledBack, now });
+  const falseMarks = takeCleared(store, db, plan.cleared, { restored, now });
   for (const { revisions } of asidePages<AllPage>(db)) {
     const arrivals = revisions.map((revision) => ({
       revision,
@@ -363,9 +394,10 @@ function applyPlan(
   writeExchange(db, {
     waiting: { merged, facade },
     noticed: null,
+    expected: false,
     ...(rollback === null ? {} : { decided: rollback }),
   });
-  return { merged, falseMarks };
+  return { merged, falseRemovals: { ...plan.falseIds, cleared: falseMarks } };
 }
 
 /** Every root stays forever. The newest key of each collection is ready, because every device gets it now. */

@@ -87,7 +87,7 @@ export class HomeLink {
   /** What is still missing for `inSync`. */
   #pulled = false;
   #pushed = false;
-  /** The last full exchange had marks that Home never made. */
+  /** The last full exchange had removals or marks that Home never made. */
   #hadFalseMarks = false;
   #status: LinkStatus;
 
@@ -248,7 +248,7 @@ export class HomeLink {
   async #exchangeAll(
     { signal, guard }: Session,
     { head: facade, runs }: State,
-    { rollback, rolledBack }: Greeting,
+    { rollback, restored }: Greeting,
   ): Promise<Cut> {
     const [store, transport] = [this.#store, this.#transport];
     let cursor: string | null = null;
@@ -261,14 +261,15 @@ export class HomeLink {
       await store.putAside(page, guard);
       cursor = page.next;
     } while (cursor !== null);
-    const from = { facade, rollback, rolledBack };
+    const from = { facade, rollback, restored };
     const result = await store.takeOver(from, guard);
     if ('unrecoverable' in result) {
       await store.dropAside();
       throw new Unrecoverable(result.unrecoverable);
     }
-    const { merged, falseMarks } = result;
-    this.#hadFalseMarks = falseMarks.length > 0;
+    const { merged, falseRemovals } = result;
+    this.#hadFalseMarks = Object.values(falseRemovals)
+      .some((all) => all.length > 0);
     for (const page of store.mergePages()) {
       await transport.call('merge', page, signal);
     }

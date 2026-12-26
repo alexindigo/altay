@@ -2,7 +2,6 @@
 // is one transaction. Its guard runs inside: it throws when the session has ended, and then nothing changes.
 import type { Cut, Id, Position, Run } from '#altay/contract/ids.ts';
 import type {
-  ClearedMark,
   Entry,
   LogPage,
   RefusedEntry,
@@ -27,6 +26,7 @@ import {
   type Greeting,
   receiveHello,
   resumed,
+  UnexpectedRollback,
 } from './exchange.ts';
 import { type Peer, writeLink } from './keep.ts';
 import { PAGE_LIMITS, type PageLimits } from './limits.ts';
@@ -42,7 +42,11 @@ import {
   setProcessed,
   stateOf,
 } from './peer.ts';
-import { prepareTakeOver, type TakeOver } from './take-over.ts';
+import {
+  type FalseRemovals,
+  prepareTakeOver,
+  type TakeOver,
+} from './take-over.ts';
 
 export type Guard = () => void;
 
@@ -56,8 +60,8 @@ export class WrongCutError extends Error {
 
 export type TakenOver = {
   merged: Position;
-  /** Deleted conflicts that Home has never deleted. The admin must be told of them. */
-  falseMarks: ClearedMark[];
+  /** What Home has never removed. It was ignored, and the admin must be told of it. */
+  falseRemovals: FalseRemovals;
 };
 
 export class LinkStore {
@@ -218,7 +222,7 @@ export class LinkStore {
 
   // The beginning of a session (8.4)
 
-  /** Home: the Facade's answer to `hello`. */
+  /** Home: the Facade's answer to `hello`. Throws `UnexpectedRollback` when the admin has to say what is true. */
   async greeted(
     theirs: State,
     filled: boolean,
@@ -229,6 +233,7 @@ export class LinkStore {
       dropAside(db);
       return receiveHello(db, theirs, filled, this.#store.clock());
     }, true);
+    if (greeting === null) throw new UnexpectedRollback();
     if (greeting.newView) this.#store.newView();
     return greeting;
   }
@@ -276,18 +281,18 @@ export class LinkStore {
     const result = await store.write(async (db) => {
       const plan = await prepareTakeOver(store, db, exchange);
       if (plan.unrecoverable !== null) return plan;
-      const { merged, falseMarks } = store.commit(() => {
+      const taken = store.commit(() => {
         guard();
         return plan.apply();
       });
       this.#endMerge();
       // Within the write, so that nothing later is in this view.
-      this.#merging = { ...store.openSnapshot(), home: merged };
-      return { merged, falseMarks, removes: plan.removes };
+      this.#merging = { ...store.openSnapshot(), home: taken.merged };
+      return { taken, removes: plan.removes };
     });
     if ('unrecoverable' in result) return result;
     if (result.removes) store.truncateLog();
-    return { merged: result.merged, falseMarks: result.falseMarks };
+    return result.taken;
   }
 
   /** Home, step 4: what it held when it logged `merged`. */

@@ -308,4 +308,14 @@ CREATE TABLE cleared_marks (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX cleared_marks_rev ON cleared_marks (rev);
 `,
+}, {
+  id: 6,
+  name: 'expected restores',
+  sql: `
+-- Home does not take the Facade's word for a restore (amendment 25 of the API).
+-- 1: 'altay restore' or the admin says that Home was restored. Until the next 'merged', or a 'hello' in order.
+ALTER TABLE exchange ADD COLUMN expected INTEGER NOT NULL DEFAULT 0 CHECK (expected IN (0, 1));
+-- 1: the Facade says that Home was rolled back, and the admin is asked whether that is true.
+ALTER TABLE exchange ADD COLUMN asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1));
+`,
 }];
