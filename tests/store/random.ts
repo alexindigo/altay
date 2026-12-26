@@ -33,25 +33,34 @@ export class Random {
   }
 }
 
+/** `Random` uses 32 bits. */
+export const MAX_SEED = 0xffffffff;
+
+/** The seed of one history. After the last seed comes 0, so each can be given again. */
+export function seedAt(seed: number, index: number): number {
+  return (seed + index) >>> 0;
+}
+
 /** A setting from the environment. Refuses what would silently test nothing, or the same again. */
 export function wholeNumber(
   name: string,
   text: string | undefined,
   usual: number,
   least: number,
+  most: number,
 ): number {
   if (text === undefined) return usual;
   const number = Number(text);
   if (
-    !/^[0-9]+$/.test(text) || !Number.isSafeInteger(number) || number < least
+    !/^[0-9]+$/.test(text) || number < least || number > most
   ) {
-    throw new Error(`${name} is not a whole number from ${least}`);
+    throw new Error(`${name} is not a whole number from ${least} to ${most}`);
   }
   return number;
 }
 
 export function setting(name: string, usual: number, least: number): number {
-  return wholeNumber(name, Deno.env.get(name), usual, least);
+  return wholeNumber(name, Deno.env.get(name), usual, least, MAX_SEED);
 }
 
 /** `ALTAY_HISTORIES` and `ALTAY_SEED` change what a random test runs. It prints both. */
@@ -79,10 +88,10 @@ export async function runHistories(
     while (next < count) {
       const index = next++;
       try {
-        await history(new Random(seed + index), index, lane);
+        await history(new Random(seedAt(seed, index)), index, lane);
       } catch (error) {
         next = count;
-        throw new Error(`${name}: seed ${seed + index} fails`, {
+        throw new Error(`${name}: seed ${seedAt(seed, index)} fails`, {
           cause: error,
         });
       }
