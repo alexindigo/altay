@@ -1,7 +1,11 @@
 // What Home does when the Facade refuses, disappears or answers nonsense, on a clock that the test moves.
 import { assertEquals } from '@std/assert';
 import type { State } from '#altay/contract/revision.ts';
-import { HomeLink, type LinkTransport } from '#altay/link/home.ts';
+import {
+  HomeLink,
+  type LinkStatus,
+  type LinkTransport,
+} from '#altay/link/home.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
@@ -26,7 +30,10 @@ type Parts = {
   reports: unknown[];
 };
 
-async function withHome(work: (parts: Parts) => Promise<void>): Promise<void> {
+async function withHome(
+  work: (parts: Parts) => Promise<void>,
+  onStatus?: (status: LinkStatus, link: HomeLink) => void,
+): Promise<void> {
   await using home = new TestNode({ catchUpLimit: 1e9 });
   await using facade = new TestNode({ role: 'facade', catchUpLimit: 1e9 });
   const time = new SimTime(0);
@@ -47,6 +54,7 @@ async function withHome(work: (parts: Parts) => Promise<void>): Promise<void> {
   const deliver = <T>(name: string, send: () => Promise<T>): Promise<T> => {
     calls.push(name);
     const error = failures.get(name);
+    if (error instanceof Promise) return error;
     if (error) return Promise.reject(error);
     const answer = send();
     void (async () => {
@@ -64,7 +72,8 @@ async function withHome(work: (parts: Parts) => Promise<void>): Promise<void> {
       deliver(name, () => inner.call(name, request, signal)),
   };
   const reports: unknown[] = [];
-  const link = new HomeLink({
+  const link: HomeLink = new HomeLink({
+    onStatus: (status) => onStatus?.(status, link),
     store,
     transport,
     timing: time.timing,
@@ -221,4 +230,50 @@ Deno.test('one direction that always fails is tried with growing pauses', async 
       assertEquals([link.status.inSync, link.status.problem], [true, null]);
     });
   }
+});
+
+Deno.test('while something waits to be pushed, Home does not say that all is in sync', async () => {
+  const seen: boolean[] = [];
+  await withHome(async ({ home, link, failWith }) => {
+    link.start();
+    await rest();
+    assertEquals(link.status.inSync, true);
+    const answer = Promise.withResolvers<never>(); // none yet
+    failWith('push', answer.promise);
+    seen.length = 0;
+    await new LinkStore(home.store).giveUp([newId()]);
+    const now = [link.status.inSync, [...seen]];
+    answer.reject(new LinkFailure('unreachable'));
+    await rest();
+    assertEquals(now, [false, [false]]);
+  }, ({ inSync }) => seen.push(inSync));
+});
+
+Deno.test('a retry from within the news about a stop is not lost', async () => {
+  await withHome(async ({ link, failWith }) => {
+    failWith('hello', new LinkError('unauthorized'));
+    acting = () => {
+      acting = null;
+      failWith('hello', null);
+      link.retry();
+    };
+    link.start();
+    await rest();
+    assertEquals([link.status.stopped, link.status.up], [false, true]);
+  }, ({ stopped }) => {
+    if (stopped) acting?.();
+  });
+});
+let acting: (() => void) | null = null;
+
+Deno.test('the link goes on when nobody can be told about it', async () => {
+  const error = new Error('status');
+  await withHome(async ({ link, reports }) => {
+    link.start();
+    await rest();
+    assertEquals(link.status.inSync, true);
+    assertEquals(reports.length > 0 && reports.every((e) => e === error), true);
+  }, () => {
+    throw error;
+  });
 });

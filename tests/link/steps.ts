@@ -100,7 +100,7 @@ export async function shrink(
   fails: (steps: readonly Step[]) => Promise<boolean>,
 ): Promise<Step[]> {
   let best = [...steps];
-  for (let size = best.length >> 1; size >= 1;) {
+  for (let size = Math.ceil(best.length / 2); size >= 1;) {
     let smaller = false;
     for (let i = 0; i + size <= best.length;) {
       const less = [...best.slice(0, i), ...best.slice(i + size)];

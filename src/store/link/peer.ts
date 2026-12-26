@@ -3,7 +3,7 @@ import type { Cut, Id, Run } from '#altay/contract/ids.ts';
 import type { State } from '#altay/contract/revision.ts';
 import { formatPosition, parsePosition } from '#altay/crypto/ids.ts';
 import { type Database, row, rows, run } from '../database.ts';
-import { currentRun, readNode, type Role, setLatest } from '../log.ts';
+import { currentRun, readNode, type Role } from '../log.ts';
 import { processedUpTo, runsContain, seqOf } from './cuts.ts';
 
 export type Cuts = { processed: Cut; confirmed: Cut; pruned: number };
@@ -125,7 +125,10 @@ function latestFromHeld(
       runsContain(table, at)
     ) latest.set(id, at);
   }
-  for (const [id, at] of latest) if (at !== null) setLatest(db, id, peer, at);
+  // A position of a peer that is gone means nothing to the present one.
+  for (const [id, at] of latest) {
+    run(db, `UPDATE collections SET ${column} = ? WHERE id = ?`, at, id);
+  }
 }
 
 /** After `merged` its position counts as the latest one of Home for every collection (8.5). */

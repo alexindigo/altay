@@ -45,8 +45,8 @@ class Ends implements AsyncDisposable {
   readonly pairing = new Pairing(new StoredPairing(this.facade.store), FACADE);
   readonly #facadeLink = new FacadeLink(new LinkStore(this.facade.store));
   #watching: ((status: LinkStatus) => void)[] = [];
-  server!: LinkServer;
-  link!: HomeLink;
+  server: LinkServer | null = null;
+  link: HomeLink | null = null;
 
   async start(port = 0): Promise<void> {
     this.server = await startLinkServer({
@@ -67,7 +67,7 @@ class Ends implements AsyncDisposable {
   async pair(): Promise<void> {
     const { cert } = await linkCredential(this.facade.store);
     const code = decodePairingCode(encodePairingCode({
-      url: `https://127.0.0.1:${this.server.port}`,
+      url: `https://127.0.0.1:${this.server!.port}`,
       pin: pinOfCertificate(cert),
       secret: this.pairing.createSecret(),
     }))!;
@@ -92,7 +92,8 @@ class Ends implements AsyncDisposable {
 
   /** Resolves when the status is like this. */
   async until(is: (status: LinkStatus) => boolean): Promise<LinkStatus> {
-    if (is(this.link.status)) return this.link.status;
+    const { status } = this.link!;
+    if (is(status)) return status;
     return await new Promise((resolve) => {
       const look = (status: LinkStatus) => {
         if (!is(status)) return;
@@ -106,14 +107,15 @@ class Ends implements AsyncDisposable {
   async [Symbol.asyncDispose](): Promise<void> {
     await this.link?.close();
     this.#facadeLink.close();
-    await this.server.close();
+    await this.server?.close();
     await this.home[Symbol.asyncDispose]();
     await this.facade[Symbol.asyncDispose]();
   }
 }
 
 async function started(): Promise<{ ends: Ends; phone: Phone }> {
-  const ends = new Ends();
+  await using parts = new AsyncDisposableStack();
+  const ends = parts.use(new Ends());
   await ends.start();
   await ends.pair();
   const entry = newEntry('work');
@@ -121,6 +123,7 @@ async function started(): Promise<{ ends: Ends; phone: Phone }> {
   await addToHome(ends.home, [entry], [phone]);
   await ends.connect();
   await ends.until(({ inSync }) => inSync);
+  parts.move(); // now the test closes them
   return { ends, phone };
 }
 
@@ -149,14 +152,14 @@ Deno.test('two nodes over TLS: a first exchange, then edits in both directions',
 Deno.test('the link comes back by itself, and a read does not wait for a dead one', async () => {
   const { ends, phone } = await started();
   await using _ = ends;
-  const { port } = ends.server;
-  await ends.server.close();
+  const { port } = ends.server!;
+  await ends.server!.close();
   await ends.until(({ up }) => !up);
   const here = await open(ends.home, phone, 'work');
   await here.put('a', event('u'), {});
   assertEquals(Object.keys(await shownIn(here)), ['a']);
   await ends.start(port);
-  ends.link.retry();
+  ends.link!.retry();
   await ends.until(({ inSync }) => inSync);
   const there = await open(ends.facade, phone, 'work');
   assertEquals(Object.keys(await shownIn(there)), ['a']);
@@ -166,7 +169,7 @@ Deno.test('an unpaired Facade stops the link until somebody acts', async () => {
   const { ends } = await started();
   await using _ = ends;
   ends.pairing.unpair();
-  ends.server.endSession();
+  ends.server!.endSession();
   const status = await ends.until(({ stopped }) => stopped);
   assertEquals([status.problem, status.up], ['refused', false]);
   assert(status.since >= 0);

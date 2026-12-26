@@ -114,6 +114,7 @@ export class HomeLink {
     const stopListening = this.#store.onGrowth(() => {
       this.#pushed = false;
       this.#news.ring();
+      if (this.#status.inSync) this.#set({ inSync: false });
     });
     this.#store.catchUp(() => this.#catchUp());
     this.#running = this.#run().finally(() => {
@@ -148,7 +149,11 @@ export class HomeLink {
     const now = { ...old, ...change };
     if (now.up !== old.up) now.since = this.#timing.now();
     this.#status = now;
-    this.#onStatus(now);
+    try {
+      this.#onStatus(now);
+    } catch (error) {
+      this.#report(error); // The link does not depend on who watches it.
+    }
   }
 
   async #run(): Promise<void> {
@@ -170,6 +175,13 @@ export class HomeLink {
       ? { problem: 'unrecoverable' as const, pause: null }
       : reactTo(error, this.#failures);
     if (problem === 'failed') this.#report(error);
+    this.#pausing = pause !== 0;
+    // Before anybody is told, because that can already lead to `retry`.
+    const over = pause === null
+      ? this.#retry.next(signal)
+      : pause === 0
+      ? Promise.resolve()
+      : ringOrTime(this.#retry, pause, this.#timing, signal);
     this.#set({
       up: false,
       inSync: false,
@@ -177,15 +189,13 @@ export class HomeLink {
       stopped: pause === null,
       unrecoverable: lost,
     });
-    if (pause === 0) return;
-    this.#pausing = true;
-    this.#needs.giveUp();
-    if (pause === null) {
-      await this.#retry.next(signal);
-      // The admin has acted, so what stopped the link may be over.
-      this.#set({ stopped: false, problem: null, unrecoverable: [] });
-    } else await ringOrTime(this.#retry, pause, this.#timing, signal);
+    if (this.#pausing) this.#needs.giveUp();
+    await over;
     this.#pausing = false;
+    // The admin has acted, so what stopped the link may be over.
+    if (pause === null) {
+      this.#set({ stopped: false, problem: null, unrecoverable: [] });
+    }
   }
 
   /** From `hello` until something ends it. Returns the reason. */

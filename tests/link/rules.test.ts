@@ -28,6 +28,7 @@ import { Budget } from '#altay/store/link/limits.ts';
 import { requireOrder } from '#altay/store/link/link-store.ts';
 import { StorageFullError } from '#altay/store/store.ts';
 import { newEntry } from '../store/setup.ts';
+import { shrink, type Step } from './steps.ts';
 
 const A = 'a'.repeat(26);
 const B = 'e'.repeat(26);
@@ -160,6 +161,17 @@ Deno.test('a path that is taken gets a suffix, and stays short enough', () => {
   const long = 'p'.repeat(64);
   const short = freePath(long, (p) => p === long, () => 'cccccccc');
   assertEquals(short.length, 64);
+});
+
+Deno.test('shortening a failing run also tries to leave out the last step', async () => {
+  const step = (op: string) => ({ op, a: 0, b: 0, c: 0, t: 0 });
+  const always = () => Promise.resolve(true);
+  const needs = (steps: readonly Step[]) =>
+    Promise.resolve(steps.some(({ op }) => op === 'x'));
+  assertEquals(await shrink([step('x')], always), []);
+  assertEquals(await shrink([], always), []);
+  const some = ['a', 'x', 'b', 'c'].map(step);
+  assertEquals(await shrink(some, needs), [step('x')]);
 });
 
 Deno.test('each failure leads to what the table of 8.4 says', () => {
