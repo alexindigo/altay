@@ -455,7 +455,7 @@ export type Certificate =
     state: 'failed';
     /** `files`: the certificate files have expired. */
     source: 'server' | 'files';
-    /** What the certificate service said, if anything. */
+    /** What the certificate service said, if anything. `unusable`: Home itself cannot use what the public server has. */
     reason: string | null;
     /** Until when an older certificate still works. `null`: there is none, or it has ended. */
     validUntil: Timestamp | null;

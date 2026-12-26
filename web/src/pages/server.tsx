@@ -71,6 +71,8 @@ const text = {
   renewFiles:
     'Replace the certificate files on the home machine. Phones cannot be set up until then. Altay reads the files again within 10 minutes.',
   reason: (words: string) => `The certificate service said: ${words}`,
+  unusable:
+    'The public server sent a certificate that does not fit. Home does not use it. Check the public name and the clocks of both machines.',
   again: 'Check again',
   name: 'Public name',
   noName: 'Not set',
@@ -260,8 +262,9 @@ export function failedWords(
   if (source === 'files') return text.renewFiles;
   return [
     validUntil === null ? text.mustWait : text.works(date(validUntil)),
-    text.checkName,
-    reason && text.reason(reason),
+    ...reason === 'unusable'
+      ? [text.unusable]
+      : [text.checkName, reason && text.reason(reason)],
   ].filter(Boolean).join(' ');
 }
 
