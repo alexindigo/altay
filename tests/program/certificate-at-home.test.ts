@@ -108,7 +108,11 @@ Deno.test('the pages see a failure, and until when the old one still works', asy
   const certificate = world.certificate();
   world.status = { state: 'failed', error: 'dns' };
   await world.ask(certificate);
-  const failed = { state: 'failed', reason: 'dns' } as const;
+  const failed = {
+    state: 'failed',
+    source: 'server',
+    reason: 'dns',
+  } as const;
   assertEquals(certificate.view(true), { ...failed, validUntil: null });
   world.state.served = await authority.server({ dns: NAME });
   const view = certificate.view(true);
@@ -129,7 +133,12 @@ Deno.test('certificate files are ready until they end', async () => {
   );
   const end = validUntil(credential);
   const ready = { state: 'ready', validUntil: end, source: 'files' } as const;
-  const ended = { state: 'failed', reason: null, validUntil: null } as const;
+  const ended = {
+    state: 'failed',
+    source: 'files',
+    reason: null,
+    validUntil: null,
+  } as const;
   for (const isPaired of [true, false]) {
     world.now = end - 1;
     assertEquals(certificate.view(isPaired), ready);

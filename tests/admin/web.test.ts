@@ -318,7 +318,11 @@ Deno.test('no device without a certificate that apps accept', async () => {
   await using _ = web;
   const { now } = await mara.browser.call('GET /server');
   const body = { person: jun.id, kind: 'davx5' };
-  const failed = { state: 'failed', reason: null } as const;
+  const failed = {
+    state: 'failed',
+    source: 'server',
+    reason: null,
+  } as const;
   for (
     const [state, ready] of [
       [{ state: 'none' }, false],
@@ -491,7 +495,12 @@ Deno.test('the overview: what needs the admin, the most urgent first', async () 
     problem: 'storage-full',
     clockDifference: -120_000,
   };
-  server.state = { state: 'failed', reason: 'no answer', validUntil: time + 1 };
+  server.state = {
+    state: 'failed',
+    source: 'server',
+    reason: 'no answer',
+    validUntil: time + 1,
+  };
   exchange.result = { ...exchange.result, lostDevices: 1 };
   const busy = await browser.call('GET /overview');
   assertEquals(busy.attention.map(({ kind }) => kind), [
@@ -504,6 +513,44 @@ Deno.test('the overview: what needs the admin, the most urgent first', async () 
   assertEquals(busy.attentionTotal, 5);
   assertEquals(busy.link.state === 'up' && busy.link.minutes.length, 30);
   assertEquals(busy.publicName, 'sync.vale.example');
+});
+
+Deno.test('the overview says that Home is full, until there is room', async () => {
+  const disk = { isFull: false, hasRoom: true };
+  const { web, mara } = await household({
+    reserve: {
+      refill: () => !disk.isFull,
+      release: () => false,
+      hasRoom: () => disk.hasRoom,
+    },
+  });
+  await using _ = web;
+  const { browser } = mara;
+  const kinds = async () =>
+    (await browser.call('GET /overview')).attention.map(({ kind }) => kind);
+  const create = {
+    body: {
+      name: 'New',
+      color: '#2f7d6b',
+      owner: mara.id,
+      contents: 'events',
+    },
+  };
+  web.server.state = {
+    state: 'failed',
+    source: 'files',
+    reason: null,
+    validUntil: null,
+  };
+  assertEquals(await kinds(), ['certificate']);
+  Object.assign(disk, { isFull: true, hasRoom: false });
+  await browser.refused('POST /collections', 'storage_full', create);
+  assertEquals(await kinds(), ['home-full', 'certificate']);
+  // A little space is not enough yet.
+  disk.isFull = false;
+  assertEquals(await kinds(), ['home-full', 'certificate']);
+  disk.hasRoom = true;
+  assertEquals(await kinds(), ['certificate']);
 });
 
 Deno.test('after a restore the admin sees every difference, and ends the review', async () => {

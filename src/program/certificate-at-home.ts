@@ -62,14 +62,14 @@ export class CertificateAtHome {
       const until = validUntil(files.credential);
       return until > this.#now()
         ? { state: 'ready', validUntil: until, source: 'files' }
-        : { state: 'failed', reason: null, validUntil: null };
+        : { state: 'failed', source: 'files', reason: null, validUntil: null };
     }
     const { served } = stored.read();
     const end = served === null ? 0 : lifetime(served.cert).to;
     const until = end > this.#now() ? end : null;
     if (isPaired && this.#status?.state === 'failed') {
       const reason = this.#status.error;
-      return { state: 'failed', reason, validUntil: until };
+      return { state: 'failed', source: 'server', reason, validUntil: until };
     }
     if (until !== null) {
       return { state: 'ready', validUntil: until, source: 'server' };

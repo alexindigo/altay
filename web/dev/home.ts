@@ -192,6 +192,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
   function attention(): Attention[] {
     const all: Attention[] = [];
     const { certificate, link, recovery } = home;
+    if (home.isFull) all.push({ kind: 'home-full' });
     if (recovery.state !== 'none') {
       all.push({ kind: 'recovery', state: recovery.state });
     }

@@ -85,7 +85,11 @@ Deno.test('access can be taken away on a full disk', async () => {
   let isFull = false;
   let left = 3;
   const { node, jun, shared } = await family({
-    reserve: { refill: () => !isFull, release: () => left-- > 0 },
+    reserve: {
+      refill: () => !isFull,
+      release: () => left-- > 0,
+      hasRoom: () => !isFull,
+    },
   });
   await using _ = node;
   await share(node.store, shared, jun, 'write');

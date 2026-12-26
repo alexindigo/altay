@@ -370,6 +370,8 @@ export type Overview = {
 };
 
 export type Attention =
+  /** No room on the disk of Home: new changes are refused, and only deletions still work. It ends by itself. */
+  | { kind: 'home-full' }
   | { kind: 'conflict'; item: ConflictItem; clockDifference: number | null }
   | { kind: 'refused'; edit: RefusedEdit }
   | { kind: 'unreadable'; edit: UnreadableEdit }
@@ -433,6 +435,8 @@ export type Certificate =
   }
   | {
     state: 'failed';
+    /** `files`: the certificate files have expired. */
+    source: 'server' | 'files';
     /** What the certificate service said, if anything. */
     reason: string | null;
     /** Until when an older certificate still works. `null`: there is none, or it has ended. */

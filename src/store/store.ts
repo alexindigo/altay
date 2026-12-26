@@ -59,6 +59,8 @@ export class Store {
   /** Snapshots that somebody reads. */
   #open = 0;
   #truncate = true;
+  /** Something could not be written, and since then nobody has seen that there is room. */
+  #wasFull = false;
   readonly #listeners = new Set<() => void>();
 
   /** Creates or opens the database, and begins a new run before anything is answered. */
@@ -84,7 +86,7 @@ export class Store {
       clock,
       limit: options.catchUpLimit,
     });
-    this.#reserve.refill();
+    if (!this.#reserve.refill()) this.#wasFull = true;
     this.#tryTruncate();
   }
 
@@ -149,6 +151,17 @@ export class Store {
     return this.#transact(() => change(this.#db), false);
   }
 
+  /** Nothing new can be saved, only deleted. The disk is asked again until there is room. */
+  isFull(): boolean {
+    if (this.#wasFull && this.#reserve.hasRoom()) this.#wasFull = false;
+    return this.#wasFull;
+  }
+
+  #refuse(): StorageFullError {
+    this.#wasFull = true;
+    return new StorageFullError();
+  }
+
   /** `listener` is called after every commit of a write. Returns how to stop that. */
   onCommit(listener: () => void): () => void {
     this.#listeners.add(listener);
@@ -156,7 +169,7 @@ export class Store {
   }
 
   #transact<T>(change: () => T, urgent: boolean): T {
-    if (!urgent && !this.#reserve.refill()) throw new StorageFullError();
+    if (!urgent && !this.#reserve.refill()) throw this.#refuse();
     const attempt = () =>
       transaction(this.#db, () => {
         // Another process that opened the database has taken over.
@@ -167,7 +180,7 @@ export class Store {
     try {
       return attempt();
     } catch (error) {
-      throw isFull(error) ? new StorageFullError() : error;
+      throw isFull(error) ? this.#refuse() : error;
     }
   }
 
@@ -178,7 +191,8 @@ export class Store {
         return work();
       } catch (error) {
         if (!isFull(error)) throw error;
-        if (!this.#reserve.release()) throw new StorageFullError();
+        this.#wasFull = true;
+        if (!this.#reserve.release()) throw this.#refuse();
       }
     }
   }

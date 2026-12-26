@@ -67,7 +67,9 @@ const text = {
   mustWait: 'Phones cannot be set up until there is one.',
   checkName:
     'Check that the public name points to this server and that port 80 is reachable from the internet.',
-  checkFiles: 'Check the certificate files on the home machine.',
+  filesEnded: 'The certificate files have expired',
+  renewFiles:
+    'Replace the certificate files on the home machine. Phones cannot be set up until then. Altay reads the files again within 10 minutes.',
   reason: (words: string) => `The certificate service said: ${words}`,
   again: 'Check again',
   name: 'Public name',
@@ -128,7 +130,6 @@ function WhyPage(props: { server: Server; resource: PageResource<Server> }) {
         <Section title={text.secure}>
           <CertificateState
             certificate={props.server.certificate}
-            local
             onCheck={() => void props.resource.load()}
           />
         </Section>
@@ -192,8 +193,6 @@ function Paired(props: { server: Server; resource: PageResource<Server> }) {
 
 function CertificateState(props: {
   certificate: Certificate;
-  /** From files, because there is no public server. */
-  local?: boolean;
   onCheck(): void;
 }) {
   const { formats } = useApplication();
@@ -216,8 +215,8 @@ function CertificateState(props: {
       return (
         <Notice
           tone='warn'
-          title={now.validUntil === null ? text.failedNew : text.failed}
-          text={failedWords(now, formats.date, props.local ?? false)}
+          title={failedTitle(now)}
+          text={failedWords(now, formats.date)}
           action={check()}
         />
       );
@@ -242,14 +241,21 @@ function CertificateState(props: {
   return <>{state()}</>;
 }
 
+type Failed = Certificate & { state: 'failed' };
+
+export function failedTitle({ source, validUntil }: Failed): string {
+  if (source === 'files') return text.filesEnded;
+  return validUntil === null ? text.failedNew : text.failed;
+}
+
 export function failedWords(
-  { validUntil, reason }: Certificate & { state: 'failed' },
+  { source, validUntil, reason }: Failed,
   date: (at: number) => string,
-  local: boolean,
 ): string {
+  if (source === 'files') return text.renewFiles;
   return [
     validUntil === null ? text.mustWait : text.works(date(validUntil)),
-    local ? text.checkFiles : text.checkName,
+    text.checkName,
     reason && text.reason(reason),
   ].filter(Boolean).join(' ');
 }

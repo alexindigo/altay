@@ -27,6 +27,13 @@ Deno.test({
       const phone = await newPhone([entry]);
       await addToHome(node, [entry], [phone]);
       let calendar = await open(node, phone, 'work');
+      // It is full for a while, and then it is not.
+      fill(other);
+      const early = await calendar.put('early', event('early'), {});
+      assertEquals(early.kind, 'storage-full');
+      assertEquals(node.store.isFull(), true);
+      remove(other);
+      assertEquals(node.store.isFull(), false);
       let stored = 0;
       for (let i = 0; i < 1000; i++) {
         const text = 'a'.repeat(i < 300 ? 100000 : 500);
@@ -41,6 +48,7 @@ Deno.test({
         (await calendar.put('x', event('x'), {})).kind,
         'storage-full',
       );
+      assertEquals(node.store.isFull(), true);
       await node.restart();
       calendar = await open(node, phone, 'work');
       const names = Object.keys(await shownIn(calendar));

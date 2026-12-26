@@ -361,8 +361,33 @@ Deno.test('tasks', async (t) => {
     }, async (page) => {
       await page.click('See certificate');
       await page.title('Public server');
-      await page.sees('There is no valid certificate');
+      await page.sees('The certificate files have expired');
       await page.sees('One address, at home and away');
+    });
+
+    await task('expired files are named also with a public server', {
+      scenario: 'expired-files',
+    }, async (page) => {
+      await page.sees('The certificate files have expired');
+      await page.click('Public server');
+      await page.sees('Replace the certificate files on the home machine.');
+      assertEquals(await page.has('port 80'), false);
+    });
+
+    await task('Home is full until there is room', {
+      scenario: 'home-full',
+    }, async (page) => {
+      await page.sees('Home has no room left');
+      await page.sees('Deletions still work.');
+      await page.evaluate(`(() => {
+        const real = fetch;
+        window.fetch = async (...asked) => {
+          const answer = await (await real(...asked)).json();
+          return Response.json({ ...answer, attention: [], attentionTotal: 0 });
+        };
+        document.dispatchEvent(new Event('visibilitychange'));
+      })()`);
+      await page.sees('Nothing needs attention');
     });
 
     await task('an edit that was not applied is deleted', {
