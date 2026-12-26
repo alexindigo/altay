@@ -1,0 +1,349 @@
+import { Show } from 'solid-js';
+import type { Certificate, Server } from '../../../src/admin/types.ts';
+import type { Problem } from '../client/api.ts';
+import { describeLink, problemWords } from '../client/link.ts';
+import { address } from '../client/routes.ts';
+import { Confirmation } from '../components/Confirmation.tsx';
+import { Form, LongField } from '../components/Form.tsx';
+import { Heading, Section } from '../components/Heading.tsx';
+import { Button, Link } from '../components/Link.tsx';
+import { Notice } from '../components/Notice.tsx';
+import { Disclosure, Panel } from '../components/Panel.tsx';
+import { Row } from '../components/Row.tsx';
+import { Status } from '../components/Status.tsx';
+import {
+  type PageResource,
+  Ready,
+  useApplication,
+  useGo,
+  useResource,
+  useTask,
+} from './support.tsx';
+
+const text = {
+  title: 'Public server',
+  overview: 'Overview',
+  explain:
+    'The public server keeps phones in sync away from home. At home, the same address connects them directly to Altay.',
+  one: 'One address, at home and away',
+  carries:
+    'It carries all calendars and address books. People and sharing stay under your control at home.',
+  trust:
+    'Data is encrypted on disk. The running server can read it while a phone syncs. Use a machine you trust.',
+  pair: 'Pair a public server',
+  connect: 'Connect from home',
+  step1: 'Start Altay on the public server.',
+  step2: 'Copy the whole pairing code from its startup log and paste it below.',
+  code: 'Pairing code',
+  paste: 'Paste the full code here',
+  codeHint:
+    'Keep this code private. It expires after 15 minutes or 10 wrong tries.',
+  pairAction: 'Pair server',
+  pairing: 'Pairing...',
+  paired: 'The public server is paired.',
+  expired: 'This code no longer works',
+  expiredText:
+    'Get a fresh code from the public server that syncs phones away from home.',
+  taken: 'This server is already paired',
+  takenText:
+    'It belongs to another Home, or to this one from before a restore. Start a fresh public server and use its code.',
+  remove: 'Remove server',
+  secure: 'Secure connections',
+  certificate: 'Certificate',
+  used: {
+    server: 'Used at home and away',
+    files: 'From files on the home machine',
+  },
+  valid: (date: string) => `Valid until ${date}`,
+  noCertificate: 'There is no certificate yet',
+  noCertificateText:
+    'Phones need it to check that they connect to the right server. Wait for it before adding a phone.',
+  waiting: 'Waiting for the certificate',
+  waitingText:
+    'The certificate lets phones check they are connecting to the right server. Wait for it before adding a phone.',
+  failed: 'The certificate could not be renewed',
+  failedNew: 'There is no valid certificate',
+  works: (date: string) => `The current one still works until ${date}.`,
+  mustWait: 'Phones cannot be set up until there is one.',
+  checkName:
+    'Check that the public name points to this server and that port 80 is reachable from the internet.',
+  checkFiles: 'Check the certificate files on the home machine.',
+  reason: (words: string) => `The certificate service said: ${words}`,
+  again: 'Check again',
+  name: 'Public name',
+  noName: 'Not set',
+  details: 'Details',
+  where: 'Where are my changes?',
+  whereText:
+    'Both servers keep a copy. When the link drops, each can accept edits. They exchange changes again when the link returns.',
+  removeTitle: 'Remove the public server?',
+  removeText: (name: string) =>
+    `The public server keeps phones in sync away from home. Home will stop waiting for it, even if it is offline. Changes made away that never reached Home will be lost, including from phones when they refresh. Apps will check the full list again. Make sure Home has its own certificate for ${name}.`,
+  removeAction: 'Remove public server',
+  accept: 'I understand that changes still waiting to reach Home will be lost.',
+  removed: 'The public server was removed.',
+};
+
+const back = () => ({ to: address('home'), label: text.overview });
+
+/** The status panel of one server, from what Home says about it. */
+export function useStatus() {
+  const app = useApplication();
+  return (
+    { now, link, publicName }: Pick<Server, 'now' | 'link' | 'publicName'>,
+    context: Parameters<typeof describeLink>[3] & { linked?: boolean } = {},
+  ) => [{
+    id: 'server',
+    server: publicName,
+    serverLabel: context.linked
+      ? <Link to={address('server')} style='inline'>{text.title}</Link>
+      : <strong>{text.title}</strong>,
+    ...describeLink(link, now, app.formats, context),
+  }];
+}
+
+export function ServerPage() {
+  const server = useResource((call) => call('GET /server'), { live: true });
+  return (
+    <Ready of={server}>
+      {(data) => (
+        <Show
+          when={data().link.state !== 'none'}
+          fallback={<WhyPage server={data()} resource={server} />}
+        >
+          <Paired server={data()} resource={server} />
+        </Show>
+      )}
+    </Ready>
+  );
+}
+
+function WhyPage(props: { server: Server; resource: PageResource<Server> }) {
+  const status = useStatus();
+  return (
+    <>
+      <Heading title={text.title} back={back()} />
+      <Status links={status(props.server)} />
+      <Show when={props.server.certificate.state !== 'ready'}>
+        <Section title={text.secure}>
+          <CertificateState
+            certificate={props.server.certificate}
+            local
+            onCheck={() => void props.resource.load()}
+          />
+        </Section>
+      </Show>
+      <Panel title={text.one}>
+        <p>{text.explain} {text.carries}</p>
+        <p>{text.trust}</p>
+        <Link to={address('pair')} style='primary' icon='server'>
+          {text.pair}
+        </Link>
+      </Panel>
+    </>
+  );
+}
+
+function Paired(props: { server: Server; resource: PageResource<Server> }) {
+  const status = useStatus();
+  const problem = () => {
+    const { link } = props.server;
+    return link.state !== 'none' && link.problem
+      ? problemWords[link.problem]
+      : null;
+  };
+  return (
+    <>
+      <Heading title={text.title} back={back()}>
+        <Link to={address('unpair')} style='remove'>{text.remove}</Link>
+      </Heading>
+      <Status
+        links={status(props.server, {
+          certificate: props.server.certificate.state,
+        })}
+      />
+      <Show when={problem()}>
+        {(words) => (
+          <Notice tone='warn' title={words().title} text={words().text} />
+        )}
+      </Show>
+      <Section title={text.secure}>
+        <CertificateState
+          certificate={props.server.certificate}
+          onCheck={() => void props.resource.load()}
+        />
+        <Row
+          icon='server'
+          title={text.name}
+          note={props.server.publicName ?? text.noName}
+          end={
+            <Link to={address('name')} label={`${text.name}, details`}>
+              {text.details}
+            </Link>
+          }
+        />
+      </Section>
+      <Disclosure title={text.where}>
+        <p>{text.whereText}</p>
+      </Disclosure>
+    </>
+  );
+}
+
+function CertificateState(props: {
+  certificate: Certificate;
+  /** From files, because there is no public server. */
+  local?: boolean;
+  onCheck(): void;
+}) {
+  const { formats } = useApplication();
+  const check = () => (
+    <Button style='plain' onPress={() => props.onCheck()}>{text.again}</Button>
+  );
+  const state = () => {
+    const now = props.certificate;
+    if (now.state === 'ready') {
+      return (
+        <Row
+          icon='lock'
+          title={text.certificate}
+          note={text.used[now.source]}
+          value={text.valid(formats.date(now.validUntil))}
+        />
+      );
+    }
+    if (now.state === 'failed') {
+      return (
+        <Notice
+          tone='warn'
+          title={now.validUntil === null ? text.failedNew : text.failed}
+          text={failedWords(now, formats.date, props.local ?? false)}
+          action={check()}
+        />
+      );
+    }
+    return now.state === 'waiting'
+      ? (
+        <Notice
+          title={text.waiting}
+          text={text.waitingText}
+          action={check()}
+        />
+      )
+      : (
+        <Notice
+          tone='warn'
+          title={text.noCertificate}
+          text={text.noCertificateText}
+          action={check()}
+        />
+      );
+  };
+  return <>{state()}</>;
+}
+
+export function failedWords(
+  { validUntil, reason }: Certificate & { state: 'failed' },
+  date: (at: number) => string,
+  local: boolean,
+): string {
+  return [
+    validUntil === null ? text.mustWait : text.works(date(validUntil)),
+    local ? text.checkFiles : text.checkName,
+    reason && text.reason(reason),
+  ].filter(Boolean).join(' ');
+}
+
+/** What to say above the form. The others are said beside the button. */
+function pairingNotice(
+  problem: Problem | null,
+): { title: string; text: string } | null {
+  if (problem?.code === 'pairing_expired') {
+    return { title: text.expired, text: text.expiredText };
+  }
+  if (problem?.code === 'server_taken') {
+    return { title: text.taken, text: text.takenText };
+  }
+  return null;
+}
+
+export function Pair() {
+  const app = useApplication();
+  const go = useGo();
+  const task = useTask();
+  const notice = () => pairingNotice(task.state().problem);
+  return (
+    <>
+      <Heading
+        title={text.pair}
+        back={{ to: address('server'), label: text.title }}
+      />
+      <Show when={notice()} fallback={<p>{text.explain}</p>}>
+        {(words) => (
+          <Notice
+            tone='warn'
+            title={words().title}
+            text={words().text}
+            answer
+          />
+        )}
+      </Show>
+      <Panel title={text.connect}>
+        <Form
+          task={notice() ? { ...task.state(), problem: null } : task.state()}
+          submit={text.pairAction}
+          busy={text.pairing}
+          cancel={address('server')}
+          onSubmit={(value) =>
+            task.run(async () => {
+              await app.call('POST /server', {
+                body: { code: value('code').trim() },
+              });
+              app.announce(text.paired);
+              go(address('server'));
+            })}
+        >
+          <ol>
+            <li>{text.step1}</li>
+            <li>{text.step2}</li>
+          </ol>
+          <LongField
+            label={text.code}
+            name='code'
+            placeholder={text.paste}
+            hint={text.codeHint}
+          />
+        </Form>
+      </Panel>
+    </>
+  );
+}
+
+export function Unpair() {
+  const app = useApplication();
+  const go = useGo();
+  const server = useResource((call) => call('GET /server'));
+  const task = useTask();
+  function remove(): void {
+    void task.run(async () => {
+      await app.call('DELETE /server');
+      app.announce(text.removed);
+      go(address('home'));
+    });
+  }
+  return (
+    <Ready of={server}>
+      {(data) => (
+        <Confirmation
+          title={text.removeTitle}
+          back={{ to: address('server'), label: text.title }}
+          text={text.removeText(data().publicName ?? 'the public name')}
+          action={text.removeAction}
+          accept={text.accept}
+          task={task.state()}
+          onConfirm={remove}
+        />
+      )}
+    </Ready>
+  );
+}

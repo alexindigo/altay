@@ -1,0 +1,196 @@
+import { assertEquals } from '@std/assert';
+import type { Link, Minute } from '../../src/admin/types.ts';
+import {
+  accessWords,
+  capital,
+  grantable,
+  losers,
+} from '../../web/src/client/access.ts';
+import { colorChoices, dotLook } from '../../web/src/client/colors.ts';
+import {
+  collectionNoun,
+  createFormats,
+  duration,
+  firstName,
+  initials,
+  listOf,
+  plural,
+} from '../../web/src/client/format.ts';
+import {
+  describeLink,
+  describeMinutes,
+  spans,
+} from '../../web/src/client/link.ts';
+import { formats, NOW } from './sample.ts';
+
+const MINUTE = 60_000;
+const DAY = 1440 * MINUTE;
+
+Deno.test('times are in words of the reader', () => {
+  assertEquals(formats.heading(NOW), 'Saturday, Dec 26 / 10:42 AM');
+  assertEquals(formats.moment(NOW - MINUTE, NOW), '10:41 AM');
+  assertEquals(formats.stamp(NOW, NOW), 'Today, 10:42 AM');
+  assertEquals(formats.moment(NOW - DAY, NOW), 'Yesterday, 10:42 AM');
+  assertEquals(formats.moment(NOW - 3 * DAY, NOW), 'Dec 23, 10:42 AM');
+  assertEquals(formats.day(NOW - 400 * DAY, NOW), 'Nov 21, 2025');
+  assertEquals(formats.date(NOW), 'Dec 26, 2026');
+  assertEquals(formats.fullDate(NOW), 'December 26, 2026');
+  assertEquals(formats.past(NOW, NOW), 'today at 10:42 AM');
+  assertEquals(formats.past(NOW - 3 * DAY, NOW), 'on Dec 23 at 10:42 AM');
+  assertEquals(createFormats(false, 'UTC').time(NOW), '15:42');
+  assertEquals(createFormats(false, 'UTC').time(Date.UTC(2026, 0, 1)), '00:00');
+});
+
+Deno.test('yesterday is the day before, also when the clocks change', () => {
+  const now = Date.parse('2026-11-01T23:30:00-05:00');
+  const at = Date.parse('2026-10-31T12:00:00-04:00');
+  assertEquals(formats.day(at, now), 'Yesterday');
+  assertEquals(formats.day(at - DAY, now), 'Oct 30');
+  const spring = Date.parse('2026-03-09T00:30:00-04:00');
+  assertEquals(formats.day(spring - DAY, spring), 'Mar 7');
+});
+
+Deno.test('the time in an event is not converted', () => {
+  const far = createFormats(true, 'Asia/Tokyo');
+  const at = { date: '2026-12-27', time: '17:00', zone: 'America/New_York' };
+  assertEquals(far.eventTime(at), '5:00 PM');
+  assertEquals(far.eventTime({ ...at, time: null }), null);
+  assertEquals(far.eventDay(at.date), 'Dec 27');
+  assertEquals(far.eventDate(at.date), 'Sunday, Dec 27, 2026');
+});
+
+Deno.test('lengths of time', () => {
+  assertEquals(duration(20_000), 'less than a minute');
+  assertEquals(duration(-2 * MINUTE), '2 minutes');
+  assertEquals(duration(90 * MINUTE), '1 hour 30 minutes');
+  assertEquals(duration(2 * DAY), '2 days');
+});
+
+Deno.test('names and lists', () => {
+  assertEquals(plural(1, 'person', 'people'), '1 person');
+  assertEquals(plural(0, 'device'), '0 devices');
+  assertEquals(firstName('  Jun Vale'), 'Jun');
+  assertEquals(initials('Theo Alexandrov-Winterbourne'), 'TA');
+  assertEquals(initials('nina'), 'N');
+  assertEquals(initials(''), '');
+  assertEquals(listOf([]), '');
+  assertEquals(listOf(['a', 'b', 'c']), 'a, b and c');
+  assertEquals(collectionNoun('tasks'), 'calendar');
+  assertEquals(collectionNoun('contacts'), 'address book');
+});
+
+Deno.test('colors: known, chosen in an app, and nonsense', () => {
+  assertEquals(dotLook('#108176'), { tone: 'pine', custom: null });
+  assertEquals(dotLook('#FF00AA'), { tone: '', custom: '#FF00AA' });
+  assertEquals(dotLook('red;x'), { tone: '', custom: null });
+  assertEquals(dotLook(null), { tone: '', custom: null });
+  assertEquals(colorChoices(null).length, 4);
+  assertEquals(colorChoices('#ff00aa')[0].value, '#ff00aa');
+});
+
+Deno.test('access that can be given again', () => {
+  const base = {
+    device: { id: 'd', name: 'D', kind: 'davx5' as const },
+    person: { id: 'p', name: 'P', username: 'p' },
+    collection: {
+      id: 'c',
+      name: 'C',
+      color: null,
+      contents: 'events' as const,
+    },
+  };
+  const from = (
+    backup: 'read' | 'write' | null,
+    away: 'read' | 'write' | null,
+    now: 'read' | 'write' | null,
+  ) => grantable({ ...base, backup, away, now });
+  assertEquals(from('write', 'read', 'read'), 'write');
+  assertEquals(from('read', null, null), 'read');
+  assertEquals(from(null, 'write', null), 'write');
+  assertEquals(from('write', 'read', 'write'), null);
+  assertEquals(accessWords(null), 'no access');
+  assertEquals(capital(accessWords('write')), 'Can change');
+  assertEquals(
+    losers({
+      ...base.collection,
+      owner: base.person,
+      shares: [{
+        person: { id: 'q', name: 'Q Vale', username: 'q' },
+        access: 'read',
+      }],
+    }),
+    'P and Q',
+  );
+});
+
+const pattern = (text: string): Minute[] =>
+  [...text].map((one) => one === 'u' ? 'up' : one === 'd' ? 'down' : 'unknown');
+
+Deno.test('the strip in words', () => {
+  const at = (index: number) => `m${index}`;
+  assertEquals(spans(pattern('uudd')).length, 2);
+  assertEquals(describeMinutes(pattern('uuuu'), at), 'Connected throughout.');
+  assertEquals(
+    describeMinutes(pattern('udduu'), at),
+    'Disconnected from m1 until m3.',
+  );
+  assertEquals(
+    describeMinutes(pattern('??uud'), at),
+    'No reading from m0 until m2. Disconnected since m4.',
+  );
+  assertEquals(describeMinutes(pattern('dd'), at), 'Disconnected throughout.');
+});
+
+Deno.test('the link in words', () => {
+  const up: Link = {
+    state: 'up',
+    since: NOW - 11 * MINUTE,
+    retrying: false,
+    lastSync: NOW,
+    inSync: true,
+    problem: null,
+    clockDifference: 0,
+    minutes: pattern('u'.repeat(30)),
+  };
+  const say = (link: Link, context = {}) => {
+    const { title, status, look } = describeLink(link, NOW, formats, context);
+    return [look, title, status];
+  };
+  assertEquals(say(up), ['linked', 'Everything is in sync', 'Connected']);
+  assertEquals(say({ ...up, inSync: false })[1], 'The link is up');
+  assertEquals(say(up, { certificate: 'waiting' })[1], 'The link is up');
+  const back = {
+    ...up,
+    minutes: pattern(`${'d'.repeat(10)}${'u'.repeat(20)}`),
+  };
+  assertEquals(say(back), [
+    'linked',
+    'Back in sync',
+    'Reconnected at 10:31 AM',
+  ]);
+  assertEquals(say({ ...back, inSync: false })[1], 'The link is up');
+  assertEquals(say({ ...up, state: 'down' }), [
+    'down',
+    'The link is down',
+    'Disconnected since 10:31 AM',
+  ]);
+  assertEquals(say({ ...up, state: 'down', retrying: true }), [
+    'retry',
+    'Reconnecting',
+    'Disconnected since 10:31 AM',
+  ]);
+  assertEquals(say({ state: 'none' }), [
+    'local',
+    'Syncing at home',
+    'Home only',
+  ]);
+  assertEquals(say({ state: 'none' }, { first: true })[1], 'Ready to connect');
+  const { record } = describeLink(
+    { ...up, lastSync: null, minutes: pattern(`?${'u'.repeat(29)}`) },
+    NOW,
+    formats,
+  );
+  assertEquals(record?.lastSync, 'No sync yet');
+  assertEquals([record?.from, record?.to], ['10:13 AM', '10:42 AM']);
+  assertEquals(record?.someUnknown, true);
+});
