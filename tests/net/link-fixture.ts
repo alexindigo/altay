@@ -47,6 +47,7 @@ export const emptyPage = (): AllPage => ({
   devices: [],
   removed: { devices: [], collections: [] },
   revisions: [],
+  refused: [],
   next: null,
 });
 
