@@ -33,6 +33,7 @@ import {
   pair,
   single,
   type TestNode,
+  withCollections,
 } from './setup.ts';
 
 const listed = (node: TestNode) => node.read((db) => listRefused(db));
@@ -122,7 +123,7 @@ Deno.test('rule 1: nothing that decides about versions or that apps see has chan
 });
 
 Deno.test('rule 2: only valid content of a device that may write there', async () => {
-  const { node, entry, work } = await single();
+  const { node, phone, entry, work } = await single();
   await using _ = node;
   const reader = await newPhone([{ ...entry, access: 'read' }]);
   await writeAccess(node.store, { devices: [reader] });
@@ -132,6 +133,11 @@ Deno.test('rule 2: only valid content of a device that may write there', async (
   assertEquals(await keep(calendar, 'a/b', 'u', 'lost'), 'not-kept');
   const wrong = { contentType: 'text/calendar', body: 'nonsense' };
   assertEquals((await calendar.keepRefused('x', wrong)).kind, 'not-kept');
+  // The access can be taken away while the request runs, and then the device too.
+  const reduced = await withCollections(phone, [{ ...entry, access: 'read' }]);
+  await writeAccess(node.store, { devices: [reduced] });
+  assertEquals(calendar.access, 'write');
+  assertEquals(await keep(calendar, 'x', 'u', 'lost'), 'not-kept');
   await node.sql('DELETE FROM devices');
   assertEquals(await keep(calendar, 'x', 'u', 'lost'), 'not-kept');
   assertEquals(await listed(node), []);
