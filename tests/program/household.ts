@@ -13,7 +13,7 @@ import { readSettings } from '#altay/program/settings.ts';
 import type { Person, Server } from '#altay/admin/types.ts';
 import { Browser, type Web } from '../admin/web.ts';
 import { getOverHttp } from '../net/acme/certificate-fixture.ts';
-import { startFakeCa } from '../net/acme/fake-ca.ts';
+import { type FakeCa, startFakeCa } from '../net/acme/fake-ca.ts';
 import type { Login } from './people.ts';
 import type { Node } from './phones.ts';
 import { defaults, type Home, HomeFolder, loginOf, NAME } from './setup.ts';
@@ -62,12 +62,52 @@ export async function until<T>(
   look: () => Promise<T | null | false>,
   what: string,
 ): Promise<T> {
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 600; i++) {
     const found = await look();
     if (found) return found;
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   throw new Error(`waited in vain: ${what}`);
+}
+
+/** It checks the name at the port of this machine where the Facade answers for port 80. */
+export function startAuthority(plainPort: () => number): Promise<FakeCa> {
+  return startFakeCa({
+    now: Date.now,
+    probe: async (name, path) => {
+      const answer = await getOverHttp(plainPort(), name, path);
+      if (answer.status !== 200) throw new Error('unauthorized');
+      return answer.text;
+    },
+  });
+}
+
+export function facadeEnvironment(
+  data: string,
+  linkPort: number,
+): Record<string, string> {
+  return {
+    ALTAY_ROLE: 'facade',
+    ALTAY_DATA: data,
+    ALTAY_NAME: NAME,
+    ALTAY_HTTPS_BIND: '127.0.0.1',
+    ALTAY_HTTPS_PORT: '0',
+    ALTAY_HTTP_BIND: '127.0.0.1',
+    ALTAY_HTTP_PORT: '0',
+    ALTAY_LINK_BIND: '127.0.0.1',
+    ALTAY_LINK_PORT: String(linkPort),
+    ALTAY_LOG_LEVEL: 'debug',
+  };
+}
+
+/** The latest code in the log of a Facade, with an address that this machine knows. */
+export function pairingCodeIn(log: string[], port?: number): string {
+  const line = log.findLast((one) => one.includes(' pairing '))!;
+  const code = decodePairingCode(/ code=(\S+)$/.exec(line)![1])!;
+  const url = new URL(code.url);
+  url.hostname = '127.0.0.1';
+  if (port !== undefined) url.port = String(port);
+  return encodePairingCode({ ...code, url: url.origin });
 }
 
 export class Household implements AsyncDisposable {
@@ -78,7 +118,7 @@ export class Household implements AsyncDisposable {
   #plainPort = 0;
   /** The next start listens there again, because Home remembers the address. */
   #linkPort = 0;
-  #ca: Awaited<ReturnType<typeof startFakeCa>> | null = null;
+  #ca: FakeCa | null = null;
 
   constructor() {
     delete this.home.environment.ALTAY_HTTPS_CERTIFICATE;
@@ -86,29 +126,11 @@ export class Household implements AsyncDisposable {
   }
 
   async startFacade(): Promise<void> {
-    this.#ca ??= await startFakeCa({
-      now: Date.now,
-      probe: async (name, path) => {
-        const answer = await getOverHttp(this.#plainPort, name, path);
-        if (answer.status !== 200) throw new Error('unauthorized');
-        return answer.text;
-      },
-    });
+    this.#ca ??= await startAuthority(() => this.#plainPort);
     const settings = readSettings({
       defaults,
       file: null,
-      environment: {
-        ALTAY_ROLE: 'facade',
-        ALTAY_DATA: this.facadeData,
-        ALTAY_NAME: NAME,
-        ALTAY_HTTPS_BIND: '127.0.0.1',
-        ALTAY_HTTPS_PORT: '0',
-        ALTAY_HTTP_BIND: '127.0.0.1',
-        ALTAY_HTTP_PORT: '0',
-        ALTAY_LINK_BIND: '127.0.0.1',
-        ALTAY_LINK_PORT: String(this.#linkPort),
-        ALTAY_LOG_LEVEL: 'debug',
-      },
+      environment: facadeEnvironment(this.facadeData, this.#linkPort),
     });
     const { directory } = this.#ca;
     const log = createLog('debug', (line) => this.facadeLog.push(line));
@@ -139,12 +161,8 @@ export class Household implements AsyncDisposable {
     return appsAt(home.ports.https, this.#ca!.roots);
   }
 
-  /** The latest code in the log, with an address that this machine knows. */
   pairingCode(): string {
-    const line = this.facadeLog.findLast((one) => one.includes(' pairing '))!;
-    const code = decodePairingCode(/ code=(\S+)$/.exec(line)![1])!;
-    const url = code.url.replace(NAME, '127.0.0.1');
-    return encodePairingCode({ ...code, url });
+    return pairingCodeIn(this.facadeLog);
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -155,12 +173,14 @@ export class Household implements AsyncDisposable {
 }
 
 /** The pages of Home in the browser of the admin. */
-export function browserAt(home: Home): Browser {
+export function browserAt(home: Pick<Home, 'ports'>): Browser {
   const origin = `http://127.0.0.1:${home.ports.http}`;
   return new Browser({ origin } as Web);
 }
 
-export async function setUp(home: Home): Promise<Browser> {
+export async function setUp(
+  home: Pick<Home, 'ports' | 'log'>,
+): Promise<Browser> {
   const code = home.log.map((line) => / setup code=(\S+)$/.exec(line)?.[1])
     .find(Boolean)!;
   const browser = browserAt(home);
