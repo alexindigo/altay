@@ -1,4 +1,5 @@
 import { assertEquals } from '@std/assert';
+import { listRefused } from '#altay/store/refused.ts';
 import { addPerson, newCollection } from './people.ts';
 import { Phone, twoPhones } from './phones.ts';
 import { event, type Home, HomeFolder, ICS } from './setup.ts';
@@ -106,4 +107,24 @@ Deno.test('an event that an iPhone moves keeps the change of another device', as
       });
     }
   }
+});
+
+Deno.test('an edit that a phone loses is kept by Home, once', async () => {
+  await using folder = new HomeFolder();
+  const [one, two] = await twoPhones(folder);
+  await folder.run(async (home) => {
+    await one.save(home, 'a.ics', event('a', 'Dentist'));
+    await two.refresh(home);
+    await one.save(home, 'a.ics', event('a', 'At nine'));
+    const lost = event('a', 'At ten');
+    // The answer is the same however often the phone tries.
+    assertEquals(await two.save(home, 'a.ics', lost), 412);
+    assertEquals(await two.save(home, 'a.ics', lost), 412);
+    await two.refresh(home);
+    assertEquals(two.titles(), { 'a.ics': 'At nine' });
+  });
+  const kept = await folder.prepare((store) =>
+    store.read((db) => Promise.resolve(listRefused(db)))
+  );
+  assertEquals(kept.length, 1);
 });
