@@ -108,6 +108,7 @@ Deno.test('a read keeps its view, and does not wait for a write', async () => {
       assertEquals(await count(store), 1);
       assertEquals(await pos(db), 0);
       assertEquals(await store.read(pos), 1);
+      assertEquals(store.look((now) => readNode(now).pos), 1);
       return null;
     });
     const { db, close } = store.openSnapshot();
@@ -118,6 +119,26 @@ Deno.test('a read keeps its view, and does not wait for a write', async () => {
     assertThrows(() => store.openSnapshot(), Error, 'closed');
     await assertRejects(() => count(store), Error, 'closed');
     await store.close();
+  });
+});
+
+Deno.test('every close waits until the store is closed', async () => {
+  await withPath(async (path) => {
+    const store = home(path);
+    const wait = Promise.withResolvers<void>();
+    const order: string[] = [];
+    const writing = store.write(async (db) => {
+      await wait.promise;
+      order.push(readNode(db).role);
+    });
+    await Promise.resolve(); // The write has begun.
+    const closing = [store.close(), store.close()].map((one) =>
+      one.then(() => order.push('closed'))
+    );
+    const late = assertRejects(() => count(store), Error, 'closed');
+    wait.resolve();
+    await Promise.all([writing, late, ...closing]);
+    assertEquals(order, ['home', 'closed', 'closed']);
   });
 });
 

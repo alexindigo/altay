@@ -166,20 +166,20 @@ class StoredCollection implements Collection {
     const token = parseToken(text);
     if (token === null) return { kind: 'invalid-token' };
     const { catchUps } = this.#store;
-    const covered = await this.#store.read((db) =>
-      Promise.resolve(covers(this.#store, db, token))
-    );
-    if (!covered && !await catchUps.now()) {
-      catchUps.refuse(this.#device.id, this.path);
-      return BEHIND;
-    }
+    const { asked } = catchUps;
+    const isBehind = () =>
+      !this.#store.look((db) => covers(this.#store, db, token));
+    if (
+      isBehind() && !await catchUps.now() &&
+      catchUps.refuse(this.#device.id, this.path, asked, isBehind)
+    ) return BEHIND;
     return await this.#store.read(async (db) => {
       const place = await this.#place(db);
       return await changesSince(this.#store, db, place, token);
     });
   }
 
-  /** For listings without a token: amendments 1 and 2 of the API. */
+  /** For listings without a token: amendments 1 and 2 of the API. The refusals are read after waiting. */
   async #mustWait(): Promise<boolean> {
     const { catchUps } = this.#store;
     return !await catchUps.now() &&

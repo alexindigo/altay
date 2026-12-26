@@ -57,6 +57,7 @@ export class Store {
   #closed = false;
   #open = 0;
   #truncate = true;
+  #closing: Promise<void> | null = null;
 
   /** Creates or opens the database, and begins a new run before anything is answered. */
   constructor(options: StoreOptions) {
@@ -192,6 +193,16 @@ export class Store {
     }
   }
 
+  /** A short read without keys. Nothing else can happen until it returns. */
+  look<T>(work: (db: Database) => T): T {
+    const { db, close } = this.openSnapshot();
+    try {
+      return work(db);
+    } finally {
+      close();
+    }
+  }
+
   /** For reads that outlive one call. The caller must close it. */
   openSnapshot(): { db: Database; close: () => void } {
     if (this.#closed) throw new Error('the store is closed');
@@ -216,12 +227,15 @@ export class Store {
     };
   }
 
-  /** Waits for the writes that have begun. */
-  async close(): Promise<void> {
-    if (this.#closed) return;
-    const last = this.#last;
+  /** Takes no new work, and waits for the writes that have begun. Every call waits for the same end. */
+  close(): Promise<void> {
+    this.#closing ??= this.#close();
+    return this.#closing;
+  }
+
+  async #close(): Promise<void> {
     this.#closed = true;
-    await last;
+    await this.#last;
     for (const db of this.#idle.splice(0)) db.close();
     this.#db.close();
   }
