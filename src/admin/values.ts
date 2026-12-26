@@ -47,8 +47,9 @@ export function shownColor(text: string | null): Color | null {
 
 /** For hashing. The same password can arrive in different forms from different keyboards. */
 export function cleanPassword(text: string, field: FieldName): string {
-  const usable = text !== '' && text.length <= MAX_PASSWORD &&
-    text.isWellFormed();
+  const password = text.normalize('NFC');
+  const usable = password !== '' && password.length <= MAX_PASSWORD &&
+    password.isWellFormed();
   if (!usable) throw invalid(field);
-  return text.normalize('NFC');
+  return password;
 }

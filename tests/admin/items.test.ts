@@ -39,6 +39,7 @@ import {
   type Gadget,
   gadget,
   openNamed,
+  signIn,
 } from './family.ts';
 
 const event = (uid: string, title: string, day = 27): NewItem => ({
@@ -407,6 +408,26 @@ Deno.test('history goes on page by page, the latest first', async () => {
       'bad_request',
     );
   }
+});
+
+Deno.test('the order of the history fits its times, also after a clock was set back', async () => {
+  await using both = await pair();
+  const calendar = await both.here();
+  const { clock } = both.node;
+  await calendar.put('early', event('e', 'Early'), {});
+  clock.tick(1000);
+  await calendar.put('early', event('e', 'Early!'), {});
+  clock.tick(1000);
+  await calendar.put('old', event('m', 'Moved'), {});
+  // Its new name has an earlier time than the version that it replaces.
+  clock.tick(-2000);
+  const session = await signIn(both.node, both.phone);
+  const { path } = calendar;
+  await session.move({ path, name: 'old' }, { path, name: 'new' }, {}, false);
+  const items = await historyOf(both);
+  assertEquals(items.map(({ title }) => title), ['Moved', 'Early!']);
+  const times = items.map(({ changedAt }) => changedAt);
+  assertEquals(times, times.toSorted((a, b) => b - a));
 });
 
 Deno.test('the history of a removed calendar can be read, not restored', async () => {

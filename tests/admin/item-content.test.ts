@@ -45,7 +45,10 @@ Deno.test('an event with everything', () => {
     place: 'Cedar Hall',
     details: [
       { name: 'notes', value: 'Bring notes\nand water' },
-      { name: 'repeats', value: 'Every week on Sunday, until 2027-01-31' },
+      {
+        name: 'repeats',
+        value: 'Every week on Sunday, until 2027-01-31 00:00 UTC',
+      },
       {
         name: 'changed-dates',
         value: '2027-01-03 17:00 Europe/Oslo: left out',
@@ -91,6 +94,16 @@ Deno.test('times: with a length, in UTC, floating, and without an end', () => {
     null,
   ]);
   assertEquals(both('DTSTART:nonsense'), [null, null]);
+});
+
+Deno.test('a length counts real hours when the clock changes', () => {
+  const end = (start: string, duration: string) =>
+    contentOf(event(start, `DURATION:${duration}`)).end?.time;
+  const night = 'DTSTART;TZID=America/New_York:20260308T010000';
+  assertEquals(end(night, 'PT2H'), '04:00');
+  assertEquals(end(night, 'P1D'), '01:00');
+  assertEquals(end('DTSTART:20260308T010000', 'PT2H'), '03:00');
+  assertEquals(end('DTSTART;TZID=Nowhere:20260308T010000', 'PT2H'), '03:00');
 });
 
 Deno.test('a task has a due time, and that is its day', () => {
@@ -160,6 +173,8 @@ Deno.test('a contact', () => {
       { name: 'notes', value: 'Plays cello' },
     ],
   });
+  const parts = contentOf(card('FN:J', 'ORG:Acme\\\\;Sales\\;Oslo')).details;
+  assertEquals(parts, [{ name: 'organization', value: 'Acme\\, Sales;Oslo' }]);
   assertEquals(contentOf(card('ORG:Cedar Hall')).title, 'Cedar Hall');
   assertEquals(contentOf(card('X-A:1')).title, null);
 });
@@ -187,6 +202,12 @@ Deno.test('other differences are only what is neither shown nor bookkeeping', ()
       ...['DTSTART:20270110T170000Z', `DESCRIPTION:${text}`, 'END:VEVENT'],
     );
   assert(hasOtherDifferences([day('a'), day('b')]));
+  const late = (trigger: string) =>
+    day('a').replace(
+      'DESCRIPTION:a\r\n',
+      `BEGIN:VALARM\r\nTRIGGER:${trigger}\r\nEND:VALARM\r\n`,
+    );
+  assert(hasOtherDifferences([late('-PT5M'), late('-PT9M')]));
 });
 
 Deno.test('only the bookkeeping of the shared list is left out', () => {
@@ -223,6 +244,44 @@ Deno.test('two versions that look the same here and are not say so', () => {
   assert(!hasOtherDifferences([alarm('a'), alarm('a')]));
 });
 
+Deno.test('what is hidden counts also when something shown differs', () => {
+  const jun = card('FN:Jun', 'TEL;TYPE=HOME:1234');
+  assert(hasOtherDifferences([jun, card('FN:J', 'TEL;TYPE=WORK:1234')]));
+  assert(!hasOtherDifferences([jun, card('FN:J', 'TEL;TYPE=HOME:1234')]));
+  // Another number is a difference that people see.
+  assert(!hasOtherDifferences([jun, card('FN:Jun', 'TEL;TYPE=HOME:99')]));
+  assert(hasOtherDifferences([card('FN:A', 'N:A;B'), card('FN:B', 'N:B;A')]));
+  const meeting = (title: string, ...lines: string[]) =>
+    event(`SUMMARY:${title}`, ...lines);
+  const guest = (address: string) => `ATTENDEE;CN=Jun:mailto:${address}`;
+  assert(hasOtherDifferences([
+    meeting('A', guest('a@example.org')),
+    meeting('B', guest('b@example.org')),
+  ]));
+  assert(
+    !hasOtherDifferences([
+      meeting('A', guest('a@example.org')),
+      meeting('B', guest('a@example.org'), 'ATTENDEE;ROLE=CHAIR:mailto:x@y'),
+    ]),
+  );
+  const alarm = (trigger: string, action: string) => [
+    'BEGIN:VALARM',
+    `TRIGGER:${trigger}`,
+    `ACTION:${action}`,
+    'END:VALARM',
+  ];
+  assert(hasOtherDifferences([
+    meeting('A', ...alarm('-PT5M', 'DISPLAY')),
+    meeting('B', ...alarm('-PT5M', 'AUDIO')),
+  ]));
+  assert(
+    !hasOtherDifferences([
+      meeting('A', ...alarm('-PT5M', 'DISPLAY')),
+      meeting('A', ...alarm('-PT9M', 'AUDIO')),
+    ]),
+  );
+});
+
 Deno.test('repeat rules in words', () => {
   const words = {
     'FREQ=DAILY': 'Every day',
@@ -232,6 +291,15 @@ Deno.test('repeat rules in words', () => {
       'Every month on the last Friday, 5 times',
     'FREQ=MONTHLY;BYMONTHDAY=1,15': 'Every month on day 1 and 15',
     'freq=yearly;until=20301231': 'Every year, until 2030-12-31',
+    'FREQ=HOURLY;UNTIL=20270104T090000Z':
+      'Every hour, until 2027-01-04 09:00 UTC',
+    'FREQ=HOURLY;UNTIL=20270104T170030':
+      'Every hour, until 2027-01-04 17:00:30',
+    'FREQ=DAILY;UNTIL=soon': 'Every day (UNTIL=SOON)',
+    'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU':
+      'Every 2 weeks on Tuesday and Sunday (WKST=SU)',
+    'FREQ=WEEKLY;BYDAY=TU;WKST=SU': 'Every week on Tuesday',
+    'FREQ=YEARLY;BYWEEKNO=1;WKST=SU': 'Every year (BYWEEKNO=1, WKST=SU)',
     'FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2': 'Every month on Monday (BYSETPOS=2)',
     'FREQ=MONTHLY;BYDAY=9MO': 'Every month (BYDAY=9MO)',
     'nonsense': 'nonsense',

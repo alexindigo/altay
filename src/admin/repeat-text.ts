@@ -61,12 +61,36 @@ export function ruleText({ value }: Pick<Property, 'value'>): string {
     texts.push(`on day ${listText(monthDays)}`);
   }
   const times = take('COUNT');
-  const until = /^(\d{4})(\d\d)(\d\d)/.exec(take('UNTIL') ?? '');
-  parts.delete('WKST');
+  const until = untilText(parts.get('UNTIL') ?? '');
+  if (until !== null) parts.delete('UNTIL');
+  if (!isWeekStartNeeded(unit, interval, parts, days !== undefined)) {
+    parts.delete('WKST');
+  }
   const text = texts.join(' ') + (times ? `, ${times} times` : '') +
-    (until ? `, until ${until.slice(1).join('-')}` : '');
+    (until ? `, until ${until}` : '');
   const rest = [...parts].map(([name, value]) => `${name}=${value}`);
   return rest.length === 0 ? text : `${text} (${rest.join(', ')})`;
+}
+
+function untilText(value: string): string | null {
+  const found = /^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z?))?$/.exec(value);
+  if (found === null) return null;
+  const [, year, month, day, hour, minute, second, utc] = found;
+  const date = `${year}-${month}-${day}`;
+  if (hour === undefined) return date;
+  const time = [hour, minute, ...(second === '00' ? [] : [second])].join(':');
+  return `${date} ${time}${utc ? ' UTC' : ''}`;
+}
+
+/** Monday is the usual one. Another one changes the dates only here (RFC 5545, section 3.3.10). */
+function isWeekStartNeeded(
+  unit: string,
+  interval: number,
+  parts: ReadonlyMap<string, string>,
+  hasDays: boolean,
+): boolean {
+  return parts.get('WKST') !== 'MO' &&
+    (unit === 'week' && interval > 1 && hasDays || parts.has('BYWEEKNO'));
 }
 
 function dayText(day: string): string | null {
