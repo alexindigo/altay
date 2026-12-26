@@ -1,5 +1,5 @@
-// Runs everything until only the simulated network and clock can go on. The only real waiting in the store and
-// the link is for WebCrypto, so counting its calls is enough. Import this file before anything opens a store.
+// What is replaced around the real code. `idle` runs everything until only the simulated network and clock can
+// go on: the only real waiting in the store and the link is for WebCrypto, so counting its calls is enough. Import this file before anything opens a store.
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers';
 
@@ -24,6 +24,22 @@ for (const name of methods) {
     });
   };
 }
+
+const getRandomValues = crypto.getRandomValues.bind(crypto);
+let bytes: (() => number) | null = null;
+
+/** From now on every ID and key follows from the seed, so that a failing run can be repeated. */
+export function seedRandom(next: () => number): void {
+  bytes = next;
+}
+
+crypto.getRandomValues = (array) => {
+  if (bytes === null || !(array instanceof Uint8Array)) {
+    return getRandomValues(array);
+  }
+  for (let i = 0; i < array.length; i++) array[i] = bytes() >>> 24;
+  return array;
+};
 
 // Nothing waits for the disk: only a power cut could tell, and a synced write takes long.
 const prepare = DatabaseSync.prototype.prepare;

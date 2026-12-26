@@ -201,6 +201,15 @@ function describeCollection(node: SimNode, id: Id) {
 
 function checkSameState(w: World): void {
   const [home, facade] = [w.home, w.facade];
+  for (const node of [home, facade]) {
+    for (const device of node.picture.devices.keys()) {
+      const removed = [...node.accessOf(device).values()]
+        .some((id) => node.picture.removedCollections.has(id));
+      if (removed) {
+        w.fail('1-removed', `${device} has a removed calendar at ${node.role}`);
+      }
+    }
+  }
   const ids = [...home.picture.held.keys(), ...facade.picture.held.keys()];
   for (const id of new Set(ids)) {
     const h = describeCollection(home, id);

@@ -1,6 +1,6 @@
 // Home, Facade, phones, clocks and the network, moved to the real code from the model of the protocol. Outside
 // the nodes the world remembers what really happened, so that the checks can judge what apps are shown.
-import { idle } from './idle.ts';
+import { idle, seedRandom } from './idle.ts';
 import type { Id, Position } from '#altay/contract/ids.ts';
 import type { Collection, Result, Session } from '#altay/contract/vault.ts';
 import { clean } from '#altay/store/clean.ts';
@@ -179,6 +179,7 @@ export class World implements Names {
   }
 
   static async create(config: Config): Promise<World> {
+    seedRandom(random(config.seed ^ 0x1b873593));
     const w = new World(config);
     const next = w.#random;
     w.home = w.#newNode('home');

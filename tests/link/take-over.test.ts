@@ -2,11 +2,12 @@
 // access, a path that is taken, a record that does not open, and a collection that is lost.
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import type { DeviceRecord, KeyringEntry } from '#altay/contract/revision.ts';
+import { newId } from '#altay/crypto/ids.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
 import { rows, run } from '#altay/store/database.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
-import { setCollections } from './admin.ts';
+import { removeCollection, setCollections } from './admin.ts';
 import {
   addToHome,
   Clock,
@@ -31,6 +32,7 @@ type Lost = { unrecoverable: string[] };
 async function exchange(
   home: TestNode,
   facade: TestNode,
+  stopAfter?: 'hello' | 'merged',
 ): Promise<{ full: boolean; lost: Lost | null }> {
   const [h, f] = [home, facade].map(({ store }) =>
     new LinkStore(store, LIMITS)
@@ -42,6 +44,7 @@ async function exchange(
     await pull(f, h);
     return { full, lost: null };
   }
+  if (stopAfter === 'hello') return { full, lost: null };
   let cursor: string | null = null;
   do {
     const page = f.all(cursor);
@@ -50,6 +53,7 @@ async function exchange(
   } while (cursor !== null);
   const result = await h.takeOver({ facade: answer.head, rollback }, go);
   if ('unrecoverable' in result) return { full, lost: result };
+  if (stopAfter === 'merged') return { full, lost: null };
   for (const page of h.mergePages()) await f.putAside(page, go);
   await f.resume(result.merged, h.runs(), go);
   await h.resumed(answer.runs, go);
@@ -178,6 +182,27 @@ Deno.test('after a rollback the lower access counts, and every difference is lis
   });
 });
 
+Deno.test('access is decided once: what the admin gives afterwards stands', async () => {
+  await withBoth(async (both) => {
+    const [a, b] = [newEntry('a'), newEntry('b')];
+    const phone = await newPhone([a, b]);
+    await addToHome(both.home, [a, b], [phone]);
+    await exchange(both.home, both.facade);
+    const { account } = phone;
+    await rollBack(both, async () => {
+      await setCollections(both.home.store, account, [a]);
+      await exchange(both.home, both.facade);
+    });
+    await exchange(both.home, both.facade, 'merged');
+    assertEquals(await accessAt(both.home, phone), { a: 'write' });
+    await setCollections(both.home.store, account, [a, b]);
+    assertEquals((await exchange(both.home, both.facade)).full, true);
+    const access = { a: 'write', b: 'write' } as const;
+    assertEquals(await accessAt(both.home, phone), access);
+    assertEquals(await accessAt(both.facade, phone), access);
+  });
+});
+
 Deno.test('a recovered calendar whose path is taken gets another one', async () => {
   await withBoth(async (both) => {
     const [first, lost, again] = ['first', 'party', 'party'].map((path) =>
@@ -284,6 +309,119 @@ Deno.test('Home takes nothing but edits from the log of a Facade', async () => {
     );
     await exchange(both.home, both.facade);
     assert(await recordOf(both.home, phone) !== undefined);
+  });
+});
+
+Deno.test('what Home knew counts from this rollback, not from the first one', async () => {
+  await withBoth(async (both) => {
+    const [a, b] = [newEntry('a'), newEntry('b')];
+    const phone = await newPhone([a]);
+    await addToHome(both.home, [a], [phone]);
+    await exchange(both.home, both.facade);
+    await rollBack(both, async () => {
+      await (await open(both.home, phone, 'a')).put('x', event('u'), {});
+      await exchange(both.home, both.facade);
+    });
+    // Home notices the first rollback, and only then makes the calendar.
+    await exchange(both.home, both.facade, 'hello');
+    await addToHome(both.home, [b], [await withCollections(phone, [a, b])]);
+    await rollBack(both, async () => {
+      await exchange(both.home, both.facade);
+    });
+    await setCollections(both.home.store, phone.account, [a]);
+    await exchange(both.home, both.facade);
+    assertEquals(await accessAt(both.home, phone), { a: 'write' });
+    assertEquals(await accessAt(both.facade, phone), { a: 'write' });
+  });
+});
+
+Deno.test('an edit in a removed calendar still reaches the history of Home', async () => {
+  await withBoth(async (both) => {
+    const [kept, gone] = [newEntry('kept'), newEntry('gone')];
+    const phone = await newPhone([kept, gone]);
+    await addToHome(both.home, [kept, gone], [phone]);
+    await exchange(both.home, both.facade);
+    await rollBack(both, async () => {
+      await (await open(both.facade, phone, 'gone')).put('x', event('u'), {});
+      await removeCollection(both.home.store, gone.id);
+      const [h, f] = [both.home, both.facade]
+        .map(({ store }) => new LinkStore(store, LIMITS));
+      await pull(f, h); // Home has not asked for the edit yet
+    });
+    assertEquals(await both.facade.held(gone.id), []);
+    await exchange(both.home, both.facade);
+    const archived = (node: TestNode) =>
+      node.read((db) =>
+        rows(
+          db,
+          "SELECT 1 FROM revisions WHERE kind = 'item' AND place = 'removed'",
+        ).length
+      );
+    assertEquals(await archived(both.home), 1);
+    const [h, f] = [both.home, both.facade]
+      .map(({ store }) => new LinkStore(store, LIMITS));
+    await pull(h, f);
+    await f.confirm(h.processed(), go);
+    assertEquals(await archived(both.facade), 0, 'only the log needed it');
+  });
+});
+
+Deno.test('a calendar whose removal Home has lost leaves every record', async () => {
+  await withBoth(async (both) => {
+    const [kept, gone] = [newEntry('kept'), newEntry('gone')];
+    const phone = await newPhone([kept, gone]);
+    await addToHome(both.home, [kept, gone], [phone]);
+    await exchange(both.home, both.facade);
+    await rollBack(both, async () => {
+      await removeCollection(both.home.store, gone.id);
+      await exchange(both.home, both.facade);
+    });
+    await exchange(both.home, both.facade);
+    for (const node of [both.home, both.facade]) {
+      assertEquals(await accessAt(node, phone), { kept: 'write' });
+    }
+  });
+});
+
+Deno.test('after `merged` a phone of Home does not get older data from the Facade', async () => {
+  await withBoth(async (both) => {
+    const entry = newEntry('work');
+    const phone = await newPhone([entry]);
+    await addToHome(both.home, [entry], [phone]);
+    await exchange(both.home, both.facade);
+    await rollBack(both, async () => {
+      await (await open(both.home, phone, 'work')).put('x', event('u'), {});
+      await exchange(both.home, both.facade);
+    });
+    await exchange(both.home, both.facade, 'merged');
+    const { token } = await open(both.home, phone, 'work');
+    const there = await open(both.facade, phone, 'work');
+    assertEquals((await there.changes(token)).kind, 'behind');
+    await exchange(both.home, both.facade);
+    assertEquals((await there.changes(token)).kind, 'invalid-token');
+  });
+});
+
+Deno.test('a new hello throws away what was put aside', async () => {
+  await withBoth(async (both) => {
+    const home = new LinkStore(both.home.store);
+    const facade = new LinkStore(both.facade.store);
+    await home.putAside(facade.all(null), go);
+    await exchange(both.home, both.facade, 'hello');
+    const aside = await both.home.read((db) => rows(db, 'SELECT 1 FROM aside'));
+    assertEquals(aside, []);
+  });
+});
+
+Deno.test('a full exchange tells the Facade everything that Home refused', async () => {
+  await withBoth(async (both) => {
+    const rev = `${newId()}.5`;
+    await both.home.sql('INSERT INTO rejected VALUES (?, 1)', rev);
+    await exchange(both.home, both.facade);
+    const told = await both.facade.read((db) =>
+      rows<{ rev: string }>(db, 'SELECT rev FROM rejected')
+    );
+    assertEquals(told.map((one) => one.rev), [rev]);
   });
 });
 

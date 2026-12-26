@@ -6,6 +6,8 @@ import type { Held } from './node.ts';
 import { type Phone, revOf, World } from './world.ts';
 
 const P = 'p0';
+/** Only the random IDs and keys follow from it, and with them every order by ID. */
+const SEED = Number(Deno.env.get('ALTAY_SEED') ?? 1);
 
 function check(ok: boolean, what: string, w: World): void {
   if (!ok) throw new Error(`${what}\n${w.story()}`);
@@ -18,7 +20,7 @@ function test(name: string, work: (open: Open) => Promise<void>): void {
     const open = async () => {
       // Many worlds in one case would take much space.
       await worlds.pop()?.close();
-      const w = await World.create({ seed: 1, plain: true });
+      const w = await World.create({ seed: SEED, plain: true });
       worlds.push(w);
       return w;
     };
@@ -528,6 +530,34 @@ test('22b an older reply is still on the way', async (open) => {
   await settled(w);
 });
 
+test('22c the same at Home', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  h.paths.get(P)!.token = null; // so that its listing asks the Facade
+  await w.sync(h, P);
+  check(h.wait !== null, 'the read does not wait', w);
+  // The Facade answers, and the answer stays on the way.
+  const { network } = w;
+  const request = () => network.queue.findIndex((e) => e.to === 'facade');
+  while (request() >= 0) await w.deliver(request());
+  check(network.queue.at(-1)?.name === 'changes', 'no reply is there', w);
+  const last = await put(w, f, 'x');
+  await w.sync(f, P);
+  at(w, 1, 'home');
+  f.wait = null;
+  // With a refused token it would ask twice, which hides the first answer.
+  f.paths.get(P)!.token = null;
+  await w.sync(f, P);
+  const n = f.answers;
+  check(f.wait !== null, 'the read does not wait', w);
+  for (let i = network.queue.length; i > 0; i--) await w.deliver();
+  check(f.answers === n, 'an older reply was enough', w);
+  await w.calm();
+  check(copyOf(f, 'x') === last, 'old state', w);
+  await settled(w);
+});
+
 test('23 a new calendar, then a phone crossing', async (open) => {
   const { w, h } = await apart(open);
   await w.addCollection('p2');
@@ -831,29 +861,31 @@ test('34 a calendar removed and created again during an outage', async (open) =>
 });
 
 test('35 a new key, the link fails between two records', async (open) => {
-  const { w, h, f } = await apart(open);
+  const { w, f } = await apart(open);
   await w.replaceKey(P);
   const id = idOf(w);
   await w.setLink(true);
-  const has = (d: string) =>
-    w.facade.keyringOf(d)!.collections.find((one) => one.id === id)!.seals
+  // Home writes the records in the order of the IDs, which are random.
+  const [first, , last] = [...w.phones]
+    .sort((a, b) => a.device < b.device ? -1 : 1);
+  const has = ({ device }: Phone) =>
+    w.facade.keyringOf(device)!.collections.find((one) => one.id === id)!.seals
       .length === 2;
-  for (let i = 0; i < 60 && !has(w.phones[0].device); i++) await w.deliver();
+  for (let i = 0; i < 60 && !has(first); i++) await w.deliver();
   await w.setLink(false);
   check(
-    has(w.phones[0].device) && !has(w.phones[2].device),
+    has(first) && !has(last),
     'all records came at once',
     w,
   );
-  at(w, 0, 'facade');
-  await put(w, h, 'y');
-  const other = at(w, 2, 'facade');
-  await w.sync(other, P, {});
+  first.at = last.at = 'facade';
+  await put(w, first, 'y');
+  await w.sync(last, P);
   await w.sync(f, P);
   check(w.failures.length === 0, 'a phone cannot open y', w);
   await w.setLink(true);
   await w.calm();
-  await put(w, h, 'z');
+  await put(w, first, 'z');
   await w.calm();
   await settled(w);
 });
