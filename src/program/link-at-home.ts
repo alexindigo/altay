@@ -89,8 +89,15 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
   unpair(): Promise<void> {
     return this.#next(async () => {
       await this.#running?.close();
-      await this.#links.unpair();
       this.#running = null;
+      try {
+        await this.#links.unpair();
+      } catch (error) {
+        // It is still paired, so it goes on with that.
+        const peer = pairedPeer(this.#store);
+        if (peer !== null) await this.#connect(peer);
+        throw error;
+      }
       this.#certificate.forget();
       this.#log.info('unpaired');
     });
