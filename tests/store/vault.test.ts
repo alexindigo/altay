@@ -10,6 +10,7 @@ import { MAX_ITEM_BYTES } from '#altay/contract/vault.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { storeDevice, writeAccess } from '#altay/store/access.ts';
 import { importRevisions } from '#altay/store/import.ts';
+import { NotNowError } from '#altay/contract/vault.ts';
 import { AccessLostError } from '#altay/store/place.ts';
 import { NotFilledError } from '#altay/store/vault.ts';
 import {
@@ -58,6 +59,11 @@ Deno.test('a Facade that was never filled answers nobody', async () => {
     () => node.vault.unlock(USER, phone.password),
     NotFilledError,
   );
+});
+
+Deno.test('apps are told to ask again when there is no answer now', () => {
+  assert(new NotFilledError() instanceof NotNowError);
+  assert(new AccessLostError() instanceof NotNowError);
 });
 
 Deno.test('an item is stored as sent, listed, read and deleted', async () => {

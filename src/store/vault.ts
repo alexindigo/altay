@@ -5,14 +5,15 @@ import type {
   KeyringEntry,
   Props,
 } from '#altay/contract/revision.ts';
-import type {
-  Behind,
-  Collection,
-  Condition,
-  Ref,
-  Result,
-  Session,
-  Vault,
+import {
+  type Behind,
+  type Collection,
+  type Condition,
+  NotNowError,
+  type Ref,
+  type Result,
+  type Session,
+  type Vault,
 } from '#altay/contract/vault.ts';
 import { toBase64 } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
@@ -37,7 +38,7 @@ import { currentKeyring, type Device, findPlace, openPlace } from './place.ts';
 import type { Store } from './store.ts';
 
 /** A new Facade has nothing to show until its first full exchange ends. Apps get 503. */
-export class NotFilledError extends Error {
+export class NotFilledError extends NotNowError {
   override name = 'NotFilledError';
   constructor() {
     super('nothing is here yet');
