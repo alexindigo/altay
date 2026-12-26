@@ -142,6 +142,7 @@ export const screens: Screen[] = [
   screen('about', 'About Altay', '#/settings/about'),
   extra('x-restarted', 'Home was restarted, link down', '#/', 'restarted'),
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
+  extra('x-false-marks', 'False information', '#/server', 'false-marks'),
   extra('x-home-full', 'Home full', '#/', 'home-full'),
   extra('x-keys-left', 'Keys not replaced yet', '#/', 'keys-left'),
   extra(
@@ -208,6 +209,24 @@ export const screens: Screen[] = [
   extra('x-no-review', 'Nothing to review', '#/recovery', 'everyday'),
   extra('x-missing', 'No such page', '#/nothing', 'everyday'),
   extra('x-gone', 'Something that was removed', '#/devices/none', 'everyday'),
+  extra(
+    'x-undeletable',
+    'Conflicts without a day yet',
+    '#/conflicts',
+    'undeletable',
+  ),
+  extra(
+    'x-undeletable-conflict',
+    'A conflict that waits for the server',
+    '#/conflicts/concert',
+    'undeletable',
+  ),
+  extra(
+    'x-undeletable-history',
+    'A version that waits for another one',
+    '#/history/filed-twice',
+    'undeletable',
+  ),
   extra(
     'x-refused-title',
     'Same time: refused, title',

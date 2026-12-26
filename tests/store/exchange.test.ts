@@ -1,6 +1,7 @@
 // Two real stores with random edits on both sides, whose revisions cross in any order.
 import { assertEquals } from '@std/assert';
 import type { Collection, Listed, Session } from '#altay/contract/vault.ts';
+import { changeSettings } from '#altay/store/admin/settings.ts';
 import { clean } from '#altay/store/clean.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import {
@@ -177,6 +178,8 @@ async function quickPair(): Promise<Pair> {
   for (const node of [both.home, both.facade]) {
     node.store.setCatchUp(() => Promise.resolve(true));
   }
+  // The ordinary clean-up only. Deleted conflicts have histories of their own.
+  await changeSettings(both.home.store, { conflictDays: 100_000 });
   return both;
 }
 

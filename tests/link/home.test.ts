@@ -46,7 +46,11 @@ async function withHome(
   const store = new LinkStore(home.store);
   await store.pair(PEER);
   const other = new FacadeLink(new LinkStore(facade.store), time.timing);
-  const network = new SimNetwork({ isInvalid: () => false, note: () => {} });
+  const network = new SimNetwork({
+    isInvalid: () => false,
+    falseMarks: () => [],
+    note: () => {},
+  });
   network.connectFacade(other.handlers);
   network.up = true;
   const inner = network.transport();
@@ -304,5 +308,45 @@ Deno.test('the link goes on when nobody can be told about it', async () => {
     assertEquals(reports.length > 0 && reports.every((e) => e === error), true);
   }, () => {
     throw error;
+  });
+});
+
+Deno.test('false marks of a Facade are a problem until a full exchange without them', async () => {
+  await withHome(async ({ home, facade, link, calls, failWith }) => {
+    await facade.sql(
+      "INSERT INTO cleared VALUES (?, ?, 'AAAAAAAAAAAA')",
+      `${newId()}.7`,
+      newId(),
+    );
+    link.start();
+    await rest();
+    const state = () => {
+      const { up, inSync, stopped, problem } = link.status;
+      return { up, inSync, stopped, problem };
+    };
+    /** Ends the session with a push that does not arrive. */
+    const disconnect = async () => {
+      failWith('push', new LinkFailure('unreachable'));
+      await new LinkStore(home.store).giveUp([newId()]);
+      await rest();
+      assertEquals(link.status.up, false);
+      failWith('push', null);
+    };
+    const works = { up: true, inSync: true, stopped: false };
+    assertEquals(state(), { ...works, problem: 'false-marks' });
+    await disconnect();
+    assertEquals(link.status.problem, 'false-marks');
+    link.retry();
+    await rest();
+    assertEquals(state(), { ...works, problem: 'false-marks' });
+
+    await disconnect();
+    await facade.sql('DELETE FROM cleared');
+    await facade.sql('UPDATE node SET filled = 0');
+    calls();
+    link.retry();
+    await rest();
+    assertEquals(calls().includes('merge'), true);
+    assertEquals(state(), { ...works, problem: null });
   });
 });

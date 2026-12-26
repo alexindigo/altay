@@ -44,6 +44,14 @@ Deno.test('a revision is replaced from another object too, but not by itself', (
   assertEquals(candidatesOf([old, renamed, odd]), [renamed, odd]);
 });
 
+Deno.test('what the mark of a deleted conflict names stays replaced', () => {
+  const [one, two] = [version('a.1'), version('a.2')];
+  assertEquals(candidatesOf([one, two], [two.mark, 'mark of a lost one']), [
+    one,
+  ]);
+  assertEquals(choose([one, two], [two.mark]).conflicts, []);
+});
+
 Deno.test('of several items with one UID only the best is visible', () => {
   const one = version('a.1', { uidTag: 'u', time: 1 });
   const two = version('a.2', { uidTag: 'u', object: 'y' });

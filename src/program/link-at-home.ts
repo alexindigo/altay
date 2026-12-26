@@ -39,6 +39,7 @@ const SHOWN: Record<LinkProblem, Shown | null> = {
   'version': 'version',
   'refused': 'refused',
   'failed': 'failed',
+  'false-marks': 'false-marks',
   // The overview says it, also without a Facade.
   'home-full': null,
   // The pages show it as a paused restore.

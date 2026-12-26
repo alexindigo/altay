@@ -41,9 +41,15 @@ export function best<T extends Ranked>(versions: Iterable<T>): T | null {
   return winner;
 }
 
-/** The revisions of one collection that no other of them replaces. */
-export function candidatesOf<T extends Held>(held: readonly T[]): T[] {
-  const replaced = new Set<Mark>();
+/**
+ * The revisions of one collection that no other of them replaces. `cleared` are the marks of deleted conflicts (7.5):
+ * whatever they name stays replaced.
+ */
+export function candidatesOf<T extends Held>(
+  held: readonly T[],
+  cleared: Iterable<Mark> = [],
+): T[] {
+  const replaced = new Set<Mark>(cleared);
   for (const { mark, replaces } of held) {
     for (const other of replaces) if (other !== mark) replaced.add(other);
   }
@@ -51,8 +57,11 @@ export function candidatesOf<T extends Held>(held: readonly T[]): T[] {
 }
 
 /** For all held revisions of one collection. */
-export function choose<T extends Held>(held: readonly T[]): Choice<T> {
-  const candidates = candidatesOf(held);
+export function choose<T extends Held>(
+  held: readonly T[],
+  cleared: Iterable<Mark> = [],
+): Choice<T> {
+  const candidates = candidatesOf(held, cleared);
   const shown = new Map<string, T>();
   for (const [object, versions] of Map.groupBy(candidates, (r) => r.object)) {
     shown.set(object, best(versions)!);

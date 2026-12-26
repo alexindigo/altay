@@ -2,6 +2,7 @@
 import type { Cut, Id, Position } from '#altay/contract/ids.ts';
 import type {
   Access,
+  ClearedMark,
   DeviceRecord,
   Keyring,
   RefusedEntry,
@@ -20,6 +21,11 @@ import {
   storeDevice,
 } from '../access.ts';
 import { followDecisions } from '../admin/decided.ts';
+import {
+  prepareCleared,
+  type PreparedCleared,
+  takeCleared,
+} from '../cleared.ts';
 import { type Database, row, rows, run } from '../database.ts';
 import { Draft } from '../draft.ts';
 import {
@@ -55,6 +61,8 @@ export type TakeOver = {
   facade: Cut;
   /** Home was rolled back, and has not decided about access since. */
   rollback: { processed: Cut } | null;
+  /** Home was rolled back (8.4), also if it has decided about access already. Only then it believes marks (7.5). */
+  rolledBack: boolean;
 };
 
 type Verdict = Omit<Arrival, 'revision'>;
@@ -71,6 +79,7 @@ type Plan = {
   known: Map<Id, Known>;
   verdicts: Map<Position, Verdict>;
   refused: PreparedRefused[];
+  cleared: PreparedCleared[];
   records: NewRecord[];
   differences: (Difference & { device: Id })[];
   /** What each device may use from now on, if that was decided anew. */
@@ -79,14 +88,19 @@ type Plan = {
 
 export type Prepared =
   | { unrecoverable: Id[] }
-  | { unrecoverable: null; apply: () => Position; removes: boolean };
+  | {
+    unrecoverable: null;
+    apply: () => { merged: Position; falseMarks: ClearedMark[] };
+    removes: boolean;
+  };
 
-/** Within a write. `apply` belongs into its `commit`, and returns `H`. */
+/** Within a write. `apply` belongs into its `commit`, and returns `H` and the marks that Home has never made. */
 export async function prepareTakeOver(
   store: Store,
   db: Database,
-  { facade, rollback }: TakeOver,
+  exchange: TakeOver,
 ): Promise<Prepared> {
+  const { rollback } = exchange;
   const outline = readOutline(db);
   const goneDevices = new Set([
     ...outline.removedDevices,
@@ -133,6 +147,7 @@ export async function prepareTakeOver(
   if (unrecoverable.length > 0) return { unrecoverable };
 
   const { verdicts, refused } = await verify(store, db, known, outline.refused);
+  const cleared = await prepareCleared(outline.cleared);
   const records: NewRecord[] = [];
   const differences: Plan['differences'] = [];
   const decisions: Plan['decisions'] = rollback === null ? null : new Map();
@@ -189,13 +204,14 @@ export async function prepareTakeOver(
     known,
     verdicts,
     refused,
+    cleared,
     records,
     differences,
     decisions,
   };
   return {
     unrecoverable: null,
-    apply: () => applyPlan(store, db, plan, { facade, rollback }),
+    apply: () => applyPlan(store, db, plan, exchange),
     removes: goneDevices.size > 0 || lostDevices.length > 0,
   };
 }
@@ -208,6 +224,7 @@ type Outline = {
   keys: Map<Id, Set<Id>>;
   /** One that does not open is no reason to stop: it goes to the unreadable edits. */
   refused: RefusedEntry[];
+  cleared: ClearedMark[];
 };
 
 /** Everything on the pages except the content. */
@@ -218,12 +235,14 @@ function readOutline(db: Database): Outline {
     removedCollections: [],
     keys: new Map(),
     refused: [],
+    cleared: [],
   };
   for (const page of asidePages<AllPage>(db)) {
     outline.devices.push(...page.devices);
     outline.refused.push(...page.refused);
     outline.removedDevices.push(...page.removed.devices);
     outline.removedCollections.push(...page.removed.collections);
+    outline.cleared.push(...page.removed.cleared);
     for (const { collection, key } of page.revisions) {
       const keys = outline.keys.get(collection) ?? new Set();
       outline.keys.set(collection, keys.add(key));
@@ -292,8 +311,8 @@ function applyPlan(
   store: Store,
   db: Database,
   plan: Plan,
-  { facade, rollback }: TakeOver,
-): Position {
+  { facade, rollback, rolledBack }: TakeOver,
+): { merged: Position; falseMarks: ClearedMark[] } {
   const now = store.clock();
   for (const device of plan.goneDevices) forgetDevice(db, device);
   for (const device of plan.lostDevices) {
@@ -302,6 +321,8 @@ function applyPlan(
   }
   for (const [id, one] of plan.known) storeRoots(db, id, one);
   for (const id of plan.goneCollections) dropCollection(db, id);
+  // Before the revisions: nothing that they name may be shown, or stored again.
+  const falseMarks = takeCleared(store, db, plan.cleared, { rolledBack, now });
   for (const { revisions } of asidePages<AllPage>(db)) {
     const arrivals = revisions.map((revision) => ({
       revision,
@@ -344,7 +365,7 @@ function applyPlan(
     noticed: null,
     ...(rollback === null ? {} : { decided: rollback }),
   });
-  return merged;
+  return { merged, falseMarks };
 }
 
 /** Every root stays forever. The newest key of each collection is ready, because every device gets it now. */

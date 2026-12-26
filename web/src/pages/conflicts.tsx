@@ -1,5 +1,6 @@
 import { createSignal, For, Show } from 'solid-js';
 import type {
+  Deletion,
   HistoryPage,
   ItemRef,
   ItemView,
@@ -16,6 +17,8 @@ import { address } from '../client/routes.ts';
 import type { TaskState } from '../client/task.ts';
 import {
   competing,
+  deletionOf,
+  deletionWords,
   differences,
   headlines,
   itemTitle,
@@ -63,7 +66,6 @@ const text = {
   clearText: 'There are no edits to review.',
   refused: 'Edit not applied',
   viewEdit: 'View edit',
-  autoDelete: (date: string) => `Auto-delete: ${date}`,
   rule: [
     'Altay deletes unchosen versions after ',
     '. This cannot be undone. Unreadable edits stay separate.',
@@ -96,7 +98,6 @@ const text = {
     `If you do nothing, ${
       shown ?? 'the version shown now'
     } stays. Altay will permanently delete ${others}.`,
-  on: (what: string, date: string) => `${what} on ${date}`,
   wasDeleted: (noun: string, when: string) =>
     `This ${noun} was deleted ${when}.`,
   recent: 'Recent history',
@@ -207,7 +208,7 @@ export function Conflicts() {
                     value={
                       <Deadline
                         label={text.versions(item.competing + 1)}
-                        at={item.deletedAt}
+                        of={item}
                       />
                     }
                     end={
@@ -230,7 +231,12 @@ export function Conflicts() {
                       item.collection.name,
                       device?.name ?? person?.name,
                     ].filter(Boolean).join(' / ')}
-                    value={<Deadline label={text.refused} at={deletedAt} />}
+                    value={
+                      <Deadline
+                        label={text.refused}
+                        of={{ deletedAt, waitsFor: null }}
+                      />
+                    }
                     end={
                       <Link
                         to={address('refused', item.id)}
@@ -289,13 +295,13 @@ export function Conflicts() {
   );
 }
 
-/** What it is, and the day on which it is deleted for good. */
-function Deadline(props: { label: string; at: number }) {
+/** What it is, and the day on which it is deleted for good, or what has to happen first. */
+function Deadline(props: { label: string; of: Deletion }) {
   const { formats } = useApplication();
   return (
     <>
       <strong>{props.label}</strong>
-      <small>{text.autoDelete(formats.fullDate(props.at))}</small>
+      <small>{deletionWords(props.of, formats)}</small>
     </>
   );
 }
@@ -384,9 +390,10 @@ function lossWords(
   const others = versions.flatMap((version, index) =>
     version.state === 'competing'
       ? [
-        text.on(
+        deletionOf(
           words[index].headline.name ?? text.theOther,
-          formats.fullDate(version.deletedAt),
+          version,
+          formats,
         ),
       ]
       : []
@@ -754,7 +761,9 @@ function SavedVersion(props: {
             label={version.state === 'refused'
               ? text.refused
               : text.otherVersion}
-            at={version.deletedAt}
+            of={version.state === 'refused'
+              ? { deletedAt: version.deletedAt, waitsFor: null }
+              : version}
           />
         )
         : undefined}
@@ -837,7 +846,9 @@ export function History(props: { id: string }) {
               text={text.newCopyText(
                 noun(data()),
                 deletedAt(data()) !== null,
-                data().versions.some((version) => 'deletedAt' in version),
+                data().versions.some((version) =>
+                  'deletedAt' in version && version.deletedAt !== null
+                ),
               )}
             />
             <Disclosure title={text.why}>

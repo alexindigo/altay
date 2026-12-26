@@ -2,7 +2,9 @@
 // API, section 8.5.
 import type { Id, Position } from '#altay/contract/ids.ts';
 import type { DeviceRecord, Revision } from '#altay/contract/revision.ts';
+import { parsePosition } from '#altay/crypto/ids.ts';
 import type { AllPage } from '#altay/net/link-calls.ts';
+import { allCleared } from '../cleared.ts';
 import { type Database, row, rows, run } from '../database.ts';
 import { unconfirmedRefused } from '../refused.ts';
 import { loadRevision } from '../revisions.ts';
@@ -86,10 +88,19 @@ type Cursor =
   | { kind: 'd'; device: Id }
   | { kind: 'r'; id: number }
   /** Refused edits, by their place in the log. */
-  | { kind: 'e'; seq: number };
+  | { kind: 'e'; seq: number }
+  /** Marks of deleted conflicts, by their `rev`. */
+  | { kind: 'c'; rev: Position };
 
 export function parseCursor(text: string | null): Cursor {
   if (text === null) return { kind: 'd', device: '' };
+  if (text.startsWith('c.')) {
+    const rev = text.slice(2);
+    if (rev !== '' && parsePosition(rev) === null) {
+      throw new TypeError('not a cursor');
+    }
+    return { kind: 'c', rev };
+  }
   const [, kind, rest] = /^([der])\.([a-z0-9]{1,26})$/.exec(text) ?? [];
   if (kind === 'd') return { kind, device: rest };
   const number = Number(rest);
@@ -100,8 +111,9 @@ export function parseCursor(text: string | null): Cursor {
 }
 
 /**
- * First the removals and devices, then every revision the Facade has, also those that only its log keeps, and
- * last the refused edits that Home has not confirmed.
+ * First the removals and devices, then every revision the Facade has, also those that only its log keeps, then the
+ * refused edits that Home has not confirmed. The marks of deleted conflicts are last: when the clean-up takes a revision
+ * away between two pages, what it replaced is in a mark by then.
  */
 export function allPage(
   db: Database,
@@ -111,7 +123,7 @@ export function allPage(
   const from = parseCursor(cursor);
   const page: AllPage = {
     devices: [],
-    removed: { devices: [], collections: [] },
+    removed: { devices: [], collections: [], cleared: [] },
     revisions: [],
     refused: [],
     next: null,
@@ -121,6 +133,7 @@ export function allPage(
     page.removed = {
       devices: removedIds(db, 'device'),
       collections: removedIds(db, 'collection'),
+      cleared: [],
     };
     budget.take(page.removed, 0);
   }
@@ -135,7 +148,7 @@ export function allPage(
       last = record.device;
     }
   }
-  if (from.kind !== 'e') {
+  if (from.kind === 'd' || from.kind === 'r') {
     let last = from.kind === 'r' ? from.id : 0;
     const all = storedRevisions(db, ['held', 'removed'], last);
     for (const { id, revision } of all) {
@@ -144,11 +157,19 @@ export function allPage(
       last = id;
     }
   }
-  let last = from.kind === 'e' ? from.seq : 0;
-  for (const { seq, entry } of unconfirmedRefused(db, last)) {
-    if (!budget.take(entry)) return { ...page, next: `e.${last}` };
-    page.refused.push(entry);
-    last = seq;
+  if (from.kind !== 'c') {
+    let last = from.kind === 'e' ? from.seq : 0;
+    for (const { seq, entry } of unconfirmedRefused(db, last)) {
+      if (!budget.take(entry)) return { ...page, next: `e.${last}` };
+      page.refused.push(entry);
+      last = seq;
+    }
+  }
+  let last = from.kind === 'c' ? from.rev : '';
+  for (const mark of allCleared(db, last)) {
+    if (!budget.take(mark)) return { ...page, next: `c.${last}` };
+    page.removed.cleared.push(mark);
+    last = mark.rev;
   }
   return page;
 }

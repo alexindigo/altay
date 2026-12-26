@@ -56,6 +56,13 @@ const STRESS: Weighted = [
   ['cut', 14],
 ];
 
+/** Conflicts are made more often, and Home deletes them (7.5). A full exchange can begin without a reason. */
+const CLEARS: Weighted = [
+  ['clear', 10],
+  ['clash', 10],
+  ['exchange', 4],
+];
+
 /** mulberry32. */
 export function random(seed: number): () => number {
   let a = seed >>> 0;
@@ -85,6 +92,7 @@ export function makeSteps(seed: number, count: number, stress = false): Step[] {
     const names = STRESS.map(([op]) => op);
     ops = [...ops.filter(([op]) => !names.includes(op)), ...STRESS];
   }
+  ops.push(...CLEARS);
   const total = ops.reduce((sum, [, weight]) => sum + weight, 0);
   return Array.from({ length: count }, () => {
     let at = next() % total;

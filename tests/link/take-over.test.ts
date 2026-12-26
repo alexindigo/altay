@@ -1,9 +1,15 @@
 // A full exchange after Home was restored, step by step, for what the random runs do not have: read-only
 // access, a path that is taken, a record that does not open, and a collection that is lost.
 import { assert, assertEquals, assertThrows } from '@std/assert';
-import type { DeviceRecord, KeyringEntry } from '#altay/contract/revision.ts';
+import type {
+  ClearedMark,
+  DeviceRecord,
+  KeyringEntry,
+} from '#altay/contract/revision.ts';
+import { parseEtag } from '#altay/crypto/etag.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
+import { allCleared, clearConflictsBefore } from '#altay/store/cleared.ts';
 import { rows, run } from '#altay/store/database.ts';
 import { listRefused } from '#altay/store/refused.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
@@ -36,15 +42,22 @@ async function exchange(
   home: TestNode,
   facade: TestNode,
   stopAfter?: 'hello' | 'merged',
-): Promise<{ full: boolean; lost: Lost | null }> {
+): Promise<
+  { full: boolean; lost: Lost | null; falseMarks?: ClearedMark[] }
+> {
   const [h, f] = [home, facade].map(({ store }) =>
     new LinkStore(store, LIMITS)
   );
   const answer = await f.greet(h.state(), go);
-  const { full, rollback } = await h.greeted(answer, answer.filled, go);
+  const { full, rollback, rolledBack } = await h.greeted(
+    answer,
+    answer.filled,
+    go,
+  );
   if (!full) {
     await pull(h, f);
     await pull(f, h);
+    await h.confirm(f.processed(), go);
     return { full, lost: null };
   }
   if (stopAfter === 'hello') return { full, lost: null };
@@ -54,13 +67,15 @@ async function exchange(
     await h.putAside(page, go);
     cursor = page.next;
   } while (cursor !== null);
-  const result = await h.takeOver({ facade: answer.head, rollback }, go);
+  const from = { facade: answer.head, rollback, rolledBack };
+  const result = await h.takeOver(from, go);
   if ('unrecoverable' in result) return { full, lost: result };
-  if (stopAfter === 'merged') return { full, lost: null };
+  const { falseMarks } = result;
+  if (stopAfter === 'merged') return { full, lost: null, falseMarks };
   for (const page of h.mergePages()) await f.putAside(page, go);
   await f.resume(result.merged, h.runs(), go);
   await h.resumed(answer.runs, go);
-  return { full, lost: null };
+  return { full, lost: null, falseMarks };
 }
 
 async function pull(to: LinkStore, from: LinkStore): Promise<void> {
@@ -148,6 +163,7 @@ Deno.test('after a rollback the lower access counts, and every difference is lis
     assertEquals(await exchange(both.home, both.facade), {
       full: true,
       lost: null,
+      falseMarks: [],
     });
     await rollBack(both, async () => {
       await setCollections(both.home.store, phone.account, [
@@ -531,6 +547,208 @@ Deno.test('edits that got 412 at the Facade come to Home, by the log or a full e
       assertEquals(left, [], 'the Facade deletes what Home has');
     });
   }
+});
+
+/** Both nodes change an event, and everything is exchanged. Returns the version that loses. */
+async function conflictOf(
+  both: Both,
+  phone: Phone,
+  name: string,
+): Promise<string> {
+  await (await open(both.home, phone, 'work')).put(name, event(name), {});
+  await exchange(both.home, both.facade);
+  both.clock.tick(1000);
+  const lost = await (await open(both.facade, phone, 'work'))
+    .put(name, event(name), {});
+  both.clock.tick(1000);
+  await (await open(both.home, phone, 'work')).put(name, event(name), {});
+  await exchange(both.home, both.facade);
+  await exchange(both.home, both.facade);
+  assert(lost.kind === 'ok');
+  return parseEtag(lost.etag!)!.rev;
+}
+
+/** Home deletes every conflict that it may delete. */
+async function clearAll({ store }: TestNode): Promise<number> {
+  return await store.write((db) =>
+    Promise.resolve(store.commit(
+      () => clearConflictsBefore(store, db, store.clock() + 1),
+      { urgent: true },
+    ))
+  );
+}
+
+const marksAt = (node: TestNode): Promise<ClearedMark[]> =>
+  node.read((db) => [...allCleared(db)]);
+
+const revsAt = async (node: TestNode, id: string): Promise<string[]> =>
+  (await node.held(id)).map(({ rev }) => rev);
+
+/** Three conflicts in one calendar, which both nodes know. */
+async function withConflicts(
+  work: (both: Both, phone: Phone, id: string, lost: string[]) => Promise<void>,
+): Promise<void> {
+  await withBoth(async (both) => {
+    const entry = newEntry('work');
+    const phone = await newPhone([entry]);
+    await addToHome(both.home, [entry], [phone]);
+    await exchange(both.home, both.facade);
+    const lost: string[] = [];
+    for (const name of ['x', 'y', 'z']) {
+      lost.push(await conflictOf(both, phone, name));
+    }
+    await work(both, phone, entry.id, lost);
+  });
+}
+
+Deno.test('a deleted conflict goes from the Facade too, and no token changes', async () => {
+  await withConflicts(async (both, phone, id, lost) => {
+    const token = async () => (await open(both.facade, phone, 'work')).token;
+    const before = await token();
+    assertEquals(await clearAll(both.home), 3);
+    assertEquals((await exchange(both.home, both.facade)).full, false);
+    assertEquals(await marksAt(both.facade), await marksAt(both.home));
+    assertEquals((await marksAt(both.home)).map(({ rev }) => rev), lost.sort());
+    for (const rev of await revsAt(both.facade, id)) {
+      assert(!lost.includes(rev));
+    }
+    assertEquals(await token(), before);
+  });
+});
+
+Deno.test('a winner and the deleted conflict on one page are one change for apps', async () => {
+  await withBoth(async (both) => {
+    const entry = newEntry('work');
+    const phone = await newPhone([entry]);
+    await addToHome(both.home, [entry], [phone]);
+    await exchange(both.home, both.facade);
+    const there = await open(both.facade, phone, 'work');
+    await there.put('x', event('u', 'lost'), {});
+    both.clock.tick(1000);
+    await (await open(both.home, phone, 'work')).put('x', event('u'), {});
+    const [h, f] = [both.home, both.facade]
+      .map(({ store }) => new LinkStore(store, LIMITS));
+    await pull(h, f);
+    assertEquals(await clearAll(both.home), 1);
+    const { token } = await open(both.facade, phone, 'work');
+    await pull(f, h);
+    assertEquals((await marksAt(both.facade)).length, 1);
+    // In the other order the name would be gone for a moment, and the app would have to list everything.
+    const changes = await there.changes(token);
+    assert(changes.kind === 'ok');
+    assertEquals(changes.changed.map(({ name }) => name), ['x']);
+  });
+});
+
+Deno.test('after a restore Home takes the marks of the Facade, over several pages', async () => {
+  await withConflicts(async (both, _phone, id, lost) => {
+    await rollBack(both, async () => {
+      await clearAll(both.home);
+      await exchange(both.home, both.facade);
+    });
+    const marks = await marksAt(both.facade);
+    assertEquals([marks.length, await marksAt(both.home)], [3, []]);
+    for (const { replaces } of marks) assertEquals(replaces.length, 1);
+    for (const rev of lost) assert((await revsAt(both.home, id)).includes(rev));
+    // The exchange stops, and the next one still knows that Home was restored.
+    const first = await exchange(both.home, both.facade, 'merged');
+    assertEquals([first.full, first.falseMarks], [true, []]);
+    const [h, f] = [both.home, both.facade]
+      .map(({ store }) => new LinkStore(store));
+    const theirs = await f.greet(h.state(), go);
+    const { rollback, rolledBack } = await h.greeted(theirs, true, go);
+    assertEquals([rollback, rolledBack], [null, true]);
+    assertEquals((await exchange(both.home, both.facade)).falseMarks, []);
+    for (const node of [both.home, both.facade]) {
+      assertEquals(await marksAt(node), marks);
+      for (const rev of await revsAt(node, id)) assert(!lost.includes(rev));
+    }
+  });
+});
+
+Deno.test('in `all` the marks are last, and each page goes on after the one before', async () => {
+  await withConflicts(async (both) => {
+    await clearAll(both.home);
+    await exchange(both.home, both.facade);
+    const link = new LinkStore(both.facade.store, { bytes: 1e6, items: 1 });
+    const revisions: string[] = [];
+    const marks: ClearedMark[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = link.all(cursor);
+      revisions.push(...page.revisions.map(({ rev }) => rev));
+      marks.push(...page.removed.cleared);
+      // When the clean-up takes a revision away meanwhile, what it replaced is in a mark by then.
+      if (page.revisions.length > 0) assertEquals(marks, []);
+      cursor = page.next;
+    } while (cursor !== null);
+    assertEquals(revisions.length, new Set(revisions).size);
+    assertEquals(revisions.length, (await both.facade.held()).length);
+    assertEquals(marks, await marksAt(both.facade));
+  });
+});
+
+Deno.test('a new Facade gets every mark, and Home believes none that it did not make', async () => {
+  await withConflicts(async (both, phone, id, lost) => {
+    await clearAll(both.home);
+    await exchange(both.home, both.facade);
+    await both.facade[Symbol.asyncDispose]();
+    both.facade = new TestNode({ clock: both.clock, role: 'facade' });
+    new StoredPairing(both.facade.store).write({
+      secret: null,
+      peer: { pin: 'pin', node: PEER.node },
+    });
+    const home = new LinkStore(both.home.store);
+    await home.unpair();
+    await home.pair(PEER);
+    await exchange(both.home, both.facade);
+    const marks = await marksAt(both.home);
+    assertEquals(await marksAt(both.facade), marks);
+    const shown = await shownIn(await open(both.home, phone, 'work'));
+    const held = await revsAt(both.home, id);
+    // Somebody controls the Facade: a mark of its own, and a longer list of a true one.
+    const [victim] = held.filter((rev) => !lost.includes(rev));
+    const wrong = { collection: id, rev: victim, replaces: [] };
+    await both.facade.sql('UPDATE node SET filled = 0');
+    await both.facade.sql(
+      "INSERT INTO cleared VALUES (?, ?, 'AAAAAAAAAAAA')",
+      victim,
+      id,
+    );
+    await both.facade.sql(
+      'INSERT INTO cleared_marks SELECT collection, mark, ? FROM revisions WHERE rev = ?',
+      marks[0].rev,
+      victim,
+    );
+    const { full, falseMarks } = await exchange(
+      both.home,
+      both.facade,
+      'merged',
+    );
+    assertEquals([full, falseMarks], [true, [wrong]]);
+    assertEquals(await marksAt(both.home), marks);
+    assertEquals(await revsAt(both.home, id), held);
+    assertEquals(await shownIn(await open(both.home, phone, 'work')), shown);
+    // The changes by hand left the Facade itself in no consistent state.
+    await both.facade.sql('DELETE FROM cleared WHERE rev = ?', victim);
+    await both.facade.sql(
+      'DELETE FROM cleared_marks WHERE mark = (SELECT mark FROM revisions WHERE rev = ?)',
+      victim,
+    );
+  });
+});
+
+Deno.test('Home takes no deleted conflict from the log of a Facade', async () => {
+  await withConflicts(async (both, _phone, id) => {
+    const held = await revsAt(both.home, id);
+    const from = new LinkStore(both.home.store);
+    const at = `${both.facade.store.run}.1000`;
+    const mark = { collection: id, rev: held[0], replaces: [] };
+    const entries = [{ at, type: 'cleared' as const, ...mark }];
+    await from.apply({ entries, through: at }, from.processed(), go);
+    assertEquals(await marksAt(both.home), []);
+    assertEquals(await revsAt(both.home, id), held);
+  });
 });
 
 Deno.test('pages can only be read after a take-over', async () => {

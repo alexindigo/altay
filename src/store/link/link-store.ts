@@ -2,6 +2,7 @@
 // is one transaction. Its guard runs inside: it throws when the session has ended, and then nothing changes.
 import type { Cut, Id, Position, Run } from '#altay/contract/ids.ts';
 import type {
+  ClearedMark,
   Entry,
   LogPage,
   RefusedEntry,
@@ -11,10 +12,11 @@ import type {
 import type { AllPage, MergePage } from '#altay/net/link-calls.ts';
 import { changeKeyrings, prepareAccess } from '../access.ts';
 import type { CatchUp } from '../catch-up.ts';
+import { prepareCleared, type PreparedCleared } from '../cleared.ts';
 import { type Database, rows, run } from '../database.ts';
 import { Draft } from '../draft.ts';
 import { prepareImport } from '../import.ts';
-import { contains, readNode, type Role } from '../log.ts';
+import { contains, hasProcessed, readNode, type Role } from '../log.ts';
 import { prepareRefused } from '../refuse.ts';
 import type { Store } from '../store.ts';
 import { applyEntries, dropCollection, reject } from './apply.ts';
@@ -51,6 +53,12 @@ export class WrongCutError extends Error {
     super('the page does not continue the log');
   }
 }
+
+export type TakenOver = {
+  merged: Position;
+  /** Deleted conflicts that Home has never deleted. The admin must be told of them. */
+  falseMarks: ClearedMark[];
+};
 
 export class LinkStore {
   readonly #store: Store;
@@ -168,9 +176,15 @@ export class LinkStore {
       const refused = this.role === 'home'
         ? await prepareRefused(this.#store, db, edits, revisions)
         : [];
+      // And only Home deletes conflicts.
+      const cleared = new Map<Entry, PreparedCleared[]>();
+      for (const entry of this.role === 'facade' ? entries : []) {
+        if (entry.type !== 'cleared') continue;
+        cleared.set(entry, await prepareCleared([entry]));
+      }
       this.#store.commit(() => {
         requireCut();
-        const prepared = { arrivals, refused };
+        const prepared = { arrivals, refused, cleared };
         applyEntries(this.#store, db, entries, prepared, this.#store.clock());
         // A log can have gaps, also at the end of a run.
         noteProcessed(db, [
@@ -257,23 +271,23 @@ export class LinkStore {
   async takeOver(
     exchange: TakeOver,
     guard: Guard,
-  ): Promise<{ merged: Position } | { unrecoverable: Id[] }> {
+  ): Promise<TakenOver | { unrecoverable: Id[] }> {
     const store = this.#store;
     const result = await store.write(async (db) => {
       const plan = await prepareTakeOver(store, db, exchange);
       if (plan.unrecoverable !== null) return plan;
-      const merged = store.commit(() => {
+      const { merged, falseMarks } = store.commit(() => {
         guard();
         return plan.apply();
       });
       this.#endMerge();
       // Within the write, so that nothing later is in this view.
       this.#merging = { ...store.openSnapshot(), home: merged };
-      return { merged, removes: plan.removes };
+      return { merged, falseMarks, removes: plan.removes };
     });
     if ('unrecoverable' in result) return result;
     if (result.removes) store.truncateLog();
-    return { merged: result.merged };
+    return { merged: result.merged, falseMarks: result.falseMarks };
   }
 
   /** Home, step 4: what it held when it logged `merged`. */
@@ -292,10 +306,21 @@ export class LinkStore {
     this.#merging = null;
   }
 
-  /** Facade, step 5: everything put aside takes effect at once. */
-  async resume(home: Cut, runs: readonly Run[], guard: Guard): Promise<void> {
+  /**
+   * Facade, step 5: everything put aside takes effect at once. `merged` is new in every exchange, so a request that
+   * names one that is processed arrives again. It changes nothing, and must not set `processed` back.
+   */
+  async resume(
+    home: Position,
+    runs: readonly Run[],
+    guard: Guard,
+  ): Promise<void> {
     const store = this.#store;
     const newView = await store.write(async (db) => {
+      if (hasProcessed(db, home)) {
+        guard();
+        return false;
+      }
       const apply = await prepareResume(store, db, home, runs);
       return store.commit(() => {
         guard();
@@ -393,8 +418,8 @@ export class LinkStore {
 }
 
 /**
- * Deletions and entries that only take away may use the reserve of a full disk (9). Otherwise a full Facade could
- * not even learn that a calendar was removed.
+ * Deletions and entries that only take away may use the reserve of a full disk (9), also `cleared`. Otherwise a full
+ * Facade could not even learn that a calendar was removed, or get the space of deleted conflicts back.
  */
 export function needsNoRoom(entries: readonly Entry[]): boolean {
   return entries.every((entry) => {

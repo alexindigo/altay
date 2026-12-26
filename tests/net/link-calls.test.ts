@@ -36,6 +36,13 @@ const entries = [
   { at: AT, type: 'device-removed', device: HOME },
   { at: AT, type: 'collection-removed', id: HOME },
   { at: AT, type: 'rejected', rev: AT },
+  {
+    at: AT,
+    type: 'cleared',
+    collection: AT.slice(0, 26),
+    rev: AT,
+    replaces: ['ab_-EFGHIJ09'],
+  },
   { at: AT, type: 'revision', revision },
 ];
 

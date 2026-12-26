@@ -13,6 +13,7 @@ import { openKeyring, sealKeyring } from '#altay/crypto/keyring.ts';
 import { collectionKeys } from '#altay/crypto/keys.ts';
 import { type Database, row, rows, run } from './database.ts';
 import { applyDraft, Draft } from './draft.ts';
+import { forgetCleared } from './cleared.ts';
 import { forgetRefused } from './refused.ts';
 import type { Store } from './store.ts';
 
@@ -200,6 +201,7 @@ export function ownerOf(db: Database, collection: Id): Id | null {
 export function forgetCollection(db: Database, collection: Id): void {
   run(db, "INSERT INTO removed VALUES (?, 'collection')", collection);
   forgetRefused(db, collection);
+  forgetCleared(db, collection);
   run(db, 'DELETE FROM objects WHERE collection = ?', collection);
   run(db, 'DELETE FROM replaces WHERE collection = ?', collection);
   run(
