@@ -21,19 +21,26 @@ export async function withWorld(
     createDevServer(),
   );
   const base = `http://127.0.0.1:${server.addr.port}`;
-  const chromium = await startChromium();
   try {
-    await work({
-      chromium,
-      async open({ scenario, as, hash }, options) {
-        const page = await chromium.open(options);
-        const query = new URLSearchParams({ scenario, ...as && { as }, hash });
-        await page.goto(`${base}/dev/start?${query}`);
-        return page;
-      },
-    });
+    const chromium = await startChromium();
+    try {
+      await work({
+        chromium,
+        async open({ scenario, as, hash }, options) {
+          const page = await chromium.open(options);
+          const query = new URLSearchParams({
+            scenario,
+            ...as && { as },
+            hash,
+          });
+          await page.goto(`${base}/dev/start?${query}`);
+          return page;
+        },
+      });
+    } finally {
+      await chromium.close();
+    }
   } finally {
-    await chromium.close();
     await server.shutdown();
   }
 }

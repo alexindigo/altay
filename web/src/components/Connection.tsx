@@ -1,5 +1,5 @@
 // Connecting an app: which one, and then what to do in it.
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, onCleanup, Show } from 'solid-js';
 import type { DeviceKind, DeviceSetup } from '../../../src/admin/types.ts';
 import { passwordLines } from '../client/format.ts';
 import { Outcome } from './Form.tsx';
@@ -9,6 +9,8 @@ import { Actions, Button } from './Link.tsx';
 import { Panel } from './Panel.tsx';
 import { deviceIcon } from './Roster.tsx';
 import { Row } from './Row.tsx';
+
+const FIVE_MINUTES = 5 * 60_000;
 
 type Client = { label: string; profile: boolean; steps: string[] };
 
@@ -90,7 +92,13 @@ export function Connection(props: {
 }) {
   const client = () => clients[props.setup.device.kind];
   const person = () => props.setup.device.person;
-  const [fetched, setFetched] = createSignal(false);
+  const [over, setOver] = createSignal(false);
+  let timer = 0;
+  onCleanup(() => clearTimeout(timer));
+  /** Home keeps the profile for a few minutes after the first request. */
+  function fetched(): void {
+    timer ||= setTimeout(() => setOver(true), FIVE_MINUTES);
+  }
   return (
     <>
       <Heading title={`Connect ${client().label}`} back={props.back} />
@@ -112,11 +120,11 @@ export function Connection(props: {
               {(profile) => (
                 <>
                   <Show
-                    when={!fetched()}
+                    when={!over()}
                     fallback={
                       <p role='status'>
-                        The profile was handed over. For another try, enter the
-                        password by hand.
+                        The profile is no longer kept. Enter the password by
+                        hand.
                       </p>
                     }
                   >
@@ -127,7 +135,7 @@ export function Connection(props: {
                       download={props.setup.device.kind === 'mac'
                         ? 'altay.mobileconfig'
                         : undefined}
-                      onClick={() => setTimeout(() => setFetched(true))}
+                      onClick={fetched}
                     >
                       <Icon name='download' />
                       Get {client().label} profile

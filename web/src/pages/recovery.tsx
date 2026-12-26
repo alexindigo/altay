@@ -26,6 +26,7 @@ import {
   keepFocus,
   Ready,
   useApplication,
+  useGo,
   useResource,
   useTask,
 } from './support.tsx';
@@ -149,6 +150,7 @@ function Review(props: {
   reload(): Promise<void>;
 }) {
   const app = useApplication();
+  const go = useGo();
   const finish = useTask();
   const grant = useTask();
   const [granting, setGranting] = createSignal<AccessDifference | null>(null);
@@ -251,8 +253,7 @@ function Review(props: {
           finish.run(async () => {
             await app.call('POST /recovery/finish');
             app.announce(text.finished);
-            app.navigation.release();
-            app.navigation.open(address('home'));
+            go(address('home'));
           })}
       >
         <Acknowledge>{text.accept}</Acknowledge>

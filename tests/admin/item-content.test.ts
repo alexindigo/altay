@@ -189,6 +189,40 @@ Deno.test('other differences are only what is neither shown nor bookkeeping', ()
   assert(hasOtherDifferences([day('a'), day('b')]));
 });
 
+Deno.test('only the bookkeeping of the shared list is left out', () => {
+  const differs = (line: string) =>
+    hasOtherDifferences([
+      event('SUMMARY:A', `${line}:1`),
+      event('SUMMARY:A', `${line}:2`),
+    ]);
+  for (const name of ['X-EVOLUTION-ALARM', 'X-KDE-NOTE', 'X-MOZ-OTHER']) {
+    assert(differs(name), name);
+  }
+  for (const name of ['X-WR-NOTE', 'X-LIC-NOTE']) assert(differs(name), name);
+  for (const name of ['DTSTAMP', 'SEQUENCE', 'X-MOZ-GENERATION']) {
+    assert(!differs(name), name);
+  }
+  const kde = (text: string) => card('FN:J', `X-KDE-NOTE:${text}`);
+  assert(hasOtherDifferences([kde('a'), kde('b')]));
+});
+
+Deno.test('two versions that look the same here and are not say so', () => {
+  const phone = (type: string) => card('FN:J', `TEL;TYPE=${type}:1234`);
+  assertEquals(contentOf(phone('HOME')), contentOf(phone('CELL')));
+  assert(hasOtherDifferences([phone('HOME'), phone('CELL')]));
+  assert(!hasOtherDifferences([phone('HOME,FAX'), phone('FAX,HOME')]));
+  const alarm = (text: string) =>
+    event(
+      'SUMMARY:A',
+      'BEGIN:VALARM',
+      'TRIGGER:-PT5M',
+      `DESCRIPTION:${text}`,
+      'END:VALARM',
+    );
+  assert(hasOtherDifferences([alarm('a'), alarm('b')]));
+  assert(!hasOtherDifferences([alarm('a'), alarm('a')]));
+});
+
 Deno.test('repeat rules in words', () => {
   const words = {
     'FREQ=DAILY': 'Every day',

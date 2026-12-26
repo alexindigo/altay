@@ -25,6 +25,16 @@ function start(root: HTMLElement): void {
     history,
     listen: (changed) => addEventListener('popstate', changed),
   });
+  // A link is asked about before the browser moves. Without this it works too, but the question comes after the move.
+  addEventListener('click', (event) => {
+    const link = (event.target as Element).closest?.('a[href^="#"]');
+    if (!link || event.defaultPrevented || event.button !== 0) return;
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    navigation.open(link.getAttribute('href')!);
+  });
   addEventListener('beforeunload', (event) => {
     if (navigation.guarded()) event.preventDefault();
   });

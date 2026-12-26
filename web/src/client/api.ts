@@ -85,6 +85,8 @@ export function createApi(ports: {
   signedOut(): void;
 }) {
   let offset = 0;
+  /** Grows with every session that begins here. */
+  let sessions = 0;
 
   function readClock(response: Response): void {
     const home = Date.parse(response.headers.get('Date') ?? '');
@@ -98,6 +100,7 @@ export function createApi(ports: {
       body?: unknown;
     };
     const [method, url] = buildUrl(route, path, query);
+    const asker = sessions;
     let response: Response;
     try {
       response = await ports.fetch(`api/v1${url}`, {
@@ -116,9 +119,13 @@ export function createApi(ports: {
     readClock(response);
     if (response.status === 204) return null as never;
     const answer = await response.json().catch(() => undefined);
-    if (response.ok && answer !== undefined) return answer;
+    if (response.ok && answer !== undefined) {
+      if (route === 'POST /session' || route === 'POST /setup') sessions++;
+      return answer;
+    }
     const problem = readFailure(answer);
-    if (problem.code === 'signed_out') ports.signedOut();
+    // A late answer to an earlier session says nothing about the present one.
+    if (problem.code === 'signed_out' && asker === sessions) ports.signedOut();
     throw new ApiError(problem);
   };
 

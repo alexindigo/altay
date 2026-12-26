@@ -34,6 +34,10 @@ export function createFormats(hour12: boolean, zone?: string) {
   const fullDay = format({ month: 'long', day: 'numeric', year: 'numeric' });
   const heading = format({ weekday: 'long', month: 'short', day: 'numeric' });
   const wallShort = format({ month: 'short', day: 'numeric' }, 'UTC');
+  const wallYear = format(
+    { month: 'short', day: 'numeric', year: 'numeric' },
+    'UTC',
+  );
   const wallLong = format({
     weekday: 'long',
     month: 'short',
@@ -41,9 +45,13 @@ export function createFormats(hour12: boolean, zone?: string) {
     year: 'numeric',
   }, 'UTC');
 
+  /** Days of the calendar, because a day can have 23 or 25 hours. */
+  const dayNumber = (at: Timestamp) => Date.parse(`${dayKey(at)} UTC`) / DAY;
+
   function day(at: Timestamp, now: Timestamp): string {
-    if (dayKey(at) === dayKey(now)) return 'Today';
-    if (dayKey(at) === dayKey(now - DAY)) return 'Yesterday';
+    const ago = dayNumber(now) - dayNumber(at);
+    if (ago === 0) return 'Today';
+    if (ago === 1) return 'Yesterday';
     return Math.abs(now - at) < 300 * DAY ? shortDay(at) : longDay(at);
   }
 
@@ -83,7 +91,8 @@ export function createFormats(hour12: boolean, zone?: string) {
     eventTime: (
       at: LocalTime,
     ) => (at.time === null ? null : wallTime(wall(at))),
-    eventDay: (date: LocalDate) => wallShort(new Date(`${date}T00:00:00Z`)),
+    eventDay: (date: LocalDate, withYear = false) =>
+      (withYear ? wallYear : wallShort)(new Date(`${date}T00:00:00Z`)),
     eventDate: (date: LocalDate) => wallLong(new Date(`${date}T00:00:00Z`)),
   };
 }

@@ -525,6 +525,10 @@ export const scenarios: Record<string, () => Partial<Household>> = {
       validUntil: null,
     },
   }),
+  'local-no-certificate': () => ({
+    ...localOnly(),
+    certificate: { state: 'failed', reason: null, validUntil: null },
+  }),
   'storage-full': () => ({
     link: {
       ...healthy(),
