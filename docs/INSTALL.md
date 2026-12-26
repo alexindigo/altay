@@ -113,7 +113,10 @@ info setup code=xxxx-xxxx-xxxx-xxxx
 Only someone who can read the log can make the first admin. A restart makes a
 new code, and the code is gone when there is an admin.
 
-1. Open `http://sync.example.com` in a browser in your home network.
+1. Open `https://sync.example.com` in a browser in your home network. If a
+   Facade will get the certificate, there is none yet: begin with `http://`,
+   pair the Facade (section 6), and go on with `https://` before you add
+   devices.
 2. Enter the code, then your name, a username and a password for these pages,
    and the name of the first calendar. An address book is made with it.
 3. Under **People**, add the others in your family.
@@ -158,7 +161,7 @@ with a clock that is right.
    Facade.
 5. **Wait for the certificate.** Home asks the Facade for one, and both use it.
    By pairing you accept the terms of Let's Encrypt. When the pages say that the
-   certificate is ready, add your devices.
+   certificate is ready, open them with `https://` and add your devices.
 
 The calendars and contacts on the disk of the Facade are encrypted, and it can
 open the data of a person only while one of their devices is asking. Do not make
