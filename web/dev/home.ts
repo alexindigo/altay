@@ -593,6 +593,15 @@ export function createHome(home: Household) {
       item.otherDifferences = false;
       return itemView(item);
     },
+    'DELETE /items/:item/refused/:version': (_, id, version) => {
+      const item = find(home.items, id);
+      const edit = find(
+        item.versions.filter(({ state }) => state === 'refused'),
+        version,
+      );
+      item.versions = item.versions.filter((one) => one !== edit);
+      return null;
+    },
     'GET /unreadable/:edit': (_, id) => find(home.unreadable, id),
     'POST /unreadable/:edit/checked': (_, id) => {
       const edit = find(home.unreadable, id);

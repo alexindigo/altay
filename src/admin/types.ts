@@ -50,6 +50,7 @@
 // | 44 | POST   /recovery/finish            | Admin   |                  | Recovery      | not_ready                                   |
 // | 45 | GET    /settings                   | Admin   |                  | Settings      |                                             |
 // | 46 | PUT    /settings                   | Admin   | Settings         | Settings      |                                             |
+// | 47 | DELETE /items/:item/refused/:version      | Admin |             | null          | not_found                                   |
 //
 // Rules for all routes:
 //
@@ -343,8 +344,9 @@ export type DeviceSetup = {
   server: string;
   /**
    * Path of the configuration profile with both accounts, for an iPhone or a Mac: route 23, as an attachment of type
-   * `application/x-apple-aspen-config`. Home keeps it in memory only, until it was delivered once, route 24 is
-   * called, or 15 minutes have passed.
+   * `application/x-apple-aspen-config`. Home keeps it in memory only. A browser may ask for it more than once, so it
+   * works for 5 minutes after the first request. It ends before that when route 24 is called, and in any case 15
+   * minutes after the device was added.
    */
   profile: string | null;
 };
@@ -528,7 +530,7 @@ export type Version =
     | { state: 'competing'; content: ItemContent; deletedAt: Timestamp }
     /**
      * An edit that was refused, because it was made on an old copy (412). It never was a version for apps, and does
-     * not compete with one. It ends when its content is restored, or when someone saves the same again.
+     * not compete with one. It ends when its content is restored, when someone saves the same again, or with route 47.
      */
     | {
       state: 'refused';
@@ -696,6 +698,8 @@ export type Routes = {
   'GET /history': { request: null; answer: HistoryPage };
   'GET /items/:item': { request: null; answer: ItemView };
   'POST /items/:item/restore': { request: RestoreVersion; answer: ItemView };
+  /** Deletes one refused edit now and for good. The item itself does not change. */
+  'DELETE /items/:item/refused/:version': { request: null; answer: null };
   'GET /unreadable/:edit': { request: null; answer: UnreadableEdit };
   'POST /unreadable/:edit/checked': { request: null; answer: null };
   'GET /server': { request: null; answer: Server };
