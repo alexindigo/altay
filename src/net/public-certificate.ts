@@ -1,0 +1,284 @@
+// The Facade's certificate for apps: what Home asked for, what is served, and when to renew.
+// See section 8.6 of the Home-Facade API.
+import { chainPin, lifetime } from './acme/chain.ts';
+import { obtainChain, OrderEnded } from './acme/order.ts';
+import { pauseAfter, renewAt } from './acme/policy.ts';
+import { AcmeProblem, AcmeWire, createSigner } from './acme/wire.ts';
+import {
+  createPrivateKeyPem,
+  type Credential,
+  readPrivateKey,
+} from './certificate.ts';
+import type { Challenges } from './challenge-server.ts';
+import type { PutTlsRequest, TlsMode, TlsStatus } from './link-calls.ts';
+import { LinkError } from './link-error.ts';
+
+export const DIRECTORIES: Record<TlsMode, string> = {
+  production: 'https://acme-v02.api.letsencrypt.org/directory',
+  staging: 'https://acme-staging-v02.api.letsencrypt.org/directory',
+};
+/** The clock can jump, so no wait is longer. */
+const LONGEST_SLEEP = 60 * 60_000;
+
+export type CertificateState = {
+  wanted: PutTlsRequest | null;
+  /** The last good certificate. It is served until a new one is valid. */
+  served: (PutTlsRequest & { chain: string }) | null;
+  accounts: Partial<Record<TlsMode, { key: string; url: string | null }>>;
+  /** An order for `wanted` that is not finished. */
+  order: string | null;
+  failures: number;
+  error: string | null;
+  /** No attempt for `wanted` before this time. */
+  retryAt: number;
+  /** The authority wants no request before this time. A new `wanted` does not change it. */
+  waitUntil: Partial<Record<TlsMode, number>>;
+};
+
+export const noCertificate = (): CertificateState => ({
+  wanted: null,
+  served: null,
+  accounts: {},
+  order: null,
+  failures: 0,
+  error: null,
+  retryAt: 0,
+  waitUntil: {},
+});
+
+/** Holds private keys. `write` returns when the state is on disk. */
+export interface CertificateStore {
+  read(): CertificateState;
+  write(state: CertificateState): void;
+}
+
+const sameRequest = (a: PutTlsRequest | null, b: PutTlsRequest | null) =>
+  a?.name === b?.name && a?.key === b?.key && a?.mode === b?.mode;
+
+/** When to ask the authority next, or `null` for never. */
+export function nextAttempt(state: CertificateState): number | null {
+  const { wanted, served } = state;
+  if (!wanted) return null;
+  let due = 0;
+  if (served && sameRequest(wanted, served)) {
+    const { from, to } = lifetime(served.chain);
+    due = renewAt(from, to);
+  }
+  return Math.max(due, state.retryAt, state.waitUntil[wanted.mode] ?? 0);
+}
+
+export function tlsStatus(state: CertificateState): TlsStatus {
+  const { wanted, served, error } = state;
+  return {
+    state: !wanted
+      ? 'none'
+      : error
+      ? 'failed'
+      : served && sameRequest(wanted, served)
+      ? 'ready'
+      : 'pending',
+    name: wanted?.name ?? null,
+    chain: served?.chain ?? null,
+    keyPin: served && chainPin(served.chain),
+    notAfter: served && lifetime(served.chain).to,
+    error,
+  };
+}
+
+/** The state after a failed attempt. */
+export function afterFailure(
+  state: CertificateState,
+  problem: AcmeProblem,
+  now: number,
+): CertificateState {
+  const mode = state.wanted!.mode;
+  const failures = state.failures + 1;
+  const { retryAt, waitUntil } = pauseAfter(problem, failures, now);
+  const account = state.accounts[mode];
+  const lost = problem.code === 'accountDoesNotExist';
+  return {
+    ...state,
+    failures,
+    retryAt,
+    error: problem.code,
+    order: lost || problem instanceof OrderEnded ? null : state.order,
+    accounts: lost && account
+      ? { ...state.accounts, [mode]: { ...account, url: null } }
+      : state.accounts,
+    waitUntil: waitUntil === null
+      ? state.waitUntil
+      : { ...state.waitUntil, [mode]: waitUntil },
+  };
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+export type PublicCertificateOptions = {
+  store: CertificateStore;
+  challenges: Challenges;
+  /** Told about every new certificate, for the public server. */
+  onChange(credential: Credential): void;
+  /** Told about failures that are not the authority's. */
+  report?: (error: unknown) => void;
+  directories?: Record<TlsMode, string>;
+  roots?: string[];
+  now?: () => number;
+  /** Returns early, without an error, when the signal is aborted. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+};
+
+export class PublicCertificate {
+  readonly #options: PublicCertificateOptions;
+  readonly #now: () => number;
+  readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  readonly #closed = new AbortController();
+  /** Aborted when `wanted` changes: an attempt for the old one is of no use. */
+  #changed = new AbortController();
+  #loop: Promise<void> | null = null;
+
+  constructor(options: PublicCertificateOptions) {
+    this.#options = options;
+    this.#now = options.now ?? Date.now;
+    this.#sleep = options.sleep ?? sleep;
+  }
+
+  /** `PUT tls`. The same request again changes nothing, so it cannot shorten a wait. */
+  put(request: PutTlsRequest): void {
+    if (!readPrivateKey(request.key)) throw new LinkError('bad_request');
+    const { store } = this.#options;
+    const state = store.read();
+    if (sameRequest(state.wanted, request)) return;
+    const { name, key, mode } = request;
+    store.write({
+      ...state,
+      wanted: { name, key, mode },
+      order: null,
+      failures: 0,
+      error: null,
+      retryAt: 0,
+    });
+    this.#changed.abort();
+    this.#changed = new AbortController();
+  }
+
+  /** `GET tls`. */
+  status(): TlsStatus {
+    return tlsStatus(this.#options.store.read());
+  }
+
+  /** What to serve now. */
+  credential(): Credential | null {
+    const { served } = this.#options.store.read();
+    return served && { cert: served.chain, key: served.key };
+  }
+
+  /** Asks the authority if it is time, and returns when to call again. */
+  async step(): Promise<number | null> {
+    const { store } = this.#options;
+    const { wanted } = store.read();
+    const due = nextAttempt(store.read());
+    if (!wanted || due === null || due > this.#now()) return due;
+    const signal = AbortSignal.any([
+      this.#closed.signal,
+      this.#changed.signal,
+    ]);
+    try {
+      const chain = await this.#attempt(wanted, signal);
+      signal.throwIfAborted();
+      store.write({
+        ...store.read(),
+        served: { ...wanted, chain },
+        order: null,
+        failures: 0,
+        error: null,
+        retryAt: 0,
+      });
+    } catch (error) {
+      // Not a failure: there is something new to ask for, or the Facade stops.
+      if (!signal.aborted) {
+        const problem = error instanceof AcmeProblem
+          ? error
+          : new AcmeProblem('internal');
+        if (problem !== error) this.#options.report?.(error);
+        store.write(afterFailure(store.read(), problem, this.#now()));
+      }
+      return nextAttempt(store.read());
+    }
+    this.#options.onChange(this.credential()!);
+    return nextAttempt(store.read());
+  }
+
+  async #attempt(wanted: PutTlsRequest, signal: AbortSignal): Promise<string> {
+    const { store, challenges, directories = DIRECTORIES, roots } =
+      this.#options;
+    const { mode, name, key } = wanted;
+    const account = store.read().accounts[mode] ??
+      { key: await createPrivateKeyPem(), url: null };
+    const save = (change: { account?: string; order?: string }) => {
+      signal.throwIfAborted();
+      const state = store.read();
+      const url = change.account ?? state.accounts[mode]?.url ?? null;
+      store.write({
+        ...state,
+        accounts: { ...state.accounts, [mode]: { key: account.key, url } },
+        order: change.order ?? state.order,
+      });
+    };
+    save({}); // The account key is on disk before the authority hears of it.
+    const wire = new AcmeWire(directories[mode], roots);
+    try {
+      return await obtainChain({
+        wire,
+        signer: await createSigner(account.key),
+        name,
+        key,
+        account: account.url,
+        order: store.read().order,
+        save,
+        show: (token, text) => challenges.show(name, token, text),
+        now: this.#now,
+        sleep: this.#sleep,
+        signal,
+      });
+    } finally {
+      wire.close();
+    }
+  }
+
+  start(): void {
+    this.#loop ??= (async () => {
+      while (!this.#closed.signal.aborted) {
+        const changed = this.#changed.signal;
+        let next: number | null = null;
+        try {
+          next = await this.step();
+        } catch (error) {
+          this.#options.report?.(error); // The store failed. Try again later.
+        }
+        const wait = next === null
+          ? LONGEST_SLEEP
+          : Math.min(LONGEST_SLEEP, Math.max(1000, next - this.#now()));
+        await this.#sleep(
+          wait,
+          AbortSignal.any([this.#closed.signal, changed]),
+        );
+      }
+    })();
+  }
+
+  async close(): Promise<void> {
+    this.#closed.abort();
+    await this.#loop;
+  }
+}

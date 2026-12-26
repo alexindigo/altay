@@ -1,0 +1,92 @@
+// The request for a certificate, and what comes back.
+import { X509Certificate } from 'node:crypto';
+import {
+  pinOf,
+  pinOfPrivateKey,
+  readPrivateKey,
+  signed,
+  spkiOf,
+} from '../certificate.ts';
+import {
+  type Bytes,
+  integer,
+  octets,
+  oid,
+  sequence,
+  set,
+  tagged,
+  tlv,
+} from '../der.ts';
+import { AcmeProblem } from './wire.ts';
+
+const MAX_CERTIFICATES = 5;
+
+/** A PKCS#10 request (RFC 2986) for one DNS name. */
+export async function createRequest(
+  name: string,
+  keyPem: string,
+): Promise<Bytes> {
+  const key = readPrivateKey(keyPem);
+  if (!key) throw new AcmeProblem('badCSR');
+  const names = sequence(
+    oid('2.5.29.17'),
+    octets(sequence(tlv(0x82, new TextEncoder().encode(name)))),
+  );
+  const extensions = sequence(
+    oid('1.2.840.113549.1.9.14'),
+    set(sequence(names)),
+  );
+  const content = sequence(
+    integer(Uint8Array.of(0)),
+    sequence(), // No subject: the name is in the extension.
+    spkiOf(key),
+    tagged(0, extensions),
+  );
+  return await signed(content, key);
+}
+
+/** The certificates of a PEM text, which may hold nothing else. */
+export function readChain(text: string): X509Certificate[] {
+  const block =
+    /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----/g;
+  const blocks = text.match(block) ?? [];
+  if (
+    !blocks.length || blocks.length > MAX_CERTIFICATES ||
+    text.replace(block, '').trim()
+  ) throw new AcmeProblem('invalidChain');
+  try {
+    return blocks.map((pem) => new X509Certificate(pem));
+  } catch {
+    throw new AcmeProblem('invalidChain');
+  }
+}
+
+/** The time in which the whole chain is valid. */
+export function lifetime(chain: string): { from: number; to: number } {
+  const certificates = readChain(chain);
+  return {
+    from: Date.parse(certificates[0].validFrom),
+    to: Math.min(...certificates.map((one) => Date.parse(one.validTo))),
+  };
+}
+
+export const chainPin = (chain: string) => pinOf(readChain(chain)[0].publicKey);
+
+/** Throws `invalidChain` unless a server with this name and key can use the chain now. */
+export function checkChain(
+  chain: string,
+  name: string,
+  keyPem: string,
+  now: number,
+): void {
+  const certificates = readChain(chain);
+  const [own] = certificates;
+  const linked = certificates.every((one, i) => {
+    const issuer = certificates[i + 1];
+    return !issuer || one.checkIssued(issuer) && one.verify(issuer.publicKey);
+  });
+  if (
+    pinOf(own.publicKey) !== pinOfPrivateKey(keyPem) ||
+    own.checkHost(name) === undefined || !linked || lifetime(chain).to <= now
+  ) throw new AcmeProblem('invalidChain');
+}
