@@ -1,12 +1,17 @@
-// For tests only, and no part of the program: puts one person with a calendar, an address book and one device
-// into the data folder of a Home that is not running, and prints what an app needs.
+// For tests only, and no part of the program: puts one person with a calendar, an address book and two
+// devices into the data folder of a Home that is not running, and prints what an app needs. Each device has a
+// password of its own: Altay tells them apart by it.
 //
 //   deno run -A tests/program/first-person.ts <data folder> [username]
 import { openStore } from '#altay/program/store.ts';
 import type { Store } from '#altay/store/store.ts';
 import { addPerson, type Login, newCollection } from './people.ts';
 
-export type FirstPerson = Login & { calendar: string; contacts: string };
+export type FirstPerson = Login & {
+  secondPassword: string;
+  calendar: string;
+  contacts: string;
+};
 
 export async function addFirstPerson(
   store: Store,
@@ -14,9 +19,15 @@ export async function addFirstPerson(
 ): Promise<FirstPerson> {
   const calendar = newCollection('calendar', 'Family', ['VEVENT']);
   const contacts = newCollection('contacts', 'Contacts');
-  const [login] = await addPerson(store, username, [calendar, contacts]);
+  const [first, second] = await addPerson(
+    store,
+    username,
+    [calendar, contacts],
+    2,
+  );
   return {
-    ...login,
+    ...first,
+    secondPassword: second.password,
     calendar: `/dav/calendars/${username}/${calendar.path}/`,
     contacts: `/dav/contacts/${username}/${contacts.path}/`,
   };
