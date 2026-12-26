@@ -26,7 +26,6 @@ jobs:
       - run: deno task check
       - run: deno task test
       - name: Check and build the web pages
-        if: hashFiles('web/deno.json') != ''
         working-directory: web
         run: deno install --frozen && deno task check && deno task build
       - name: Kill the store in the middle of its work

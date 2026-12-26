@@ -5,10 +5,9 @@ images yet: you build Altay from the source. The truth is in this repository:
 [defaults/altay.toml](../defaults/altay.toml), the [Dockerfile](../Dockerfile)
 and [deploy](../deploy).
 
-**What works now:** the role Home, with calendars and contacts over HTTPS,
-backup and restore. **What does not:** the role Facade (Altay refuses to start
-with it), and the web pages. Until there are pages, the first setup goes through
-the web API.
+**What works now:** the role Home, with calendars and contacts over HTTPS, the
+web pages, backup and restore. **What does not:** the role Facade. Altay refuses
+to start with it.
 
 ## 1. Before you start
 
@@ -108,30 +107,18 @@ info setup code=xxxx-xxxx-xxxx-xxxx
 ```
 
 Only someone who can read the log can make the first admin. A restart makes a
-new code, and the code is gone when there is an admin. Until the web pages are
-there, use the web API from a machine in your home network:
+new code, and the code is gone when there is an admin.
 
-```sh
-url=http://sync.example.com
-curl -c cookies.txt -H "Origin: $url" -H 'Content-Type: application/json' "$url/api/v1/setup" -d '{
-  "code": "xxxx-xxxx-xxxx-xxxx",
-  "person": { "name": "Anna", "username": "anna", "password": "<a long password for the pages>" },
-  "calendar": { "name": "Family", "color": "#2f7d6b" }
-}'
-```
+1. Open `http://sync.example.com` in a browser in your home network.
+2. Enter the code, then your name, a username and a password for these pages,
+   and the name of the first calendar. An address book is made with it.
+3. Under **People**, add the others in your family.
+4. Under **Devices**, add each phone and computer. Every device gets its own
+   password, which is shown only this once. If it is lost, add the device again.
+   An iPhone or a Mac can load a profile instead of typing.
 
-The answer has the `id` of the person. Add a device with it. `kind` is `iphone`,
-`mac`, `davx5` or `thunderbird`:
-
-```sh
-curl -b cookies.txt -H "Origin: $url" -H 'Content-Type: application/json' "$url/api/v1/devices" -d '{
-  "person": "<id>", "kind": "davx5"
-}'
-```
-
-The answer has the server and the password for the app. The password is shown
-only this once: every device gets its own, and a lost one is replaced by adding
-the device again. Remove `cookies.txt` afterwards.
+A device can only be added when Altay has a public name and a certificate that
+is valid.
 
 ## 6. Where things are
 

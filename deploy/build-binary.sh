@@ -12,17 +12,13 @@ case "$arch" in
 esac
 
 # Always new, so that no older pages end up in the executable.
-pages=
-if [ -f web/deno.json ]; then
-  (cd web && deno install --frozen && deno task build)
-  pages=yes
-fi
+(cd web && deno install --frozen && deno task build)
 
 binary=altay-linux-$arch
 mkdir -p dist
 deno compile --frozen --no-prompt --target "$target" \
   --allow-net --allow-read --allow-write --allow-env \
-  --include layers --include defaults ${pages:+--include web/dist} \
+  --include layers --include defaults --include web/dist \
   --output "dist/$binary" main.ts
 cd dist
 sha256sum "$binary" > "$binary.sha256"

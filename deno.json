@@ -9,6 +9,7 @@
   "tasks": {
     "check": "deno fmt --check && deno lint && deno check",
     "test": "deno test --allow-read --allow-write --allow-net --allow-env",
+    "test:pages": "deno test -A tests/program/browser/pages.browser.ts",
     "test:crash": "deno test --allow-read --allow-write --allow-env --allow-run tests/store/crash.test.ts"
   },
   "imports": {
