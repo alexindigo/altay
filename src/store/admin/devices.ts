@@ -135,6 +135,17 @@ export function deviceIn(db: Database, id: Id): Device {
   return toDevice(found);
 }
 
+/** `null` for one that was removed. */
+export function deviceNamed(
+  db: Database,
+  id: Id,
+): Pick<Device, 'id' | 'name'> | null {
+  const found =
+    'SELECT device AS id, name FROM device_details WHERE device = ?';
+  const device = row<Pick<Device, 'id' | 'name'>>(db, found, id);
+  return device === undefined ? null : { id: device.id, name: device.name };
+}
+
 export function listDevices(db: Database): Device[] {
   return rows<DeviceRow>(db, `${DEVICE} ${LAST_SEEN}`).map(toDevice);
 }

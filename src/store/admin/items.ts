@@ -15,16 +15,19 @@ import type {
   ItemRef,
   ItemView,
   RestoreVersion,
+  Settings,
   UnreadableEdit,
   Version,
 } from '#altay/admin/types.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { type CollectionKeys, collectionKeys } from '#altay/crypto/keys.ts';
+import { openRevision } from '#altay/crypto/revision.ts';
 import { nameObject } from '#altay/crypto/tags.ts';
 import { rootsOf } from '../access.ts';
 import { type Database, row, rows, run } from '../database.ts';
 import { applyDraft, Draft } from '../draft.ts';
 import { openContent, sealingKey } from '../place.ts';
+import { deleteRefused, loadRefused, type RefusedEdit } from '../refused.ts';
 import {
   type Basis,
   basisOfShown,
@@ -36,8 +39,11 @@ import {
 import type { Store } from '../store.ts';
 import { storedCollection } from './change.ts';
 import { describeCollection } from './collections.ts';
+import { deviceNamed } from './devices.ts';
+import { personById, refOf } from './household.ts';
 import { deletedAt, readSettings } from './settings.ts';
 import {
+  changedAt,
   conflictGroups,
   formatCursor,
   formatItem,
@@ -63,14 +69,27 @@ export class ItemReader {
     this.#db = db;
   }
 
-  async open(collection: Id, rev: Position): Promise<ItemPlain> {
+  #keysOf(collection: Id): Promise<CollectionKeys> {
     let keys = this.#keys.get(collection);
     if (keys === undefined) {
       const roots = rootsOf(this.#db, collection);
       if (roots === null) throw new Error('a collection without roots');
       this.#keys.set(collection, keys = collectionKeys(roots));
     }
-    return await openContent(this.#db, { keys: await keys }, rev, 'item');
+    return keys;
+  }
+
+  async open(collection: Id, rev: Position): Promise<ItemPlain> {
+    const keys = await this.#keysOf(collection);
+    return await openContent(this.#db, { keys }, rev, 'item');
+  }
+
+  async openRefused(collection: Id, rev: Position): Promise<ItemPlain> {
+    const found = loadRefused(this.#db, rev);
+    if (found === null) throw new Error('a refused edit is missing');
+    const keys = await this.#keysOf(collection);
+    // An entry of this type is always an item.
+    return await openRevision(keys, found.revision) as ItemPlain;
   }
 
   #collection(id: Id, removed: boolean): Promise<ItemCollection> {
@@ -83,68 +102,107 @@ export class ItemReader {
     return found;
   }
 
-  async ref(group: Group): Promise<ItemRef> {
-    const { collection, versions, removed, changedAt } = group;
+  /** What the item is called: by what is shown, or by the last version that had content. */
+  async #lastBody(group: Group): Promise<string | null> {
+    const { collection, versions, refused } = group;
     const last = versions.find(({ kind }) => kind === 'item');
-    const body = last && (await this.open(collection, last.rev)).body;
+    if (last !== undefined) return (await this.open(collection, last.rev)).body;
+    if (refused.length === 0) return null;
+    return (await this.openRefused(collection, refused[0].rev)).body;
+  }
+
+  async ref(group: Group): Promise<ItemRef> {
+    const body = await this.#lastBody(group);
     return {
       id: formatItem(group),
-      title: body === undefined ? null : contentOf(body).title,
-      date: body === undefined ? null : dateOf(body),
-      collection: await this.#collection(collection, removed),
-      changedAt,
+      title: body === null ? null : contentOf(body).title,
+      date: body === null ? null : dateOf(body),
+      collection: await this.#collection(group.collection, group.removed),
+      changedAt: changedAt(group),
     };
   }
 
   async conflict(group: Group): Promise<ConflictItem> {
-    const since = group.versions.flatMap(({ since }) => since ?? []);
+    const { versions, refused } = group;
+    const competing = versions.flatMap(({ since }) => since ?? []);
+    const learned = [...competing, ...refused.map(({ learned }) => learned)];
     return {
       ...await this.ref(group),
-      competing: since.length,
-      refused: 0,
-      deletedAt: deletedAt(Math.min(...since), readSettings(this.#db)),
+      competing: competing.length,
+      refused: refused.length,
+      deletedAt: deletedAt(Math.min(...learned), readSettings(this.#db)),
     };
+  }
+
+  async #version(
+    { collection }: Group,
+    { rev, state, kind, home, time, since }: Stated,
+    settings: Settings,
+  ): Promise<WithBody> {
+    const body = kind === 'item'
+      ? (await this.open(collection, rev)).body
+      : null;
+    const recorded = {
+      id: rev,
+      recordedBy: home === 1 ? 'home' as const : 'away' as const,
+      recordedAt: time,
+    };
+    const content = body === null ? null : contentOf(body);
+    const version: Version = state === 'competing'
+      ? {
+        ...recorded,
+        state,
+        content: content!,
+        deletedAt: deletedAt(since!, settings),
+      }
+      : { ...recorded, state, content };
+    return { version, body };
+  }
+
+  async #refused(
+    { rev, collection, account, device, time, learned, here }: RefusedEdit,
+    settings: Settings,
+  ): Promise<WithBody> {
+    const { body } = await this.openRefused(collection, rev);
+    const person = account === null ? null : personById(this.#db, account);
+    const version: Version = {
+      id: rev,
+      state: 'refused',
+      recordedBy: here ? 'home' : 'away',
+      recordedAt: time,
+      content: contentOf(body),
+      deletedAt: deletedAt(learned, settings),
+      person: person ? refOf(person) : null,
+      device: deviceNamed(this.#db, device),
+    };
+    return { version, body };
   }
 
   async view(
     group: Group,
     clockDifference: number | null,
   ): Promise<ItemView> {
-    const bodies = new Map<Position, string>();
-    for (const { rev, kind } of group.versions) {
-      if (kind !== 'item') continue;
-      bodies.set(rev, (await this.open(group.collection, rev)).body);
-    }
     const settings = readSettings(this.#db);
-    const versions = group.versions.map((one): Version => {
-      const { rev, state, home, time, since } = one;
-      const body = bodies.get(rev);
-      const recorded = {
-        id: rev,
-        recordedBy: home === 1 ? 'home' as const : 'away' as const,
-        recordedAt: time,
-      };
-      const content = body === undefined ? null : contentOf(body);
-      return state === 'competing'
-        ? {
-          ...recorded,
-          state,
-          content: content!,
-          deletedAt: deletedAt(since!, settings),
-        }
-        : { ...recorded, state, content };
-    });
-    const undecided = openVersions(group).flatMap(({ rev }) =>
-      bodies.get(rev) ?? []
-    );
+    const undecided: WithBody[] = [];
+    const replaced: WithBody[] = [];
+    for (const one of group.versions) {
+      const list = one.state === 'replaced' ? replaced : undecided;
+      list.push(await this.#version(group, one, settings));
+    }
+    for (const edit of group.refused) {
+      undecided.push(await this.#refused(edit, settings));
+    }
+    const bodies = undecided.flatMap(({ body }) => body ?? []);
     return {
       ...await this.ref(group),
-      versions,
-      otherDifferences: hasOtherDifferences(undecided),
+      versions: [...undecided, ...replaced].map(({ version }) => version),
+      otherDifferences: hasOtherDifferences(bodies),
       clockDifference,
     };
   }
 }
+
+type WithBody = { version: Version; body: string | null };
 
 /** What is shown, and what competes with it. */
 function openVersions({ versions }: Group): Stated[] {
@@ -198,6 +256,15 @@ export async function viewItem(
 
 type Goal = { name: string; basis: Basis };
 
+/** What is restored: a version, or an edit that never became one. */
+type Chosen = {
+  object: string;
+  tag: string | null;
+  /** What it replaces when it has to get a new name. */
+  basis: Basis;
+  content: ItemPlain;
+};
+
 /** Saves a version once more, as an edit that knew all competing ones. Returns the item that is shown then. */
 export async function restoreVersion(
   store: Store,
@@ -211,12 +278,10 @@ export async function restoreVersion(
     const undecided = openVersions(group);
     const isSeen = seen.length === undecided.length &&
       undecided.every(({ rev }) => seen.includes(rev));
-    const chosen = group.versions.find(({ rev }) => rev === version);
-    if (!isSeen || chosen === undefined) throw new Refusal('changed');
-    if (chosen.kind !== 'item') throw new Refusal('bad_request');
+    if (!isSeen) throw new Refusal('changed');
     const reader = new ItemReader(db);
-    const content = await reader.open(collection, version);
-    const goal = await goalOf(db, reader, collection, chosen, content);
+    const chosen = await choose(reader, group, version);
+    const goal = await goalOf(db, reader, collection, chosen);
     const entry = storedCollection(db, collection);
     const keys = await collectionKeys(entry);
     const time = store.clock();
@@ -226,11 +291,40 @@ export async function restoreVersion(
       key: sealingKey(db, { ...entry, id: collection, access: 'write' }),
       replaces: joinBases(goal.basis, basisOf(undecided, 'competing')),
       time,
-    }, { ...content, name: goal.name });
-    store.commit(() => applyDraft(store, db, draft, time));
+    }, { ...chosen.content, name: goal.name });
+    store.commit(() => {
+      applyDraft(store, db, draft, time);
+      // It is a version now. For one that was a version already there is nothing to delete.
+      deleteRefused(db, version);
+    });
     const object = await nameObject(keys.index, goal.name);
     return formatItem({ collection, object });
   });
+}
+
+async function choose(
+  reader: ItemReader,
+  { collection, versions, refused }: Group,
+  version: string,
+): Promise<Chosen> {
+  const edit = refused.find(({ rev }) => rev === version);
+  if (edit !== undefined) {
+    return {
+      object: edit.object,
+      tag: edit.uidTag,
+      basis: { direct: [], older: [] },
+      content: await reader.openRefused(collection, version),
+    };
+  }
+  const found = versions.find(({ rev }) => rev === version);
+  if (found === undefined) throw new Refusal('changed');
+  if (found.kind !== 'item') throw new Refusal('bad_request');
+  return {
+    object: found.object,
+    tag: found.uid_tag,
+    basis: { direct: [found.mark], older: splitMarks(found.replaces) },
+    content: await reader.open(collection, version),
+  };
 }
 
 /**
@@ -241,8 +335,7 @@ async function goalOf(
   db: Database,
   reader: ItemReader,
   collection: Id,
-  { object, uid_tag: tag, mark, replaces }: Stated,
-  { name, contentType }: ItemPlain,
+  { object, tag, basis, content: { name, contentType } }: Chosen,
 ): Promise<Goal> {
   const live = row<{ object: string; shown: Position }>(
     db,
@@ -262,10 +355,7 @@ async function goalOf(
     return { name, basis: basisOfShown(db, collection, object) };
   }
   const ending = /^text\/calendar/i.test(contentType) ? 'ics' : 'vcf';
-  return {
-    name: `${newId()}.${ending}`,
-    basis: { direct: [mark], older: splitMarks(replaces) },
-  };
+  return { name: `${newId()}.${ending}`, basis };
 }
 
 function basisOf(versions: readonly Stated[], state: Stated['state']): Basis {

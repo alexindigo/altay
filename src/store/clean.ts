@@ -1,5 +1,6 @@
 // What may be removed, and when. See the Home-Facade API, section 7.4 and amendment 6.
 import type { Id, Mark, Position } from '#altay/contract/ids.ts';
+import { deleteOldConflicts } from './admin/settings.ts';
 import { noteConflicts } from './conflicts.ts';
 import { type Database, row, rows, run } from './database.ts';
 import { nextPos, readNode } from './log.ts';
@@ -40,6 +41,7 @@ function cleanOnce(store: Store, history: number): Promise<boolean> {
     const clean = () => {
       const caughtUp = readNode(db).paired ? store.catchUps.since : Infinity;
       let waiting = false;
+      if (store.role === 'home') deleteOldConflicts(db, now);
       for (const { id } of rows<{ id: Id }>(db, 'SELECT id FROM collections')) {
         if (removeDeleted(store, db, id, now, caughtUp)) waiting = true;
         remove(store, db, id, oldHistory(db, id, now - history));

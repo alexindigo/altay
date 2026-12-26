@@ -46,6 +46,22 @@ Deno.test('a conflict counts from when Home learns of it, not from the edit', as
   await requireConsistent(both.home);
 });
 
+Deno.test('a clean-up of the history does not begin the count anew', async () => {
+  await using both = await pair();
+  await (await both.atHome()).put('a', event('u', 'first'), {});
+  await exchange(both);
+  await clash(both);
+  await exchange(both);
+  const learned = both.clock.time;
+  const count = async () => (await both.home.held(both.entry.id)).length;
+  const before = await count();
+  both.clock.tick(200 * DAY);
+  await clean(both.home.store);
+  assertEquals(await count(), before - 1);
+  assertEquals(await sinceIn(both.home), [learned]);
+  await requireConsistent(both.home);
+});
+
 Deno.test('the version of Home that loses counts too, and so does a hidden one', async () => {
   await using both = await pair();
   await (await both.atHome()).put('b', event('u', 'home'), {});
