@@ -1,0 +1,144 @@
+### tb-01 looking for calendars
+# source: code, CalDavProvider.sys.mjs:301; asked on the typed URL, /.well-known/caldav and /
+# expect: 401 first; then 207 with resourcetype and current-user-principal
+PROPFIND /.well-known/caldav HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml; charset=utf-8
+Depth: 0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<D:propfind xmlns:D='DAV:' xmlns:A='http://apple.com/ns/ical/' xmlns:C='urn:ietf:params:xml:ns:caldav'><D:prop><D:resourcetype/><D:owner/><D:displayname/><D:current-user-principal/><D:current-user-privilege-set/><A:calendar-color/><C:calendar-home-set/></D:prop></D:propfind>
+
+### tb-02 calendars of the home
+# source: code, CalDavProvider.sys.mjs:399
+# expect: 207; resourcetype present for every response, also the home
+PROPFIND /dav/calendars/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml; charset=utf-8
+Depth: 1
+
+<?xml version="1.0" encoding="UTF-8"?>
+<D:propfind xmlns:D='DAV:' xmlns:A='http://apple.com/ns/ical/'><D:prop><D:resourcetype/><D:displayname/><D:current-user-privilege-set/><A:calendar-color/></D:prop></D:propfind>
+
+### tb-03 check of a calendar at every start
+# source: code, CalDavCalendar.sys.mjs:1577
+# expect: 207; any 4xx switches the calendar off until the next start, 5xx does not
+PROPFIND /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml; charset=utf-8
+Depth: 0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<D:propfind xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:CS='http://calendarserver.org/ns/'><D:prop><D:resourcetype/><D:owner/><D:current-user-principal/><D:current-user-privilege-set/><D:supported-report-set/><C:supported-calendar-component-set/><CS:getctag/></D:prop></D:propfind>
+
+### tb-04 options on the home
+# source: code, CalDavCalendar.sys.mjs:1756
+# expect: 2xx with DAV, without calendar-schedule
+OPTIONS /dav/calendars/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+
+
+### tb-05 changes, note Depth 1
+# source: code, CalDavRequestHandlers.sys.mjs:438
+# expect: 207 with sync-token; not 400
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml; charset=utf-8
+Depth: 1
+
+<?xml version="1.0" encoding="UTF-8"?>
+<sync-collection xmlns="DAV:"><sync-token>{{token}}</sync-token><sync-level>1</sync-level><prop><getcontenttype/><getetag/></prop></sync-collection>
+
+### tb-06 first list
+# source: code, CalDavRequestHandlers.sys.mjs:445
+# expect: 207 without deleted items
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml; charset=utf-8
+Depth: 1
+
+<?xml version="1.0" encoding="UTF-8"?>
+<sync-collection xmlns="DAV:"><sync-token/><sync-level>1</sync-level><prop><getcontenttype/><getetag/></prop></sync-collection>
+
+### tb-07 fetch, also right after every PUT, up to 100 at once
+# source: code, CalDavRequestHandlers.sys.mjs:883
+# expect: 207; a missing item has its 404 directly in response
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml; charset=utf-8
+Depth: 1
+
+<?xml version="1.0" encoding="UTF-8"?>
+<C:calendar-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop><D:href>/dav/calendars/anna/family-k3v9q2mt/7b0e6a54-2f1d-4c0b-9a57-0c9f0c1b2d11.ics</D:href></C:calendar-multiget>
+
+### tb-08 does it still exist, after a 412 to DELETE
+# source: code, CalDavCalendar.sys.mjs:898
+# expect: 200 or 404
+HEAD /dav/calendars/anna/family-k3v9q2mt/7b0e6a54-2f1d-4c0b-9a57-0c9f0c1b2d11.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+
+
+### tb-09 which vCard version
+# source: code, CardDAVDirectory.sys.mjs:901
+# expect: 207 with address-data-type text/vcard 3.0 only
+PROPFIND /dav/contacts/anna/people-p7d2m4xw/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml; charset=utf-8
+Depth: 0
+
+<propfind xmlns="DAV:" xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:cs="http://calendarserver.org/ns/">
+  <prop>
+    <card:supported-address-data/>
+  </prop>
+</propfind>
+
+### tb-10 save a contact, without any condition
+# source: code, CardDAVDirectory.sys.mjs:466
+# expect: 201 or 204
+PUT /dav/contacts/anna/people-p7d2m4xw/3c1f8e7a-55d0-4b7c-8e0a-6a2b9d4c7f10.vcf HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/vcard
+
+BEGIN:VCARD
+VERSION:3.0
+UID:3c1f8e7a-55d0-4b7c-8e0a-6a2b9d4c7f10
+FN:Paula Example
+N:Example;Paula;;;
+EMAIL;PREF=1:paula@example.org
+END:VCARD
+
+### tb-11 changes of contacts, asks for the cards too
+# source: code, CardDAVDirectory.sys.mjs:1002
+# expect: 207; address-data as a 404 property is fine
+REPORT /dav/contacts/anna/people-p7d2m4xw/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml; charset=utf-8
+Depth: 1
+
+<sync-collection xmlns="DAV:" xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:cs="http://calendarserver.org/ns/">
+  <sync-token>{{token}}</sync-token>
+  <sync-level>1</sync-level>
+  <prop>
+    <getetag/>
+    <card:address-data/>
+  </prop>
+</sync-collection>
+
+### tb-12 delete a contact, without any condition
+# source: code, CardDAVDirectory.sys.mjs:584
+# expect: 204
+DELETE /dav/contacts/anna/people-p7d2m4xw/3c1f8e7a-55d0-4b7c-8e0a-6a2b9d4c7f10.vcf HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+
