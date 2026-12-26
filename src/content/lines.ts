@@ -102,8 +102,9 @@ function readParams(parts: string[]): Property['params'] {
     const text = part.slice(equals + 1);
     // Quotes do not keep a list of types together: RFC 6350, section 5.6.
     const values = name === 'type' ? text.split(',') : splitUnquoted(text, ',');
-    const before = params.get(name) ?? [];
-    params.set(name, [...before, ...values.map(readParamValue)]);
+    const list = params.get(name) ?? [];
+    for (const value of values) list.push(readParamValue(value));
+    params.set(name, list);
   }
   return params;
 }

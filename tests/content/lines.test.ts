@@ -107,3 +107,10 @@ Deno.test('parameters are counted for each line, and not in quotes or values', (
   const folded = `X-A;A="${'a;\r\n '.repeat(2000)}":${';'.repeat(2000)}`;
   parseTree(event(`X-A${some}:c`, `X-B${some}:c`, quoted, folded));
 });
+
+Deno.test('a parameter can be repeated after a very long list', () => {
+  const list = Array(200_000).fill('a').join(',');
+  const line = readLine(`TEL;TYPE=${list}${';TYPE=b'.repeat(998)}:1`);
+  assertEquals(line.params.get('type')?.length, 200_998);
+  assertEquals(line.params.get('type')?.at(-1), 'b');
+});

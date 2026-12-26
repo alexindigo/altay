@@ -5,6 +5,7 @@ import {
   dayNumber,
   daysInMonth,
   HOUR,
+  MAX_YEAR,
   MINUTE,
   modulo,
   SECOND,
@@ -58,19 +59,23 @@ export function writeWritten({ wall, isDate, isUtc }: Written): string {
   }`;
 }
 
-/** `null` if it is not a duration. */
+/** Longer than all the years that a date can have. Time zones cannot count further. */
+const LONGEST = MAX_YEAR * 366 * DAY;
+
+/** `null` if it is not a duration, or an endless one. */
 export function readDuration(value: unknown): Duration | null {
   const match =
-    /^([+-]?)P(?:(\d{1,9})W)?(?:(\d{1,9})D)?(?:T(?:(\d{1,9})H)?(?:(\d{1,9})M)?(?:(\d{1,9})S)?)?$/
+    /^([+-]?)P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/
       .exec(String(value));
   if (!match || !/\d/.test(match[0])) return null;
   const sign = match[1] === '-' ? -1 : 1;
   const [weeks, days, hours, minutes, seconds] = match.slice(2)
     .map((part) => Number(part ?? 0));
-  return {
+  const duration = {
     days: sign * (weeks * 7 + days),
     time: sign * (hours * HOUR + minutes * MINUTE + seconds * SECOND),
   };
+  return Math.abs(roughLength(duration)) > LONGEST ? null : duration;
 }
 
 /** About how long a duration is. A day can be an hour shorter or longer. */

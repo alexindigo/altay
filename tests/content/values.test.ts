@@ -54,6 +54,11 @@ Deno.test('durations keep days apart from exact time', () => {
   });
   assertEquals(readDuration('+PT15M'), { days: 0, time: 15 * MINUTE });
   assertEquals(roughLength({ days: 2, time: HOUR }), 2 * DAY + HOUR);
+  assertEquals(readDuration('PT0000000001S'), { days: 0, time: SECOND });
+  // More than all the years that a date can have.
+  for (const text of ['P3660000D', 'PT99999999999999999999H']) {
+    assertEquals(readDuration(text), null);
+  }
   for (const text of ['P', 'PT', '15M', '2026-01-05T09:08:07Z', undefined]) {
     assertEquals(readDuration(text), null);
   }

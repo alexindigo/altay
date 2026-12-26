@@ -6,17 +6,36 @@ function upperAscii(text: string): string {
   return text.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
 }
 
-/** RFC 5051: the simple uppercase form of each character, then taken apart into base and accents. */
+/** Letters with a titlecase form of their own: one sign for two letters, and Greek with an iota. */
+const TITLE_LETTERS = '\u01c5\u01c8\u01cb\u01f2' +
+  '\u1f88\u1f89\u1f8a\u1f8b\u1f8c\u1f8d\u1f8e\u1f8f' +
+  '\u1f98\u1f99\u1f9a\u1f9b\u1f9c\u1f9d\u1f9e\u1f9f' +
+  '\u1fa8\u1fa9\u1faa\u1fab\u1fac\u1fad\u1fae\u1faf' +
+  '\u1fbc\u1fcc\u1ffc';
+
+const TITLES = new Map(
+  [...TITLE_LETTERS].flatMap((title): [string, string][] => [
+    [title, title],
+    [title.toLowerCase(), title],
+    [title.toUpperCase(), title],
+  ]),
+);
+
+/** The simple titlecase form of Unicode, which is one character. */
+function titleOf(character: string): string {
+  const title = TITLES.get(character);
+  if (title) return title;
+  // Georgian capitals are not used for titles.
+  if (/[\u10d0-\u10ff]/.test(character)) return character;
+  const upper = character.toUpperCase();
+  // Characters that become several, such as the German sharp s, have no simple form.
+  return [...upper].length === 1 ? upper : character;
+}
+
+/** RFC 5051: the titlecase form of each character, then taken apart into base and accents. */
 function foldUnicode(text: string): string {
-  const whole = text.toUpperCase();
-  if (whole.length === text.length) return whole.normalize('NFKD');
-  let folded = '';
-  for (const character of text) {
-    const upper = character.toUpperCase();
-    // Characters that become several, such as the German sharp s, have no simple form.
-    folded += [...upper].length === 1 ? upper : character;
-  }
-  return folded.normalize('NFKD');
+  return upperAscii(text.replace(/[\u0080-\u{10ffff}]/gu, titleOf))
+    .normalize('NFKD');
 }
 
 const FOLD: Record<TextMatch['collation'], (text: string) => string> = {

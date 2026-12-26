@@ -55,6 +55,13 @@ Deno.test('BYWEEKNO without a day uses the weekday of the start', () => {
   );
 });
 
+Deno.test('a time before 1970 keeps its minute', () => {
+  assertEquals(
+    starts('19691231T233000', 'FREQ=HOURLY;BYHOUR=23', 3),
+    ['19691231T233000', '19700101T233000', '19700102T233000'],
+  );
+});
+
 Deno.test('BYSETPOS works for each frequency', () => {
   assertEquals(
     starts('20260105T090000', 'FREQ=WEEKLY;BYDAY=MO,WE,FR;BYSETPOS=-1', 3),

@@ -217,7 +217,7 @@ function* clockSets(
   const last = Math.min(window.to, (dayNumber(MAX_YEAR, 12, 31) + 1) * DAY - 1);
   const choose = (list: number[], fallback: number) =>
     list.length === 0 ? [fallback] : list;
-  const minutes = choose(rule.minutes, Math.floor(start / MINUTE) % 60);
+  const minutes = choose(rule.minutes, modulo(Math.floor(start / MINUTE), 60));
   const seconds = choose(rule.seconds, modulo(Math.floor(start / SECOND), 60));
   const skips = rule.count === null && window.from > first;
   let index = skips ? Math.floor((window.from - first) / step) : 0;

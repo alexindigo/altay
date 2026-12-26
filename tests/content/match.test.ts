@@ -39,6 +39,23 @@ Deno.test('the collations differ in which letters are the same', () => {
   assertEquals(same('i;unicode-casemap', '\u0434', '\u0414'), true);
 });
 
+Deno.test('RFC 5051 compares the titlecase form', () => {
+  const same = (a: string, b: string) =>
+    matchesText(match(a, { collation: 'i;unicode-casemap', type: 'equals' }), [
+      b,
+    ]);
+  // Greek letters with an iota: small and title.
+  assertEquals(same('\u1f80', '\u1f88'), true);
+  assertEquals(same('\u1fc3', '\u1fcc'), true);
+  // One letter for d and z: small, title and capital.
+  assertEquals(same('\u01c6', '\u01c5'), true);
+  assertEquals(same('\u01c6', '\u01c4'), true);
+  // Two letters are titlecased each for itself.
+  assertEquals(same('\u01c5', 'D\u017e'), false);
+  // Georgian has capitals, but they are not used for titles.
+  assertEquals(same('\u10d0', '\u1c90'), false);
+});
+
 Deno.test('a negated match needs that no value matches', () => {
   assertEquals(matchesText(match('a', { negate: true }), ['b', 'c']), true);
   assertEquals(matchesText(match('a', { negate: true }), ['b', 'a']), false);
