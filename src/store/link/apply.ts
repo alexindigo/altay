@@ -2,6 +2,7 @@
 import type { Id, Position } from '#altay/contract/ids.ts';
 import type { Entry, OtherEntry } from '#altay/contract/revision.ts';
 import { forgetCollection, forgetDevice, storeDevice } from '../access.ts';
+import { applyCleared, type PreparedCleared } from '../cleared.ts';
 import { type Database, row, run } from '../database.ts';
 import { applyImport, type Arrival, isRemoved } from '../import.ts';
 import { setLatest } from '../log.ts';
@@ -10,18 +11,24 @@ import { affectedBy, splitMarks, updateShown } from '../revisions.ts';
 import type { Store } from '../store.ts';
 import { peerOf } from './peer.ts';
 
-/** What `prepareImport` and `prepareRefused` made of the entries. The second is empty on a Facade. */
+/** What `prepareImport`, `prepareRefused` and `prepareCleared` made of the entries. */
 export type Prepared = {
   arrivals: readonly Arrival[];
+  /** Home only: a Facade never gets one. */
   refused: readonly PreparedRefused[];
+  /** Facade only, by the entry: only Home deletes conflicts. */
+  cleared: ReadonlyMap<Entry, readonly PreparedCleared[]>;
 };
+
+/** `cleared` is not here, because it needs something before the transaction. */
+export type SimpleEntry = Exclude<OtherEntry, { type: 'cleared' }>;
 
 /** In the order of the log. */
 export function applyEntries(
   store: Store,
   db: Database,
   entries: readonly Entry[],
-  { arrivals, refused }: Prepared,
+  { arrivals, refused, cleared }: Prepared,
   now: number,
 ): void {
   const byRev = new Map(arrivals.map((one) => [one.revision.rev, one]));
@@ -41,7 +48,10 @@ export function applyEntries(
     if (entry.type === 'refused') continue;
     importWaiting();
     // Home decides everything else (P8), whatever a Facade sends.
-    if (store.role === 'facade') applyOther(db, entry, entry.at);
+    if (store.role === 'home') continue;
+    if (entry.type !== 'cleared') applyOther(db, entry, entry.at);
+    // No `setLatest`: apps notice nothing of it, so tokens stay as they are.
+    else applyCleared(store, db, cleared.get(entry)!, now);
   }
   importWaiting();
   // No version depends on them, so their place among the others does not matter.
@@ -51,7 +61,7 @@ export function applyEntries(
 /** Facade only. `at` is `null` for an entry of a full exchange, which is not from the log. */
 export function applyOther(
   db: Database,
-  entry: OtherEntry,
+  entry: SimpleEntry,
   at: Position | null,
 ): void {
   switch (entry.type) {

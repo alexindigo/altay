@@ -11,6 +11,7 @@ import {
   type ResponseOf,
 } from '#altay/net/link-calls.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
+import type { Greeting } from '#altay/store/link/exchange.ts';
 import type { Guard, LinkStore } from '#altay/store/link/link-store.ts';
 import { type LinkProblem, reactTo, StartAgain } from './failure.ts';
 import { Needs } from './needs.ts';
@@ -34,7 +35,7 @@ export type LinkStatus = {
   lastExchange: number | null;
   /** As far as Home knows, nothing waits in either direction. */
   inSync: boolean;
-  /** The last one, until both nodes have everything again. */
+  /** The last one, until both nodes have everything again. `false-marks` stays until a full exchange without them. */
   problem: LinkProblem | null;
   /** Home does not try again before `retry`. */
   stopped: boolean;
@@ -85,6 +86,8 @@ export class HomeLink {
   /** What is still missing for `inSync`. */
   #pulled = false;
   #pushed = false;
+  /** The last full exchange had marks that Home never made. */
+  #hadFalseMarks = false;
   #status: LinkStatus;
 
   constructor(options: HomeLinkOptions) {
@@ -185,7 +188,7 @@ export class HomeLink {
     this.#set({
       up: false,
       inSync: false,
-      problem,
+      problem: problem ?? this.#standing,
       stopped: pause === null,
       unrecoverable: lost,
     });
@@ -194,7 +197,11 @@ export class HomeLink {
     this.#pausing = false;
     // The admin has acted, so what stopped the link may be over.
     if (pause === null) {
-      this.#set({ stopped: false, problem: null, unrecoverable: [] });
+      this.#set({
+        stopped: false,
+        problem: this.#standing,
+        unrecoverable: [],
+      });
     }
   }
 
@@ -229,7 +236,7 @@ export class HomeLink {
     this.#set({ clockDifference: Math.round(answer.time - middle) });
     const greeting = await this.#store.greeted(answer, answer.filled, guard);
     const peerHas = greeting.full
-      ? await this.#exchangeAll({ signal, guard }, answer, greeting.rollback)
+      ? await this.#exchangeAll({ signal, guard }, answer, greeting)
       : answer.processed;
     this.#pulled = this.#pushed = false;
     this.#set({ up: true });
@@ -240,7 +247,7 @@ export class HomeLink {
   async #exchangeAll(
     { signal, guard }: Session,
     { head: facade, runs }: State,
-    rollback: { processed: Cut } | null,
+    { rollback, rolledBack }: Greeting,
   ): Promise<Cut> {
     const [store, transport] = [this.#store, this.#transport];
     let cursor: string | null = null;
@@ -253,12 +260,14 @@ export class HomeLink {
       await store.putAside(page, guard);
       cursor = page.next;
     } while (cursor !== null);
-    const result = await store.takeOver({ facade, rollback }, guard);
+    const from = { facade, rollback, rolledBack };
+    const result = await store.takeOver(from, guard);
     if ('unrecoverable' in result) {
       await store.dropAside();
       throw new Unrecoverable(result.unrecoverable);
     }
-    const { merged } = result;
+    const { merged, falseMarks } = result;
+    this.#hadFalseMarks = falseMarks.length > 0;
     for (const page of store.mergePages()) {
       await transport.call('merge', page, signal);
     }
@@ -356,13 +365,18 @@ export class HomeLink {
     }
   }
 
+  /** What is still wrong when everything works. */
+  get #standing(): LinkProblem | null {
+    return this.#hadFalseMarks ? 'false-marks' : null;
+  }
+
   #succeeded(): void {
     const inSync = this.#pulled && this.#pushed;
     // One direction can work while the other fails each time.
     if (inSync) this.#failures = 0;
     this.#set(
       inSync
-        ? { inSync, lastExchange: this.#timing.now(), problem: null }
+        ? { inSync, lastExchange: this.#timing.now(), problem: this.#standing }
         : { inSync },
     );
   }

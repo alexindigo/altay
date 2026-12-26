@@ -2,6 +2,12 @@
 import type { Id, Mark, Position, Run } from '#altay/contract/ids.ts';
 import type { OtherEntry } from '#altay/contract/revision.ts';
 import type { MergePage } from '#altay/net/link-calls.ts';
+import {
+  allCleared,
+  applyCleared,
+  prepareCleared,
+  type PreparedCleared,
+} from '../cleared.ts';
 import { type Database, rows } from '../database.ts';
 import { applyImport, prepareImport } from '../import.ts';
 import type { Store } from '../store.ts';
@@ -34,6 +40,8 @@ function* entriesOf(db: Database): Generator<OtherEntry> {
   for (const { collection, key } of newest) {
     yield { type: 'key-ready', collection, key };
   }
+  // Before the revisions, so that nothing that they name is stored first.
+  for (const mark of allCleared(db)) yield { type: 'cleared', ...mark };
 }
 
 type Part =
@@ -54,6 +62,11 @@ function* partsOf(db: Database): Generator<Part> {
   }
 }
 
+/** There is no limit to how many there are of these. */
+const isCounted = (part: Part): boolean =>
+  part.list === 'revisions' ||
+  part.list === 'entries' && part.value.type === 'cleared';
+
 /** `db` must be the view of the moment when `merged` was logged. Later edits come by `push`. */
 export function* mergePages(
   db: Database,
@@ -68,8 +81,9 @@ export function* mergePages(
   });
   let page = empty();
   let budget = new Budget(limits);
-  for (const { list, value } of partsOf(db)) {
-    const items = list === 'revisions' ? 1 : 0;
+  for (const part of partsOf(db)) {
+    const { list, value } = part;
+    const items = isCounted(part) ? 1 : 0;
     if (!budget.take(value, items)) {
       yield page;
       page = empty();
@@ -89,15 +103,26 @@ export async function prepareResume(
   table: readonly Run[],
 ): Promise<() => boolean> {
   const marks = new Map<Position, Mark>();
-  for (const { revisions } of asidePages<MergePage>(db)) {
+  /** One list for each page. */
+  const cleared: PreparedCleared[][] = [];
+  for (const { entries, revisions } of asidePages<MergePage>(db)) {
+    cleared.push(
+      await prepareCleared(
+        entries.flatMap((one) => one.type === 'cleared' ? [one] : []),
+      ),
+    );
     for (const one of await prepareImport(store, db, revisions)) {
       marks.set(one.revision.rev, one.mark);
     }
   }
   return () => {
     const now = store.clock();
+    let index = 0;
     for (const page of asidePages<MergePage>(db)) {
-      for (const entry of page.entries) applyOther(db, entry, null);
+      for (const entry of page.entries) {
+        if (entry.type !== 'cleared') applyOther(db, entry, null);
+      }
+      applyCleared(store, db, cleared[index++], now);
       for (const rev of page.rejected) reject(db, rev);
       const arrivals = page.revisions.map((revision) => ({
         revision,

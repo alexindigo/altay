@@ -86,7 +86,7 @@ Deno.test('pairing, then a session, over real connections', async () => {
         seen.push(request);
         return {
           devices: [],
-          removed: { devices: [HOME], collections: [] },
+          removed: { devices: [HOME], collections: [], cleared: [] },
           revisions: [],
           refused: [],
           next: null,
@@ -349,7 +349,7 @@ Deno.test('an answer is not given to a Home that was unpaired meanwhile', async 
         await release.promise;
         return {
           devices: [],
-          removed: { devices: [], collections: [] },
+          removed: { devices: [], collections: [], cleared: [] },
           revisions: [],
           refused: [],
           next: null,
