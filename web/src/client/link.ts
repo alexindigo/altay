@@ -126,4 +126,9 @@ export const problemWords: Record<
     text:
       'The public server gave an answer that Home does not understand. Restart Altay on both machines.',
   },
+  'false-marks': {
+    title: 'The public server sent false information',
+    text:
+      'It says that Home deleted versions that Home never deleted. Home ignored it. Somebody may have access to that machine: remove the pairing and pair a fresh public server.',
+  },
 };

@@ -1,10 +1,10 @@
-import { Show } from 'solid-js';
+import { createSignal, Show } from 'solid-js';
 import type { Certificate, Server } from '../../../src/admin/types.ts';
 import type { Problem } from '../client/api.ts';
 import { describeLink, problemWords } from '../client/link.ts';
 import { address } from '../client/routes.ts';
 import { Confirmation } from '../components/Confirmation.tsx';
-import { Form, LongField } from '../components/Form.tsx';
+import { CheckBox, Form, LongField } from '../components/Form.tsx';
 import { Heading, Section } from '../components/Heading.tsx';
 import { Button, Link } from '../components/Link.tsx';
 import { Notice } from '../components/Notice.tsx';
@@ -84,6 +84,11 @@ const text = {
   removeAction: 'Remove public server',
   accept: 'I understand that changes still waiting to reach Home will be lost.',
   removed: 'The public server was removed.',
+  exposed: 'Somebody may have had access to it.',
+  exposedText:
+    'Altay then replaces its keys and has its certificate revoked at once. Phones at home may not connect until you pair a new public server. Afterwards, remove each device and add it again, because its password may be known.',
+  removedExposed:
+    'The public server was removed. Now remove each device and add it again.',
 };
 
 const back = () => ({ to: address('home'), label: text.overview });
@@ -330,11 +335,13 @@ export function Unpair() {
   const go = useGo();
   const server = useResource((call) => call('GET /server'));
   const task = useTask();
+  const [exposed, setExposed] = createSignal(false);
   function remove(): void {
     void task.run(async () => {
-      await app.call('DELETE /server');
-      app.announce(text.removed);
-      go(address('home'));
+      const isExposed = exposed();
+      await app.call('DELETE /server', { body: { exposed: isExposed } });
+      app.announce(isExposed ? text.removedExposed : text.removed);
+      go(address(isExposed ? 'devices' : 'home'));
     });
   }
   return (
@@ -348,7 +355,14 @@ export function Unpair() {
           accept={text.accept}
           task={task.state()}
           onConfirm={remove}
-        />
+        >
+          <CheckBox name='exposed' onChange={setExposed}>
+            {text.exposed}
+          </CheckBox>
+          <Show when={exposed()}>
+            <p>{text.exposedText}</p>
+          </Show>
+        </Confirmation>
       )}
     </Ready>
   );

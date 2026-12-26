@@ -45,7 +45,7 @@ export const emptyState = (): State => ({
 
 export const emptyPage = (): AllPage => ({
   devices: [],
-  removed: { devices: [], collections: [] },
+  removed: { devices: [], collections: [], cleared: [] },
   revisions: [],
   refused: [],
   next: null,

@@ -54,6 +54,8 @@ export type Greeting = {
   full: boolean;
   /** Section 10.1 has to be applied. */
   rollback: { processed: Cut } | null;
+  /** Home was rolled back, also when 10.1 was applied already and the exchange only starts again. */
+  rolledBack: boolean;
   newView: boolean;
 };
 
@@ -84,6 +86,7 @@ export function receiveHello(
   return {
     full: !filled || back || rolledBack(theirs, mine),
     rollback: back && decided?.processed !== processed ? { processed } : null,
+    rolledBack: back,
     newView,
   };
 }

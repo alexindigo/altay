@@ -1,4 +1,5 @@
 // A whole Home in a temporary folder, on free ports, and apps that trust only its certificate.
+import type { Authority } from '#altay/program/authority.ts';
 import { startHome } from '#altay/program/home.ts';
 import { createLog } from '#altay/program/log.ts';
 import { readSettings } from '#altay/program/settings.ts';
@@ -31,12 +32,18 @@ export type Home = {
   send(method: string, path: string, call?: Call): Promise<Response>;
 };
 
+const NOWHERE = 'https://127.0.0.1:1/directory';
+
 /** A folder with everything that Home needs, before its first start. */
 export class HomeFolder implements AsyncDisposable {
   readonly dir = Deno.makeTempDirSync();
   readonly data = `${this.dir}/data`;
   readonly environment: Record<string, string>;
   person: FirstPerson | null = null;
+  /** Nobody is there. A test that needs an authority starts one on this machine: the real one is never asked. */
+  authority: Authority = {
+    directories: { production: NOWHERE, staging: NOWHERE },
+  };
 
   constructor() {
     const certificate = `${this.dir}/chain.pem`;
@@ -77,7 +84,7 @@ export class HomeFolder implements AsyncDisposable {
       environment: this.environment,
     });
     const log = createLog(settings.log.level, (line) => lines.push(line));
-    await using running = await startHome(settings, log);
+    await using running = await startHome(settings, log, this.authority);
     using client = Deno.createHttpClient({ caCerts: [authority.root] });
     const { ports } = running;
     await work({

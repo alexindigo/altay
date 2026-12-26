@@ -28,6 +28,7 @@ import {
   type SessionRow,
   useSession,
 } from '#altay/store/admin/sessions.ts';
+import { changeSettings } from '#altay/store/admin/settings.ts';
 import { StorageFullError, type Store } from '#altay/store/store.ts';
 import { browserName, hashSecret, newSecret } from './browser.ts';
 import { BusyError, Passwords } from './passwords.ts';
@@ -40,12 +41,14 @@ import type {
   DeviceSetup,
   ErrorCode,
   FieldName,
+  Installation,
   NewDevice,
   NewPassword,
   NewPerson,
   PersonChange,
   PersonView,
   RemovePerson,
+  Settings,
   Setup,
   SignedIn,
   SignIn,
@@ -67,6 +70,10 @@ export type AdministrationOptions = {
   address: Address | null;
   /** Of the running program. */
   version: string;
+  /** `null` when it is not known. */
+  installation: Installation | null;
+  /** Starts the clean-up now. What it deletes depends on the settings. */
+  cleanUp: () => void;
   /** Only tests use fewer. */
   rounds?: number;
 };
@@ -92,20 +99,23 @@ export class Administration {
   readonly exchange: Exchange;
   readonly address: Address | null;
   readonly profiles: Profiles;
-  readonly #version: string;
+  readonly #cleanUp: () => void;
+  readonly #program: Pick<SignedIn, 'version' | 'installation'>;
   readonly #passwords: Passwords;
   readonly #signIns: Tries;
   readonly #others: Tries;
   #setupCode: string | null = null;
 
   private constructor(options: AdministrationOptions) {
-    const { store, server, exchange, address, version, rounds } = options;
+    const { store, server, exchange, address, rounds, cleanUp } = options;
+    const { version, installation } = options;
     this.store = store;
     this.server = server;
     this.exchange = exchange;
     this.address = address;
     this.profiles = new Profiles(store.clock);
-    this.#version = version;
+    this.#program = { version, installation };
+    this.#cleanUp = cleanUp;
     this.#passwords = new Passwords(rounds);
     this.#signIns = new Tries(store.clock);
     this.#others = new Tries(store.clock);
@@ -186,11 +196,12 @@ export class Administration {
       Promise.resolve(personByUsername(db, name))
     );
     const stored = person?.password ?? null;
-    const isRight = await this.#check(this.#signIns, name, password, stored);
+    const tried = triesFor(name, stored);
+    const isRight = await this.#check(this.#signIns, tried, password, stored);
     if (!isRight || person === undefined) {
-      throw this.#wrong(this.#signIns, name, 'bad_login');
+      throw this.#wrong(this.#signIns, tried, 'bad_login');
     }
-    this.#signIns.forget(name);
+    this.#signIns.forget(tried);
     return await this.#enter(person.id, stored!, client);
   }
 
@@ -221,7 +232,7 @@ export class Administration {
     return {
       state: 'signed-in',
       person: { ...refOf(person), role: person.role },
-      version: this.#version,
+      ...this.#program,
     };
   }
 
@@ -262,10 +273,11 @@ export class Administration {
   ): Promise<void> {
     const clean = cleanPassword(next, 'next');
     const { id, password: stored } = person;
-    if (!await this.#check(this.#others, id, current, stored)) {
-      throw this.#wrong(this.#others, id, 'bad_password', 'current');
+    const tried = triesFor(id, stored);
+    if (!await this.#check(this.#others, tried, current, stored)) {
+      throw this.#wrong(this.#others, tried, 'bad_password', 'current');
     }
-    this.#others.forget(id);
+    this.#others.forget(tried);
     const password = await this.#hash(clean);
     const proof = { password: person.password, session };
     await changePerson(this.store, person.id, { password }, proof);
@@ -299,12 +311,6 @@ export class Administration {
       }),
     };
     await changePerson(this.store, id, change);
-    if (password === undefined) return;
-    const { username } =
-      (await this.store.read((db) => Promise.resolve(personById(db, id)))) ??
-        {};
-    // Someone who forgot it has tried too often already.
-    if (username !== undefined) this.#signIns.forget(foldUsername(username));
   }
 
   async removePerson(id: PersonView['id'], how: RemovePerson): Promise<void> {
@@ -369,6 +375,12 @@ export class Administration {
       : new Refusal('paused', { retryAt });
   }
 
+  /** A shorter time counts at once, also for what is older. */
+  async changeSettings(settings: Settings): Promise<void> {
+    await changeSettings(this.store, settings);
+    this.#cleanUp();
+  }
+
   // Devices
 
   /** The only time that the password leaves Home. */
@@ -412,6 +424,14 @@ export class Administration {
 
 export function serverUrl({ name, port }: Address): string {
   return `https://${name}${port === 443 ? '' : `:${port}`}/`;
+}
+
+/**
+ * Wrong tries count for one password. Someone who forgot theirs has tried too often already, and must not have to wait
+ * with the new one, whoever has set it. `stored`: its hash, which nobody can choose.
+ */
+function triesFor(name: string, stored: string | null): string {
+  return JSON.stringify([name, stored]);
 }
 
 export function nameToTry(typed: string): string {

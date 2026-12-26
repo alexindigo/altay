@@ -11,6 +11,7 @@ import { fromBase64 } from '#altay/crypto/bytes.ts';
 import { type CollectionKeys, collectionKeys } from '#altay/crypto/keys.ts';
 import { openRevision } from '#altay/crypto/revision.ts';
 import { rootsOf } from './access.ts';
+import { isCleared, sweepCleared } from './cleared.ts';
 import { noteConflicts } from './conflicts.ts';
 import { type Database, row, run } from './database.ts';
 import { Draft } from './draft.ts';
@@ -112,7 +113,9 @@ export function applyImport(
   const seen = new Set<Position>();
   for (const arrival of arrivals) {
     const { collection, rev } = arrival.revision;
-    if (seen.has(rev) || markShared(db, rev, now)) continue;
+    // A deleted conflict counts as processed, whatever it says now.
+    if (seen.has(rev) || isCleared(db, rev)) continue;
+    if (markShared(db, rev, now)) continue;
     seen.add(rev);
     if (store.role === 'facade' && isRejected(db, rev)) continue;
     if (!arrival.genuine) {
@@ -128,6 +131,7 @@ export function applyImport(
   for (const [collection, added] of held) {
     const touched = holdRevisions(db, collection, added, now);
     noteConflicts(store, db, collection, touched, now);
+    sweepCleared(store, db, collection);
   }
 }
 

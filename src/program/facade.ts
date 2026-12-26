@@ -8,10 +8,7 @@ import { Challenges } from '#altay/net/challenge-server.ts';
 import { startLinkServer } from '#altay/net/link-server.ts';
 import { encodePairingCode } from '#altay/net/pairing-code.ts';
 import { Pairing } from '#altay/net/pairing.ts';
-import {
-  PublicCertificate,
-  type PublicCertificateOptions,
-} from '#altay/net/public-certificate.ts';
+import { PublicCertificate } from '#altay/net/public-certificate.ts';
 import {
   type PublicServer,
   startPublicServer,
@@ -24,6 +21,7 @@ import {
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { readNode } from '#altay/store/log.ts';
 import { StoreVault } from '#altay/store/vault.ts';
+import type { Authority } from './authority.ts';
 import type { Running } from './home.ts';
 import { kindOf, type Log } from './log.ts';
 import { startPlainServer } from './plain-server.ts';
@@ -31,9 +29,6 @@ import { encrypted, forThisMachine, logged, nothing } from './routing.ts';
 import type { Settings } from './settings.ts';
 import { listening } from './start-error.ts';
 import { openStore, readable } from './store.ts';
-
-/** Only tests use another authority than the real one. */
-export type Authority = Pick<PublicCertificateOptions, 'directories' | 'roots'>;
 
 /** Returns when every port is open. What is closed first is what was opened last. */
 export async function startFacade(

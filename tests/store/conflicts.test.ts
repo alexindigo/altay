@@ -1,4 +1,5 @@
 import { assertEquals } from '@std/assert';
+import { changeSettings } from '#altay/store/admin/settings.ts';
 import { clean } from '#altay/store/clean.ts';
 import { rows } from '#altay/store/database.ts';
 import {
@@ -55,6 +56,8 @@ Deno.test('a clean-up of the history does not begin the count anew', async () =>
   const learned = both.clock.time;
   const count = async () => (await both.home.held(both.entry.id)).length;
   const before = await count();
+  // Longer than the history, which is what this is about.
+  await changeSettings(both.home.store, { conflictDays: 400 });
   both.clock.tick(200 * DAY);
   await clean(both.home.store);
   assertEquals(await count(), before - 1);

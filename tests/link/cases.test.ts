@@ -1,7 +1,9 @@
-// The 46 fixed cases of section 13 of the Home-Facade API, with two real stores. Each states what the design
-// promises. Moved from the model of the protocol.
+// The fixed cases of section 13 of the Home-Facade API and of the model of the protocol, with two real stores. Each
+// states what the design promises. The numbers are those of the model.
 import type { Position } from '#altay/contract/ids.ts';
+import { run } from '#altay/store/database.ts';
 import type { Role } from '#altay/store/log.ts';
+import { tokenOf } from '#altay/store/token.ts';
 import type { Held } from './node.ts';
 import { type Phone, revOf, World } from './world.ts';
 
@@ -1295,4 +1297,416 @@ test('46 the answer to resume is lost', async (open) => {
       await settled(w);
     }
   }
+});
+
+// Deleted conflicts (7.5) and refused edits
+
+/** What a node still holds of one name. */
+const heldRevs = (w: World, role: Role, name: string): Position[] =>
+  w.node(role).revisions(idOf(w), name).map(({ rev }) => rev);
+
+function isGone(w: World, name: string, ...revs: Position[]): void {
+  for (const role of ['home', 'facade'] as Role[]) {
+    const left = heldRevs(w, role, name).filter((rev) => revs.includes(rev));
+    check(left.length === 0, `${role} still holds ${left}`, w);
+    const n = conflicts(w, role, name).length;
+    check(n === 0, `${role} has ${n} conflicts`, w);
+  }
+}
+
+type Conflict = {
+  w: World;
+  h: Phone;
+  f: Phone;
+  lost: Position[];
+  winner: Position;
+};
+
+/** A conflict on `x`: two edits in a row lose against one later edit. The link is off. */
+async function conflict(open: Open, loser: Role): Promise<Conflict> {
+  const { w, h, f } = await apart(open);
+  const [a, b] = loser === 'home' ? [h, f] : [f, h];
+  const lost = [await put(w, a, 'x'), await put(w, a, 'x')];
+  const winner = await put(w, b, 'x');
+  return { w, h, f, lost, winner };
+}
+
+/** The Facade's edits reach Home, and nothing of Home reaches the Facade. Then the link is off. */
+async function onlyToHome(w: World, isThere: () => boolean): Promise<void> {
+  await w.setLink(true);
+  await deliverUntil(w, () => {
+    w.network.queue = w.network.queue.filter(({ name }) => name !== 'push');
+    return isThere();
+  });
+  await w.setLink(false);
+}
+
+test('47 a conflict is deleted after its days, on both nodes', async (open) => {
+  for (const loser of ['home', 'facade'] as Role[]) {
+    const { w, lost, winner } = await conflict(open, loser);
+    await w.setLink(true);
+    await syncAll(w);
+    const tokens = () =>
+      [w.home, w.facade].map((node) =>
+        node.look((db) => JSON.stringify(tokenOf(node.store, db, idOf(w))))
+      ).join();
+    const before = tokens();
+    await w.jump(29);
+    await w.clear(30);
+    await w.calm();
+    check(conflicts(w, 'facade', 'x').length === 1, 'too early', w);
+    await w.jump(1);
+    await w.clear(30);
+    await w.calm();
+    bothShow(w, 'x', winner);
+    isGone(w, 'x', ...lost);
+    check(tokens() === before, 'a sync token has changed', w);
+    const lists = () => w.phones.map(({ fullLists }) => fullLists).join();
+    const listed = lists();
+    await syncAll(w);
+    check(lists() === listed, 'a full list', w);
+    await settled(w);
+  }
+});
+
+test('48 Home without a Facade, then a new one', async (open) => {
+  const { w, lost, winner } = await conflict(open, 'facade');
+  await w.setLink(true);
+  await w.calm();
+  await w.unpair();
+  await w.clear(0);
+  check(shown(w, 'home', 'x')?.rev === winner, 'another version', w);
+  const left = heldRevs(w, 'home', 'x').filter((rev) => lost.includes(rev));
+  check(left.length === 0, `Home still holds ${left}`, w);
+  at(w, 1, 'home');
+  await w.replaceFacade();
+  await w.setLink(true);
+  await w.calm();
+  isGone(w, 'x', ...lost);
+  check(w.facade.picture.cleared.get(idOf(w))?.size === 1, 'no mark', w);
+  await settled(w);
+});
+
+test('49 deleted during an outage', async (open) => {
+  const { w, h, lost } = await conflict(open, 'facade');
+  await onlyToHome(w, () => conflicts(w, 'home', 'x').length > 0);
+  await w.jump(31);
+  await w.clear(30);
+  check(conflicts(w, 'home', 'x').length === 0, 'still a conflict', w);
+  check(shown(w, 'facade', 'x')?.rev === lost[1], 'not shown there', w);
+  const later = await put(w, h, 'x');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', later);
+  isGone(w, 'x', ...lost);
+  await settled(w);
+});
+
+test('50 a version of Home that the Facade does not have yet stays', async (open) => {
+  const { w, h, f } = await apart(open);
+  const old = await put(w, h, 'x');
+  const winner = await put(w, f, 'x');
+  await onlyToHome(w, () => shown(w, 'home', 'x')?.rev === winner);
+  await w.jump(31);
+  await w.clear(30);
+  check(conflicts(w, 'home', 'x').join() === old, 'deleted too early', w);
+  await w.setLink(true);
+  await w.calm();
+  await w.clear(30);
+  await w.calm();
+  bothShow(w, 'x', winner);
+  isGone(w, 'x', old);
+  await settled(w);
+});
+
+test('51 the same UID under two names, one of them deleted', async (open) => {
+  const { w, h, f } = await apart(open);
+  const lost = await put(w, f, 'two', 'same');
+  const winner = await put(w, h, 'one', 'same');
+  await w.setLink(true);
+  await syncAll(w);
+  await w.clear(0);
+  await w.calm();
+  isGone(w, 'two', lost);
+  bothShow(w, 'one', winner);
+  bothShow(w, 'two', undefined);
+  await syncAll(w);
+  await settled(w);
+});
+
+test('52 a hidden version whose name has another conflict waits', async (open) => {
+  const { w, h, f } = await apart(open);
+  const other = await put(w, f, 'a', 'other'); // loses the name `a`
+  await put(w, h, 'a', 'same'); // hidden behind `b`
+  const winner = await put(w, at(w, 2, 'facade'), 'b', 'same');
+  await w.setLink(true);
+  await w.calm();
+  await w.jump(31);
+  // Only the hidden one is old enough.
+  const { store } = w.home;
+  const since = 'UPDATE conflicts SET since = ? WHERE rev = ?';
+  await store.write((db) =>
+    Promise.resolve(store.commit(() => run(db, since, store.clock(), other)))
+  );
+  await w.clear(30);
+  bothShow(w, 'b', winner);
+  bothShow(w, 'a', undefined);
+  check(conflicts(w, 'home', 'a').join() === other, 'wrong order', w);
+  await w.jump(31);
+  await w.clear(30);
+  await w.calm();
+  bothShow(w, 'a', undefined);
+  isGone(w, 'a', other);
+  await settled(w);
+});
+
+test('53 an edit of the deleted version is on its way', async (open) => {
+  for (const later of [true, false]) {
+    const { w, h, f, lost, winner } = await conflict(open, 'facade');
+    await onlyToHome(w, () => conflicts(w, 'home', 'x').length > 0);
+    const edit = await put(w, f, 'x'); // at the Facade, which still shows the loser
+    await w.clear(0);
+    const last = later ? edit : await put(w, h, 'x');
+    await w.setLink(true);
+    await w.calm();
+    bothShow(w, 'x', last);
+    const list = conflicts(w, 'home', 'x').join();
+    check(list === (later ? winner : edit), `conflicts: ${list}`, w);
+    // The first one is history of the new edit now, so the Facade may have it.
+    for (const role of ['home', 'facade'] as Role[]) {
+      const has = heldRevs(w, role, 'x').includes(lost[1]);
+      check(!has, `${role} still holds ${lost[1]}`, w);
+    }
+    await settled(w);
+  }
+});
+
+test('54 a phone still has the ETag of the deleted version', async (open) => {
+  for (const role of ['home', 'facade'] as Role[]) {
+    const { w, f, lost, winner } = await conflict(open, 'facade');
+    await w.setLink(true);
+    await w.calm();
+    await w.clear(0);
+    await w.calm();
+    f.at = role;
+    check(await put(w, f, 'x') === lost[1], 'the edit was accepted', w);
+    await w.calm();
+    bothShow(w, 'x', winner);
+    check(conflicts(w, role, 'x').length === 0, 'a new conflict', w);
+    await settled(w);
+  }
+});
+
+test('55 Home restored from before the deletion of a conflict', async (open) => {
+  for (const then of ['nothing', 'deleted', 'edited']) {
+    for (const has of ['both', 'loser', 'neither']) {
+      const { w, h, f } = await apart(open);
+      if (has === 'neither') w.backup();
+      const first = await put(w, h, 'x');
+      if (has === 'loser') w.backup();
+      const lost = await put(w, h, 'x');
+      const winner = await put(w, f, 'x');
+      await w.setLink(true);
+      await syncAll(w);
+      if (has === 'both') w.backup();
+      await w.clear(0);
+      await w.calm();
+      let last: Position | undefined = winner;
+      if (then === 'deleted') {
+        await erase(w, h, 'x');
+        last = undefined;
+      } else if (then === 'edited') last = await put(w, h, 'x');
+      await w.calm();
+      await w.setLink(false);
+      await w.restore();
+      await w.setLink(true);
+      await w.calm();
+      bothShow(w, 'x', last);
+      await w.cleanUp('home'); // the first one was not shared again until now
+      isGone(w, 'x', first, lost);
+      await settled(w);
+    }
+  }
+});
+
+test('56 restored, and the Facade had not learned of the deletion', async (open) => {
+  const { w, lost, winner } = await conflict(open, 'facade');
+  await w.setLink(true);
+  await syncAll(w);
+  w.backup();
+  await w.setLink(false);
+  await w.clear(0);
+  await w.restore();
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', winner);
+  for (const role of ['home', 'facade'] as Role[]) {
+    check(conflicts(w, role, 'x').join() === lost[1], 'not a conflict', w);
+  }
+  await w.clear(0);
+  await w.calm();
+  isGone(w, 'x', ...lost);
+  await settled(w);
+});
+
+test('57 a full exchange that stops at each step, with a deleted conflict', async (open) => {
+  for (const fresh of [false, true]) {
+    for (const when of ['before', 'during']) {
+      for (let steps = 0; steps < 16; steps++) {
+        const { w, h, lost, winner } = await conflict(open, 'facade');
+        w.backup();
+        await w.setLink(true);
+        await syncAll(w);
+        await put(w, h, 'y');
+        await w.calm();
+        if (when === 'before') await w.clear(0);
+        await w.setLink(false);
+        if (fresh) await w.replaceFacade();
+        else await w.restore();
+        await w.setLink(true);
+        for (let i = 0; i < steps; i++) await w.deliver();
+        if (when === 'during') await w.clear(0);
+        await w.setLink(false);
+        await w.setLink(true);
+        await w.calm();
+        await w.clear(0);
+        await w.calm();
+        bothShow(w, 'x', winner);
+        isGone(w, 'x', ...lost);
+        await settled(w);
+      }
+    }
+  }
+});
+
+test('58 more than 100 edits in a row lose and are deleted', async (open) => {
+  for (const loser of ['home', 'facade'] as Role[]) {
+    const { w, h, f } = await apart(open);
+    const [a, b] = loser === 'home' ? [h, f] : [f, h];
+    const lost: Position[] = [];
+    for (let i = 0; i < 230; i++) lost.push(await put(w, a, 'x'));
+    const winner = await put(w, b, 'x');
+    await w.setLink(true);
+    await w.calm();
+    await w.clear(0);
+    await w.calm();
+    bothShow(w, 'x', winner);
+    isGone(w, 'x', ...lost);
+    for (const days of [100, 100]) {
+      await w.jump(days);
+      await w.cleanUp('home');
+      await w.cleanUp('facade');
+      await w.calm();
+      bothShow(w, 'x', winner);
+      isGone(w, 'x', ...lost);
+    }
+    await settled(w);
+  }
+});
+
+test('59 a deleted version under an edit that is rejected', async (open) => {
+  const { w, f, lost, winner } = await conflict(open, 'facade');
+  await onlyToHome(w, () => conflicts(w, 'home', 'x').length > 0);
+  await w.clear(0);
+  tick(w);
+  w.edit(f, P, 'x');
+  await w.sync(f, P, { read: false, invalid: true });
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', winner);
+  check(conflicts(w, 'facade', 'x').length === 0, 'a conflict', w);
+  // Until the rejection the bad edit replaced the first one there.
+  await w.cleanUp('facade');
+  isGone(w, 'x', ...lost);
+  await settled(w);
+});
+
+test('60 refused edits change nothing and reach Home', async (open) => {
+  const { w, f } = await apart(open);
+  const third = at(w, 2, 'facade');
+  const shownNow = await put(w, f, 'x');
+  const { facade } = w;
+  const token = () =>
+    facade.look((db) => JSON.stringify(tokenOf(facade.store, db, idOf(w))));
+  const before = token();
+  for (let i = 0; i < 3; i++) await put(w, third, 'x'); // with the first ETag
+  check(facade.picture.refused.size === 3, 'not kept', w);
+  check(token() === before, 'the token changed', w);
+  check(shown(w, 'facade', 'x')?.rev === shownNow, 'another version', w);
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', shownNow);
+  check(w.home.picture.refused.size === 3, 'not at Home', w);
+  check(facade.picture.refused.size === 0, 'still at the Facade', w);
+  check(conflicts(w, 'home', 'x').length === 0, 'a conflict', w);
+  await w.jump(181);
+  await w.cleanUp('home');
+  check(w.home.picture.refused.size === 0, 'not deleted', w);
+  await settled(w);
+});
+
+test('61 false marks in a full exchange without a rollback', async (open) => {
+  const { w, h, lost, winner } = await conflict(open, 'facade');
+  await w.setLink(true);
+  await syncAll(w);
+  const other = await put(w, h, 'y');
+  await w.clear(0);
+  await w.calm();
+  const n = w.network.fullExchanges;
+  await w.exchangeAll();
+  await w.calm();
+  check(w.network.fullExchanges === n + 1, 'no full exchange', w);
+  const sent = w.counts.get('false mark sent') ?? 0;
+  const ignored = w.counts.get('false mark ignored and reported') ?? 0;
+  check(sent > 0 && ignored === sent, `${ignored} of ${sent} ignored`, w);
+  check(w.counts.has('true mark sent with a false list'), 'none known', w);
+  check(w.home.home!.status.problem === 'false-marks', 'the admin', w);
+  bothShow(w, 'x', winner);
+  bothShow(w, 'y', other);
+  isGone(w, 'x', ...lost);
+  await settled(w);
+});
+
+test('62 a `resume` request arrives twice, the second after a push', async (open) => {
+  const { w, h } = await apart(open);
+  await w.replaceFacade();
+  await w.setLink(true);
+  await until(w, 'resume');
+  const again = w.network.queue.find(({ name }) => name === 'resume')!;
+  await w.calm();
+  const last = await put(w, h, 'x');
+  await w.calm();
+  const { processed } = w.facade.cuts;
+  const n = w.network.fullExchanges;
+  w.network.queue.push(again);
+  await w.calm();
+  check(w.facade.cuts.processed === processed, 'the Facade went back', w);
+  await w.setLink(false);
+  await w.setLink(true);
+  await w.calm();
+  check(w.network.fullExchanges === n, 'a needless full exchange', w);
+  bothShow(w, 'x', last);
+  await settled(w);
+});
+
+test('63 a new Facade, then a phone crossing with the link down', async (open) => {
+  const { w, h, f } = await apart(open);
+  await put(w, f, 'x');
+  await w.setLink(true);
+  await w.calm();
+  await w.replaceFacade();
+  await w.calm();
+  await w.sync(h, P);
+  await w.calm();
+  await w.setLink(false);
+  // The Facade notices it by the silence after its last long poll.
+  for (const ms of [30_000, 35_000]) {
+    w.time.advance(ms);
+    await w.after();
+  }
+  at(w, 0, 'facade');
+  const { answers } = h;
+  await w.sync(h, P);
+  check(h.answers === answers + 1, 'the Facade answers 503', w);
+  await settled(w);
 });

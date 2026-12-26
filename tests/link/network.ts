@@ -1,7 +1,7 @@
 // The way between Home and Facade, with the session rule of `src/net/link-server.ts`. Requests and answers can
 // come late, twice, in another order or never. An answer only counts for a call that Home still waits for.
 import type { Position } from '#altay/contract/ids.ts';
-import type { Revision, State } from '#altay/contract/revision.ts';
+import type { ClearedMark, Revision, State } from '#altay/contract/revision.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import type { LinkTransport } from '#altay/link/home.ts';
 import type { FacadeHandlers } from '#altay/link/facade.ts';
@@ -64,6 +64,8 @@ type Pending = {
 export type Watch = {
   /** Home cannot verify this revision (9). Changing it on the way has the same effect. */
   isInvalid(rev: Position): boolean;
+  /** What somebody who controls the Facade says that Home has deleted (7.5, limit 8). */
+  falseMarks(): ClearedMark[];
   note(text: string): void;
 };
 
@@ -72,6 +74,8 @@ export class SimNetwork {
   up = false;
   /** How often Home began a full exchange. */
   fullExchanges = 0;
+  /** The next one is a full exchange, though nothing asks for it. */
+  forceFull = false;
   readonly #watch: Watch;
   readonly #pending = new Map<number, Pending>();
   /** Calls that a handler of the Facade works on, or holds open. */
@@ -223,14 +227,23 @@ export class SimNetwork {
       throw current() ? error : new LinkError('hello_needed');
     }
     if (!current()) throw new LinkError('hello_needed');
-    if (name === 'hello') return { ...value as State, session: own.id };
+    if (name === 'hello') {
+      const answer = value as HelloResponse;
+      const filled = answer.filled && !this.forceFull;
+      this.forceFull = false;
+      return { ...answer, filled, session: own.id };
+    }
     if (name === 'changes') {
       for (const entry of (value as ChangesResponse).entries) {
         if ('revision' in entry) this.#spoil(entry.revision);
       }
     }
     if (name === 'all') {
-      const { revisions, refused } = value as AllPage;
+      const { revisions, refused, removed } = value as AllPage;
+      const { cursor } = request as { cursor: string | null };
+      if (cursor === null) {
+        removed.cleared.push(...this.#watch.falseMarks());
+      }
       for (const one of revisions) this.#spoil(one);
       for (const { revision } of refused) this.#spoil(revision);
     }

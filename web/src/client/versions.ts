@@ -1,6 +1,7 @@
 // Comparing the versions of one event, task or contact.
 import type {
   Contents,
+  Deletion,
   DetailName,
   ItemContent,
   ItemView,
@@ -52,6 +53,32 @@ export function competing(item: ItemView): Version[] {
 /** The edits that were not applied. */
 export function refusedEdits(item: ItemView): Version[] {
   return item.versions.filter(({ state }) => state === 'refused');
+}
+
+const waiting = {
+  'server': 'once the public server has it',
+  'other-version': 'once the other version is gone',
+};
+
+/** For a list: when it is deleted for good, or what has to happen first. */
+export function deletionWords(
+  { deletedAt, waitsFor }: Deletion,
+  formats: Formats,
+): string {
+  return waitsFor === null
+    ? `Auto-delete: ${formats.fullDate(deletedAt)}`
+    : `Deleted ${waiting[waitsFor]}`;
+}
+
+/** The same within a sentence: `4:00 PM on June 24, 2027`. */
+export function deletionOf(
+  what: string,
+  { deletedAt, waitsFor }: Deletion,
+  formats: Formats,
+): string {
+  return waitsFor === null
+    ? `${what} on ${formats.fullDate(deletedAt)}`
+    : `${what} ${waiting[waitsFor]}`;
 }
 
 /** What a restore has to name, so that nothing newer is replaced unseen. */

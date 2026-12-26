@@ -9,6 +9,8 @@ User=altay
 Group=altay
 # The settings are in /etc/altay/altay.toml.
 WorkingDirectory=/etc/altay
+# The pages show the commands for it.
+Environment=ALTAY_INSTALLATION=service
 StateDirectory=altay
 StateDirectoryMode=0700
 UMask=0077

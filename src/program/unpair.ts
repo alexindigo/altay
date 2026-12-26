@@ -2,6 +2,7 @@
 // as a new one, with a new key and an empty database (Home-Facade API, amendment 8).
 import { openReader, row } from '#altay/store/database.ts';
 import {
+  claim,
   exists,
   flush,
   nameBeside,
@@ -35,14 +36,38 @@ export function forgetHome(data: string, now = Date.now()): string | null {
   return kept;
 }
 
-/** The write-ahead log goes first: the next database would throw it away. */
+/**
+ * The database and its write-ahead log belong together. Nothing is removed before both have their second name, so after
+ * a stop at any moment they are together under the old name or the new one, and the next try goes on.
+ */
 function putAside(database: string, data: string, now: number): string {
   const kept = nameBeside(data, 'unpair', now);
-  for (const end of ['-wal', '']) {
-    if (exists(database + end)) Deno.renameSync(database + end, kept + end);
+  try {
+    for (const end of ['', '-wal']) {
+      if (exists(database + end)) giveName(database + end, kept + end);
+    }
+    flush(data);
+  } catch {
+    removeDatabase(kept);
+    throw new StartError(
+      'not-kept',
+      'This data could not be read, and there is no room to keep it. Nothing was removed.',
+    );
   }
-  removeFile(`${database}-shm`);
+  removeDatabase(database);
   return kept;
+}
+
+/** A second name for the same file, or a copy where a file cannot have two. */
+function giveName(from: string, to: string): void {
+  try {
+    Deno.linkSync(from, to);
+  } catch {
+    if (!claim(to)) throw new Error('the name is taken');
+    Deno.copyFileSync(from, to);
+    Deno.chmodSync(to, 0o600);
+    flush(to);
+  }
 }
 
 /** `null` when the database cannot be read, or does not say it. */

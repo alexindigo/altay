@@ -28,6 +28,8 @@ export class FakeServer implements PublicServer {
   status: LinkStatus | null = null;
   state: Certificate;
   readonly paired: PairingCode[] = [];
+  /** What was said at each unpairing. */
+  readonly exposed: boolean[] = [];
   problem: Error | null = null;
 
   constructor(private readonly node: TestNode) {
@@ -50,7 +52,8 @@ export class FakeServer implements PublicServer {
     this.status = linkUp(this.node.clock.time);
   }
 
-  async unpair(): Promise<void> {
+  async unpair(isExposed: boolean): Promise<void> {
+    this.exposed.push(isExposed);
     this.status = null;
     await this.node.sql('DELETE FROM log');
     await this.node.sql('UPDATE node SET paired = 0');
@@ -185,6 +188,8 @@ export type WebOptions = {
 
 export class Web implements AsyncDisposable {
   readonly #http: Deno.HttpServer<Deno.NetAddr>;
+  /** How often a clean-up was asked for. */
+  cleanUps = 0;
 
   private constructor(
     readonly node: TestNode,
@@ -211,10 +216,18 @@ export class Web implements AsyncDisposable {
       exchange,
       address: name === null ? null : { name, port: 443 },
       version: '1.2.3',
+      installation: 'docker',
       rounds,
+      cleanUp: () => web.cleanUps++,
     });
     parts.defer(() => home.close());
-    const web = new Web(node, home, server, exchange, await createApi(home));
+    const web: Web = new Web(
+      node,
+      home,
+      server,
+      exchange,
+      await createApi(home),
+    );
     parts.move();
     return web;
   }

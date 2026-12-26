@@ -36,7 +36,7 @@ import {
   viewRecovery,
 } from '#altay/store/admin/restores.ts';
 import { browsersOf, endSession } from '#altay/store/admin/sessions.ts';
-import { changeSettings, readSettings } from '#altay/store/admin/settings.ts';
+import { readSettings } from '#altay/store/admin/settings.ts';
 import type { Database } from '#altay/store/database.ts';
 import type { Administration, Visitor } from './administration.ts';
 import { endedCookie, sessionCookie } from './browser.ts';
@@ -336,8 +336,8 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
       return serverOf(home);
     }),
   ),
-  'DELETE /server': admin(nothing, async ({ home }) => {
-    await unpairServer(home.server);
+  'DELETE /server': admin(shapes.removeServer, async ({ home, body }) => {
+    await unpairServer(home.server, body);
     return serverOf(home);
   }),
 
@@ -356,7 +356,7 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
 
   'GET /settings': admin(nothing, ({ home }) => look(home, readSettings)),
   'PUT /settings': admin(shapes.settings, async ({ home, body }) => {
-    await changeSettings(home.store, body);
+    await home.changeSettings(body);
     return await look(home, readSettings);
   }),
 };

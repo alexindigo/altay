@@ -363,3 +363,85 @@ Deno.test('old data that cannot be put in order for lack of space stops the rest
     assertEquals(one.titles(), { 'a.ics': 'Only in the log' });
   });
 });
+
+/** As on a memory stick, where a file has only one name. */
+async function withoutLinks(work: () => Promise<void>): Promise<void> {
+  const { linkSync } = Deno;
+  Deno.linkSync = () => {
+    throw new Deno.errors.NotSupported();
+  };
+  try {
+    await work();
+  } finally {
+    Deno.linkSync = linkSync;
+  }
+}
+
+Deno.test('without second names nothing unfinished has the final name either', async () => {
+  await using folder = new HomeFolder();
+  await folder.addPerson();
+  const file = `${folder.dir}/backup.sqlite`;
+  const { renameSync } = Deno;
+  await withoutLinks(async () => {
+    const before: boolean[] = [];
+    Deno.renameSync = (from, to) => {
+      before.push(filesIn(folder.dir).includes('backup.sqlite'));
+      renameSync(from, to);
+    };
+    try {
+      const both = await Promise.allSettled([
+        backUp(folder.data, file),
+        backUp(folder.data, file),
+      ]);
+      assertEquals(both.map(({ status }) => status).sort(), [
+        'fulfilled',
+        'rejected',
+      ]);
+    } finally {
+      Deno.renameSync = renameSync;
+    }
+    assertEquals(before, [false]);
+  });
+  tryToOpen(folder, file);
+  assert(!filesIn(folder.dir).some((name) => name.includes('unfinished')));
+});
+
+Deno.test('a link to what an interrupted restore has left is not followed into its removal', async () => {
+  await using folder = new HomeFolder();
+  await folder.addPerson();
+  const left = `${databaseIn(folder.data)}-restoring`;
+  const file = `${folder.dir}/backup.sqlite`;
+  await backUp(folder.data, file);
+  Deno.renameSync(file, left);
+  Deno.symlinkSync(left, file);
+  assertEquals(eventOf(() => restore(folder.data, file)), 'own-name');
+  assert(Deno.statSync(left).size > 0);
+  // A link to an ordinary backup is as good as the file.
+  Deno.renameSync(left, `${folder.dir}/moved.sqlite`);
+  Deno.removeSync(file);
+  Deno.symlinkSync(`${folder.dir}/moved.sqlite`, file);
+  restore(folder.data, file);
+  await folder.run(() => Promise.resolve());
+});
+
+Deno.test('a log that has lost its database does not get into the restored one', async () => {
+  await using folder = new HomeFolder();
+  const [one] = await twoPhones(folder);
+  const file = `${folder.dir}/backup.sqlite`;
+  await backUp(folder.data, file);
+  const log = `${databaseIn(folder.data)}-wal`;
+  await folder.run(async (home) => {
+    await one.save(home, 'a.ics', event('a', 'Later'));
+    Deno.copyFileSync(log, `${folder.dir}/log`);
+  });
+  const later = Deno.readFileSync(`${folder.dir}/log`);
+  Deno.removeSync(databaseIn(folder.data));
+  Deno.writeFileSync(log, later);
+  const old = restore(folder.data, file)!;
+  assertEquals(Deno.readFileSync(old), later);
+  await folder.run(async (home) => {
+    one.items.clear();
+    await one.refresh(home);
+    assertEquals(one.titles(), {});
+  });
+});

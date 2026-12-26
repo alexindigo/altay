@@ -4,8 +4,10 @@ import {
   assertRejects,
   assertStringIncludes,
 } from '@std/assert';
+import { run } from '#altay/store/database.ts';
 import { StartError } from '#altay/program/start-error.ts';
 import { Browser, type Web } from '../admin/web.ts';
+import { addDevice, browserAt, calendarOf, setUp, until } from './household.ts';
 import { event, HomeFolder, ICS, NAME } from './setup.ts';
 
 Deno.test('an app saves an event over HTTPS and finds it after a restart', async () => {
@@ -129,4 +131,45 @@ Deno.test('a start that fails leaves nothing open', async () => {
   assertEquals(error.event, 'port-in-use');
   folder.environment.ALTAY_HTTP_PORT = '0';
   await folder.run(() => Promise.resolve());
+});
+
+Deno.test('a shorter time for conflicts deletes older ones without a restart', async () => {
+  await using folder = new HomeFolder();
+  let secret: string | null = null;
+  await folder.run(async (home) => {
+    const browser = await setUp(home);
+    const person = await addDevice(browser);
+    const node = { send: home.send };
+    const path = `${await calendarOf(node, person)}a.ics`;
+    const put = async (title: string, headers = {}) => {
+      const { status } = await home.send('PUT', path, {
+        person,
+        body: event('a', title),
+        headers: { ...ICS, ...headers },
+      });
+      return status;
+    };
+    assertEquals(await put('Lunch'), 201);
+    assertEquals(await put('Refused', { 'if-match': '"old"' }), 412);
+    assertEquals((await browser.call('GET /conflicts')).refused.length, 1);
+    secret = browser.cookie;
+  });
+  await folder.prepare((store) =>
+    store.write((db) => {
+      const twoDays = 2 * 24 * 60 * 60 * 1000;
+      store.commit(() =>
+        run(db, 'UPDATE refused SET learned = learned - ?', twoDays)
+      );
+      return Promise.resolve();
+    })
+  );
+  await folder.run(async (home) => {
+    const browser = browserAt(home);
+    browser.cookie = secret;
+    const count = async () =>
+      (await browser.call('GET /conflicts')).refused.length;
+    assertEquals(await count(), 1);
+    await browser.call('PUT /settings', { body: { conflictDays: 1 } });
+    await until(async () => await count() === 0, 'the clean-up');
+  });
 });

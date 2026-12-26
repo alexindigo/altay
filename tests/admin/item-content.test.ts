@@ -282,6 +282,92 @@ Deno.test('what is hidden counts also when something shown differs', () => {
   );
 });
 
+/** A series with these changed days, each with the lines that it has besides its own name. */
+const series = (title: string, days: Record<string, string[]>) =>
+  [
+    'BEGIN:VCALENDAR',
+    'BEGIN:VEVENT',
+    'UID:a',
+    'DTSTART:20260103T090000Z',
+    `SUMMARY:${title}`,
+    'END:VEVENT',
+    ...Object.entries(days).flatMap(([day, lines]) => [
+      'BEGIN:VEVENT',
+      'UID:a',
+      `RECURRENCE-ID:202601${day}T090000Z`,
+      ...lines,
+      'END:VEVENT',
+    ]),
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+
+Deno.test('what the line of a changed day says is not hidden', () => {
+  const start = (hour: string, day = '10') => `DTSTART:202601${day}T${hour}00Z`;
+  const day = (...lines: string[]) => series('A', { '10': lines });
+  const differ = (one: string[], other: string[]) =>
+    hasOtherDifferences([day(...one), day(...other)]);
+  assert(!differ([start('1000')], [start('1100')]));
+  assert(!differ([start('1000')], [start('0900')]));
+  const nine = start('0900');
+  assert(!differ([nine, 'SUMMARY:B'], [nine, 'SUMMARY:C']));
+  assert(!differ([nine, 'SUMMARY:A'], [nine, 'SUMMARY:C']));
+  assert(!differ([nine], [nine, 'SUMMARY:C']));
+  // The line reads the same.
+  assert(differ([nine], [nine, 'SUMMARY:A']));
+  assert(differ([], [nine]));
+  assert(differ([start('1000')], ['DTSTART:20260110T100030Z']));
+  const language = (one: string) => [nine, `SUMMARY;LANGUAGE=${one}:A`];
+  const spoken = (title: string, one: string) =>
+    series(title, { '10': [nine, `SUMMARY;LANGUAGE=${one}:${title}`] });
+  assert(differ(language('en'), language('fr')));
+  assert(hasOtherDifferences([spoken('A', 'en'), spoken('B', 'fr')]));
+  assert(!hasOtherDifferences([spoken('A', 'en'), spoken('B', 'en')]));
+  // The line says nothing of these.
+  assert(differ([start('1000')], [start('1100'), 'DESCRIPTION:B']));
+  assert(differ([start('1000')], [start('1000'), 'LOCATION:B']));
+  // A day that has the title of the series follows it.
+  const named = (title: string) =>
+    series(title, { '10': [nine, `SUMMARY:${title}`] });
+  assert(!hasOtherDifferences([named('A'), named('B')]));
+});
+
+Deno.test('what is hidden belongs to its own changed day', () => {
+  const notes = (one: string, two: string) => ({
+    '10': [`DESCRIPTION:${one}`],
+    '17': [`DESCRIPTION:${two}`],
+  });
+  const first = series('A', notes('one', 'two'));
+  assert(hasOtherDifferences([first, series('B', notes('two', 'one'))]));
+  assert(!hasOtherDifferences([first, series('B', notes('one', 'two'))]));
+  const [, ten, seventeen] = [...first.matchAll(/BEGIN:VEVENT/g)]
+    .map(({ index }) => index);
+  const end = first.indexOf('END:VCALENDAR');
+  const turned = first.slice(0, ten) + first.slice(seventeen, end) +
+    first.slice(ten, seventeen) + first.slice(end);
+  assert(!hasOtherDifferences([first, turned]));
+  assert(!hasOtherDifferences([first, turned.replace('Y:A', 'Y:B')]));
+  const alarm = (text: string) => [
+    'BEGIN:VALARM',
+    `DESCRIPTION:${text}`,
+    'END:VALARM',
+  ];
+  const alarms = (title: string, one: string, two: string) =>
+    series(title, { '10': alarm(one), '17': alarm(two) });
+  assert(hasOtherDifferences([alarms('A', 'x', 'y'), alarms('B', 'y', 'x')]));
+});
+
+Deno.test('the parts of a name are shown only when they are the title', () => {
+  const [jun, nina] = ['N:Vale;Jun;;;', 'N:Vale;Nina;;;'];
+  assert(!hasOtherDifferences([card(jun), card(nina)]));
+  assert(!hasOtherDifferences([card('FN:', jun), card('FN:', nina)]));
+  assert(hasOtherDifferences([card('FN:J', jun), card('FN:J', nina)]));
+  assert(hasOtherDifferences([card(jun), card('N:Vale;;Jun;;')]));
+  assert(
+    hasOtherDifferences([card(jun, 'N:Other'), card(nina, 'N:Another')]),
+  );
+});
+
 Deno.test('repeat rules in words', () => {
   const words = {
     'FREQ=DAILY': 'Every day',

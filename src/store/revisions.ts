@@ -216,9 +216,11 @@ type Version = Ranked & {
   uid_tag: string | null;
 };
 
-/** For a revision `r`. */
-export const REPLACED = `EXISTS (SELECT 1 FROM replaces x
-  WHERE x.collection = r.collection AND x.mark = r.mark AND x.rev <> r.rev)`;
+/** For a revision `r`: by another held one, or by the mark of a deleted conflict (7.5). */
+export const REPLACED = `(EXISTS (SELECT 1 FROM replaces x
+  WHERE x.collection = r.collection AND x.mark = r.mark AND x.rev <> r.rev)
+  OR EXISTS (SELECT 1 FROM cleared_marks m
+    WHERE m.collection = r.collection AND m.mark = r.mark))`;
 
 function candidates(db: Database, collection: Id, object: string): Version[] {
   return heldVersions(db, collection, object)
@@ -340,7 +342,9 @@ export function isKnown(
   return row(db, 'SELECT 1 FROM revisions WHERE rev = ?', rev) !== undefined ||
     row(
         db,
-        'SELECT 1 FROM replaces WHERE collection = ? AND mark = ?',
+        `SELECT 1 FROM replaces WHERE collection = ?1 AND mark = ?2
+         UNION ALL
+         SELECT 1 FROM cleared_marks WHERE collection = ?1 AND mark = ?2`,
         collection,
         mark,
       ) !== undefined ||

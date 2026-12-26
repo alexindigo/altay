@@ -6,6 +6,7 @@ import type {
   Collection,
   Contents,
   DeviceKind,
+  Installation,
   ItemContent,
   ItemRef,
   Link,
@@ -63,6 +64,7 @@ export type Household = {
   setupDone: boolean;
   /** Who is signed in. */
   session: string | null;
+  installation: Installation | null;
   failures: number;
   pausedUntil: number | null;
   people: Member[];
@@ -75,6 +77,8 @@ export type Household = {
   certificate: Certificate;
   /** The disk of Home. */
   isFull: boolean;
+  /** Collections with a key that a removed server knew. */
+  keysLeft: number;
   browsers: Browser[];
   settings: Settings;
   recovery:
@@ -200,7 +204,11 @@ const concert = (competes: boolean): StoredItem => ({
       recordedAt: today(10, 19),
       content: rehearsal('16:00', '17:00'),
       ...competes
-        ? { state: 'competing', deletedAt: inHalfAYear(today(10, 31)) }
+        ? {
+          state: 'competing',
+          deletedAt: inHalfAYear(today(10, 31)),
+          waitsFor: null,
+        }
         : { state: 'replaced' },
     },
     {
@@ -264,6 +272,35 @@ const deletedConcert = (): StoredItem => {
   };
 };
 
+/** Conflicts that cannot be deleted yet. In the second one 3:00 PM was filed under the name of another event. */
+function undeletable(): StoredItem[] {
+  const [shown, other, first] = concert(true).versions;
+  const wait = (
+    id: string,
+    start: string,
+    waitsFor: 'server' | 'other-version',
+  ): Version => ({
+    id,
+    state: 'competing',
+    recordedBy: 'home',
+    recordedAt: today(9, 5),
+    content: rehearsal(start, '18:00'),
+    deletedAt: null,
+    waitsFor,
+  });
+  return [
+    {
+      ...concert(true),
+      versions: [shown, wait('concert-2', '16:00', 'server'), first],
+    },
+    {
+      ...concert(true),
+      id: 'filed-twice',
+      versions: [shown, other, wait('concert-0', '15:00', 'other-version')],
+    },
+  ];
+}
+
 /** Long, odd and hostile text, as other people's apps may send it. */
 export const HOSTILE = '<img src=x onerror="document.title=\'broken\'">';
 
@@ -293,6 +330,7 @@ const oddItems = (): StoredItem[] => [
         id: 'odd-2',
         state: 'competing',
         deletedAt: inHalfAYear(NOW),
+        waitsFor: null,
         recordedBy: 'home',
         recordedAt: today(10, 20),
         content: {
@@ -307,6 +345,7 @@ const oddItems = (): StoredItem[] => [
         id: 'odd-1',
         state: 'competing',
         deletedAt: inHalfAYear(NOW),
+        waitsFor: null,
         recordedBy: 'away',
         recordedAt: today(9, 2),
         content: {
@@ -363,6 +402,7 @@ function everyday(): Household {
     publicName: 'sync.vale.example',
     setupDone: true,
     session: 'mara',
+    installation: 'compose',
     failures: 0,
     pausedUntil: null,
     people: people.map((one) => ({ ...one })),
@@ -378,6 +418,7 @@ function everyday(): Household {
       source: 'server',
     },
     isFull: false,
+    keysLeft: 0,
     browsers: [
       { id: 'mac', name: 'Safari on Mac', lastUsed: NOW, current: true },
       {
@@ -507,6 +548,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     items: [withLate(concert(true))],
     unreadable: [unreadable()],
   }),
+  undeletable: () => ({ items: undeletable() }),
   alike: () => ({
     items: [
       alike('titles', { title: 'Winter concert' }),
@@ -537,6 +579,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     browsers: [],
   }),
   'signed-out': () => ({ session: null }),
+  'unknown-installation': () => ({ installation: null }),
   paused: () => ({
     session: null,
     failures: 10,
@@ -565,6 +608,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   }),
   'expired-files': () => ({ certificate: expiredFiles }),
   'home-full': () => ({ isFull: true }),
+  'keys-left': () => ({ ...localOnly(), keysLeft: 2 }),
   'storage-full': () => ({
     link: {
       ...healthy(),
@@ -573,6 +617,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
       clockDifference: -90_000,
     },
   }),
+  'false-marks': () => ({ link: { ...healthy(), problem: 'false-marks' } }),
   restarted: () => ({
     link: {
       ...healthy(),

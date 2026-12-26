@@ -77,6 +77,13 @@ const text = {
   full: 'Home has no room left',
   fullText:
     'New changes from phones are refused until there is room again. Deletions still work. Make space on the home machine, and this notice goes away by itself.',
+  keys: 'Some keys are not replaced yet',
+  keysText: (count: number) =>
+    `${
+      count === 1
+        ? '1 calendar or address book still has'
+        : `${count} calendars or address books still have`
+    } a key that the removed public server knew. Altay tries again by itself.`,
   clocks: 'The server clocks differ',
   clocksText: (difference: number) =>
     `They are ${
@@ -105,6 +112,12 @@ export function attentionWords(
   switch (attention.kind) {
     case 'home-full':
       return { title: text.full, text: text.fullText, action: null };
+    case 'keys':
+      return {
+        title: text.keys,
+        text: text.keysText(attention.collections),
+        action: null,
+      };
     case 'conflict': {
       const difference = attention.clockDifference ?? 0;
       return {

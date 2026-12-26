@@ -6,6 +6,7 @@ services:
     image: altay
     restart: unless-stopped
     environment:
+      ALTAY_INSTALLATION: compose
       ALTAY_ROLE: home
       ALTAY_NAME: ${ALTAY_NAME:?the name that apps use, such as sync.example.com}
       TZ: ${TZ:-UTC}

@@ -14,7 +14,12 @@ export type LinkProblem =
   /** Something that makes no sense, on either side. */
   | 'failed'
   /** The Facade has collections that Home cannot open. The admin has to agree to lose them (10.1). */
-  | 'unrecoverable';
+  | 'unrecoverable'
+  /**
+   * The Facade says that conflicts were deleted that Home never deleted (7.5). It was ignored, and the link goes on, but
+   * somebody else may control the Facade.
+   */
+  | 'false-marks';
 
 export type Reaction = {
   problem: LinkProblem | null;

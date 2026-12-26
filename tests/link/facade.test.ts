@@ -4,6 +4,7 @@ import type { Entry } from '#altay/contract/revision.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { FacadeLink } from '#altay/link/facade.ts';
 import type { LinkError } from '#altay/net/link-error.ts';
+import { allCleared } from '#altay/store/cleared.ts';
 import { rows } from '#altay/store/database.ts';
 import { hasProcessed } from '#altay/store/log.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
@@ -224,6 +225,10 @@ Deno.test('a full disk takes no new records, but still learns of removals', asyn
       await node.read((db) => rows(db, 'SELECT 1 FROM devices')),
       [],
     );
+    // A deleted conflict gives space back.
+    const cleared = { collection: newId(), rev: `${newId()}.7`, replaces: [] };
+    await push(second, { at: `${RUN}.3`, type: 'cleared', ...cleared });
+    assertEquals(await node.read((db) => [...allCleared(db)]), [cleared]);
   }, reserve);
 });
 

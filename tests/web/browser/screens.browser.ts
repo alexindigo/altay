@@ -26,6 +26,10 @@ async function follow(page: Page, steps: Screen['steps']): Promise<void> {
     await page.click('Pair server');
     return await page.sees('This code no longer works');
   }
+  if (steps === 'exposed') {
+    await page.click('Somebody may have had access to it.');
+    return await page.sees('remove each device and add it again');
+  }
   if (steps === 'code' || steps === 'person') {
     await page.fill('One-time code', SETUP_CODE);
     await page.click('Continue');

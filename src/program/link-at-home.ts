@@ -18,7 +18,9 @@ import { enroll, LinkClient } from '#altay/net/link-client.ts';
 import { LinkError } from '#altay/net/link-error.ts';
 import type { PairingCode } from '#altay/net/pairing-code.ts';
 import { type Database, row, rows, run } from '#altay/store/database.ts';
+import { ownedCollections } from '#altay/store/admin/household.ts';
 import {
+  changeHomeCertificate,
   linkCredential,
   pairedPeer,
   type Peer,
@@ -27,6 +29,7 @@ import { LinkStore } from '#altay/store/link/link-store.ts';
 import { readNode } from '#altay/store/log.ts';
 import type { Store } from '#altay/store/store.ts';
 import type { CertificateAtHome } from './certificate-at-home.ts';
+import { atPairing, atUnpairing } from './key-change.ts';
 import { kindOf, type Log } from './log.ts';
 
 const AGAIN_MS = 60_000;
@@ -36,6 +39,7 @@ const SHOWN: Record<LinkProblem, Shown | null> = {
   'version': 'version',
   'refused': 'refused',
   'failed': 'failed',
+  'false-marks': 'false-marks',
   // The overview says it, also without a Facade.
   'home-full': null,
   // The pages show it as a paused restore.
@@ -47,12 +51,20 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
   readonly #links: LinkStore;
   readonly #certificate: CertificateAtHome;
   readonly #log: Log;
+  readonly #onUnpaired: () => void;
   #running: Running | null = null;
   /** Pairing, unpairing and the end, one after the other. */
   #turn: Promise<unknown> = Promise.resolve();
 
-  constructor(store: Store, certificate: CertificateAtHome, log: Log) {
+  /** `onUnpaired`: there may be something to do for `KeyChange`. */
+  constructor(
+    store: Store,
+    certificate: CertificateAtHome,
+    log: Log,
+    onUnpaired: () => void = () => {},
+  ) {
     this.#store = store;
+    this.#onUnpaired = onUnpaired;
     this.#links = new LinkStore(store);
     this.#certificate = certificate;
     this.#log = log;
@@ -80,18 +92,25 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
       const own = await linkCredential(this.#store);
       const id = this.#store.look((db) => readNode(db).node);
       const { node, peer } = await enroll(code, own, id);
-      await this.#links.pair({ ...peer, node });
+      const wanted = await this.#certificate.newRequest();
+      await this.#links.pair(
+        { ...peer, node },
+        (db) => changeHomeCertificate(db, (state) => atPairing(state, wanted)),
+      );
       this.#log.info('paired');
       await this.#connect({ ...peer, node });
     });
   }
 
-  unpair(): Promise<void> {
+  unpair(isExposed: boolean): Promise<void> {
     return this.#next(async () => {
       await this.#running?.close();
       this.#running = null;
       try {
-        await this.#links.unpair();
+        await this.#links.unpair((db) => {
+          const exposed = isExposed ? ownedCollections(db) : null;
+          changeHomeCertificate(db, (state) => atUnpairing(state, exposed));
+        });
       } catch (error) {
         // It is still paired, so it goes on with that.
         const peer = pairedPeer(this.#store);
@@ -100,6 +119,7 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
       }
       this.#certificate.forget();
       this.#log.info('unpaired');
+      this.#onUnpaired();
     });
   }
 

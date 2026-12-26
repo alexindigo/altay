@@ -41,6 +41,14 @@ export function personByUsername(
   return row(db, `${PERSON} WHERE p.folded = ?`, folded);
 }
 
+/** All calendars and address books that there are: each has an owner. */
+export function ownedCollections(db: Database): Id[] {
+  return rows<{ collection: Id }>(
+    db,
+    'SELECT collection FROM grants WHERE owner = 1 ORDER BY collection',
+  ).map(({ collection }) => collection);
+}
+
 export function hasAdmin(db: Database): boolean {
   return row(db, "SELECT 1 FROM people WHERE role = 'admin'") !== undefined;
 }

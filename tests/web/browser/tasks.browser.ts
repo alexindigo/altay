@@ -620,6 +620,23 @@ Deno.test('tasks', async (t) => {
       await page.sees('Auto-delete: January 25, 2027');
     });
 
+    await task('a conflict without a day says what it waits for', {
+      scenario: 'undeletable',
+      hash: '#/conflicts',
+    }, async (page) => {
+      await page.sees('Deleted once the public server has it');
+      // The earliest day counts for the list. Each version has its own on its page.
+      await page.sees('Auto-delete: June 24, 2027');
+      await page.evaluate("location.hash = '#/conflicts/concert'");
+      await page.sees('delete 4:00 PM once the public server has it.');
+      await page.evaluate("location.hash = '#/history/filed-twice'");
+      await page.sees('Deleted once the other version is gone');
+      await page.evaluate("location.hash = '#/conflicts/filed-twice'");
+      await page.sees(
+        '4:00 PM on June 24, 2027 and 3:00 PM once the other version is gone.',
+      );
+    });
+
     await task('an unreadable edit is finished', {
       scenario: 'attention',
       hash: '#/unreadable/edit-1',
@@ -671,6 +688,40 @@ Deno.test('tasks', async (t) => {
       await page.click('Remove public server');
       await page.title('Overview');
       await page.sees('Home only');
+    });
+
+    await task('see that a removed server still knows keys', {
+      scenario: 'keys-left',
+    }, async (page) => {
+      await page.sees('Some keys are not replaced yet');
+      await page.sees('2 calendars or address books still have');
+    });
+
+    await task('what a restore says of deletions, also with an old backup', {
+      scenario: 'restored',
+      hash: '#/recovery',
+    }, async (page) => {
+      await page.sees('Deleted items may reappear.');
+      await page.sees('Most of what was deleted since the backup stays');
+      await page.sees('deletions of the last 180 days');
+    });
+
+    await task('remove a public server that somebody broke into', {
+      hash: '#/server/remove',
+    }, async (page) => {
+      const left = 'remove each device and add it again';
+      assertEquals(await page.has(left), false);
+      await page.click('Somebody may have had access to it.');
+      await page.sees(left);
+      await page.click('Somebody may have had access to it.');
+      assertEquals(await page.has(left), false);
+      await page.click('Somebody may have had access to it.');
+      await page.click(
+        'I understand that changes still waiting to reach Home will be lost.',
+      );
+      await page.click('Remove public server');
+      await page.title('Devices');
+      await page.sees(`Now ${left}.`);
     });
 
     await task('remove a person and hand a calendar over', {

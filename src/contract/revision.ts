@@ -72,6 +72,18 @@ export type DeviceRecord = {
   keyring: string;
 };
 
+/**
+ * What stays of a conflict that Home deleted (section 7.5 of the API). It has no content. For 7.2 it counts like a
+ * version that replaces all of these, so nothing of it comes back.
+ */
+export type ClearedMark = {
+  collection: Id;
+  /** The version that was deleted. */
+  rev: Position;
+  /** Everything that it, and what was deleted with it, had replaced. Not limited to 100. */
+  replaces: Mark[];
+};
+
 export type OtherEntry =
   | { type: 'started' }
   | { type: 'merged' }
@@ -79,7 +91,8 @@ export type OtherEntry =
   | { type: 'device'; record: DeviceRecord }
   | { type: 'device-removed'; device: Id }
   | { type: 'collection-removed'; id: Id }
-  | { type: 'rejected'; rev: Position };
+  | { type: 'rejected'; rev: Position }
+  | ({ type: 'cleared' } & ClearedMark);
 
 /**
  * From a Facade only: an edit that an app lost with 412 (amendment 14). Sealed like a revision, with `rev` as

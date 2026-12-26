@@ -8,6 +8,9 @@ role = "home"
 data = "data"
 # The name that apps use at home and away, such as "sync.example.com". ALTAY_NAME
 name = ""
+# How Altay was installed: "compose", "docker" or "service". The pages show the commands for it, and all of them when
+# this is empty. The image, the Compose files and the service set it themselves. ALTAY_INSTALLATION
+installation = ""
 
 # Calendars and contacts for apps.
 [https]

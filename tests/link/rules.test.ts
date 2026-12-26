@@ -81,11 +81,17 @@ Deno.test('a page takes what fits, and always one thing', () => {
   assert(!exact.take(''));
 });
 
-Deno.test('a cursor names a device or a revision', () => {
+Deno.test('a cursor names a device, a revision, a refused edit or a mark', () => {
   assertEquals(parseCursor(null), { kind: 'd', device: '' });
   assertEquals(parseCursor(`d.${A}`), { kind: 'd', device: A });
   assertEquals(parseCursor('r.12'), { kind: 'r', id: 12 });
-  for (const wrong of ['', 'r.', 'r.x', 'x.1', 'r.1 OR 1', 'd']) {
+  assertEquals(parseCursor('e.3'), { kind: 'e', seq: 3 });
+  assertEquals(parseCursor(`c.${A}.7`), { kind: 'c', rev: `${A}.7` });
+  assertEquals(parseCursor('c.'), { kind: 'c', rev: '' });
+  const wrongMarks = ['c', `c.${A}`, `c.${A}.x`, 'c.7'];
+  for (
+    const wrong of ['', 'r.', 'r.x', 'x.1', 'r.1 OR 1', 'd', ...wrongMarks]
+  ) {
     assertThrows(() => parseCursor(wrong), TypeError);
   }
 });

@@ -1,6 +1,7 @@
 // The calls between Home and Facade: their paths, types and checks. See sections 8.2 to 8.6.
 import type { Cut, Id, Position, Run } from '#altay/contract/ids.ts';
 import type {
+  ClearedMark,
   DeviceRecord,
   Entry,
   LogPage,
@@ -46,7 +47,8 @@ export type PushResponse = { processed: Cut };
 export type AllRequest = { cursor: string | null };
 export type AllPage = {
   devices: DeviceRecord[];
-  removed: { devices: Id[]; collections: Id[] };
+  /** The IDs are on the first page. The marks of deleted conflicts have no limit, so they go on over many pages. */
+  removed: { devices: Id[]; collections: Id[]; cleared: ClearedMark[] };
   revisions: Revision[];
   /** Those that Home has not confirmed (amendment 14). */
   refused: RefusedEntry[];
@@ -112,6 +114,12 @@ const deviceRecord = object<DeviceRecord>({
   keyring: base64,
 });
 
+const clearedFields = {
+  collection: id,
+  rev: position,
+  replaces: list(mark),
+};
+
 const otherEntries = {
   started: object({ type: oneOf('started') }),
   merged: object({ type: oneOf('merged') }),
@@ -120,6 +128,7 @@ const otherEntries = {
   'device-removed': object({ type: oneOf('device-removed'), device: id }),
   'collection-removed': object({ type: oneOf('collection-removed'), id }),
   rejected: object({ type: oneOf('rejected'), rev: position }),
+  cleared: object({ type: oneOf('cleared'), ...clearedFields }),
 };
 const otherEntry = tagged<OtherEntry>(otherEntries);
 const refused = object<RefusedEntry>({
@@ -207,7 +216,11 @@ export const calls = {
     object<AllRequest>({ cursor: nullable(cursor) }),
     object<AllPage>({
       devices: list(deviceRecord),
-      removed: object({ devices: list(id), collections: list(id) }),
+      removed: object({
+        devices: list(id),
+        collections: list(id),
+        cleared: list(object<ClearedMark>(clearedFields)),
+      }),
       revisions: list(revision),
       refused: list(refused),
       next: nullable(cursor),

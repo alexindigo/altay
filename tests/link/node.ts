@@ -3,7 +3,11 @@
 import './idle.ts';
 import { DatabaseSync } from 'node:sqlite';
 import type { Cut, Id, Mark, Position, Run } from '#altay/contract/ids.ts';
-import type { Keyring, Revision } from '#altay/contract/revision.ts';
+import type {
+  ClearedMark,
+  Keyring,
+  Revision,
+} from '#altay/contract/revision.ts';
 import type { Bytes } from '#altay/crypto/bytes.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
 import { FacadeLink } from '#altay/link/facade.ts';
@@ -11,7 +15,7 @@ import { HomeLink } from '#altay/link/home.ts';
 import { best } from '#altay/store/choose.ts';
 import { type Database, migrate, rows } from '#altay/store/database.ts';
 import { contains, hasProcessed, type Role } from '#altay/store/log.ts';
-import { runsContain } from '#altay/store/link/cuts.ts';
+import { rolledBack, runsContain } from '#altay/store/link/cuts.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import type { PageLimits } from '#altay/store/link/limits.ts';
 import {
@@ -57,7 +61,7 @@ export type View = {
 };
 
 /** What the store has, read once after each commit. */
-type Picture = {
+export type Picture = {
   held: Map<Id, Map<string, Held[]>>;
   visible: Set<Position>;
   shown: Set<Position>;
@@ -70,14 +74,24 @@ type Picture = {
   removedCollections: Set<Id>;
   roots: Map<Id, Id[]>;
   paths: Map<string, Id>;
+  /** Deleted conflicts (7.5), and everything that stays replaced because of each, itself too. */
+  cleared: Map<Id, Map<Position, Mark[]>>;
 };
 
 /** Names are only in the seals, so the world tells them. */
 export interface Names {
   nameOf(rev: Position): string;
   unlockOf(device: Id): Bytes | null;
-  /** Called after every commit, before anything else runs. */
-  committed(node: SimNode): void;
+  /** Called after every commit, before anything else runs. `before`: what the node had until then. */
+  committed(node: SimNode, before: Picture): void;
+  /** Home has the answer to `hello`. Was it rolled back, as it says itself and by what both nodes told? */
+  greeted(says: boolean, told: boolean): void;
+  /** Home has imported everything of the Facade, with these marks. It says that `falseMarks` are not its own. */
+  tookOver(
+    marks: readonly ClearedMark[],
+    falseMarks: readonly ClearedMark[],
+    rolledBack: boolean,
+  ): void;
 }
 
 let template: string | null = null;
@@ -175,6 +189,7 @@ export class SimNode {
     });
     this.#watch(store);
     this.link = new LinkStore(store, limits);
+    this.#watchExchange(this.link);
     this.vault = new StoreVault(store, plainContent);
     this.#picture = null;
     if (role === 'facade') {
@@ -213,13 +228,17 @@ export class SimNode {
       }) as ReturnType<typeof work>;
     };
     store.commit = (change, options) => {
+      let before: Picture | null = null;
       if (this.store === store) {
         if (this.strikeIn > 0 && --this.strikeIn === 0) this.struck = true;
         if (this.struck) throw new Struck();
+        before = this.picture;
         this.#picture = null;
       }
       const result = commit.call(store, change, options);
-      if (this.store === store) this.#setup.names.committed(this);
+      if (this.store === store && before !== null) {
+        this.#setup.names.committed(this, before);
+      }
       return result as ReturnType<typeof change>;
     };
     store.setCatchUp = (run) => {
@@ -236,6 +255,32 @@ export class SimNode {
           }
         }),
       );
+    };
+  }
+
+  #watchExchange(link: LinkStore): void {
+    const { takeOver, greeted, putAside } = link;
+    let marks: ClearedMark[] = [];
+    link.greeted = async (theirs, filled, guard) => {
+      marks = [];
+      const told = rolledBack(link.state(), theirs);
+      const greeting = await greeted.call(link, theirs, filled, guard);
+      if (this.link === link) {
+        this.#setup.names.greeted(greeting.rolledBack, told);
+      }
+      return greeting;
+    };
+    link.putAside = async (page, guard) => {
+      await putAside.call(link, page, guard);
+      if ('removed' in page) marks.push(...page.removed.cleared);
+    };
+    link.takeOver = async (exchange, guard) => {
+      const result = await takeOver.call(link, exchange, guard);
+      if (this.link === link && 'merged' in result) {
+        const { falseMarks } = result;
+        this.#setup.names.tookOver(marks, falseMarks, exchange.rolledBack);
+      }
+      return result;
     };
   }
 
@@ -313,6 +358,14 @@ export class SimNode {
     const removedCollections = new Set(
       column<Id>("SELECT id AS v FROM removed WHERE kind = 'collection'"),
     );
+    const cleared: Picture['cleared'] = new Map();
+    type MarkRow = { collection: Id; rev: Position; mark: Mark };
+    const marks = 'SELECT collection, rev, mark FROM cleared_marks';
+    for (const { collection, rev, mark } of rows<MarkRow>(db, marks)) {
+      const all = cleared.get(collection) ?? new Map<Position, Mark[]>();
+      cleared.set(collection, all);
+      all.set(rev, [...all.get(rev) ?? [], mark]);
+    }
     const roots: Picture['roots'] = new Map();
     for (
       const { collection, key } of rows<{ collection: Id; key: Id }>(
@@ -322,6 +375,7 @@ export class SimNode {
     ) roots.set(collection, [...roots.get(collection) ?? [], key]);
     return {
       held,
+      cleared,
       quarantined,
       archived,
       refused: new Map(
@@ -405,17 +459,17 @@ export class SimNode {
     return this.view(id).props === null ? 404 : id;
   }
 
-  revisions(id: Id, name: string): Held[] {
-    return this.picture.held.get(id)?.get(name) ?? [];
+  revisions(id: Id, name: string, at = this.picture): Held[] {
+    return at.held.get(id)?.get(name) ?? [];
   }
 
   /** By the rules, and not from what the store remembers. */
-  choice(id: Id, name: string): Choice {
-    const marks = new Set<Mark>();
-    for (const list of this.picture.held.get(id)?.values() ?? []) {
+  choice(id: Id, name: string, at = this.picture): Choice {
+    const marks = new Set([...at.cleared.get(id)?.values() ?? []].flat());
+    for (const list of at.held.get(id)?.values() ?? []) {
       for (const { replaces } of list) for (const m of replaces) marks.add(m);
     }
-    const candidates = this.revisions(id, name)
+    const candidates = this.revisions(id, name, at)
       .filter(({ mark }) => !marks.has(mark));
     const shown = best(candidates);
     const conflicts = candidates.filter((one) =>
@@ -425,8 +479,8 @@ export class SimNode {
   }
 
   /** What apps see, as the store remembers it. */
-  view(id: Id): View {
-    const { visible, shown, held } = this.picture;
+  view(id: Id, at = this.picture): View {
+    const { visible, shown, held } = at;
     const view: View = { props: null, visible: new Map(), hidden: [] };
     for (const [name, list] of held.get(id) ?? []) {
       for (const one of list) {
