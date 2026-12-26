@@ -1,7 +1,7 @@
 // With a disk that is really full. `ALTAY_SMALL_DISK` names an empty folder on a small file system, such as
 //   unshare -Urm bash -c 'mount -t tmpfs -o size=40m none DIR && ALTAY_SMALL_DISK=DIR deno task test'
 import { assert, assertEquals } from '@std/assert';
-import { ReserveFile } from '#altay/store/reserve.ts';
+import { RESERVE_BYTES, ReserveFile } from '#altay/store/reserve.ts';
 import {
   addToHome,
   event,
@@ -19,7 +19,8 @@ Deno.test({
   name: 'a disk that is really full refuses edits, not deletions or a restart',
   ignore: dir === undefined,
   fn: async () => {
-    const reserve = new ReserveFile(`${dir}/altay.sqlite-reserve`);
+    const kept = `${dir}/altay.sqlite-reserve`;
+    const reserve = new ReserveFile(kept);
     const node = new TestNode({ dir, reserve, durable: true });
     const other = `${dir}/other`;
     try {
@@ -57,10 +58,11 @@ Deno.test({
         assertEquals((await calendar.remove(name, {})).kind, 'ok');
       }
       assertEquals(await shownIn(calendar), {});
-      assertEquals(
-        (await calendar.put('x', event('x'), {})).kind,
-        'storage-full',
-      );
+      // The deletions may have given so much back that there is room again, but only beside the whole reserve.
+      const last = await calendar.put('x', event('x'), {});
+      if (last.kind === 'ok') {
+        assertEquals(Deno.statSync(kept).size, RESERVE_BYTES);
+      } else assertEquals(last.kind, 'storage-full');
       remove(other);
       await requireConsistent(node);
       console.log(`${stored} items stored and deleted`);

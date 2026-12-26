@@ -97,7 +97,11 @@ function isIn(folder: string, file: string): boolean {
   }
 }
 
+/** SQLite gives its number, the system its code, and `backup` only the words of SQLite. */
 function isNoSpace(error: unknown): boolean {
+  if (error instanceof Error && error.message === 'database or disk is full') {
+    return true;
+  }
   return isFull(error) ||
     (error as { code?: unknown } | null)?.code === 'ENOSPC';
 }
