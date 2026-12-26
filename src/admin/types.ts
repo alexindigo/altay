@@ -48,6 +48,7 @@
 // | 42 | GET    /recovery                   | Admin   |                  | Recovery      |                                             |
 // | 43 | POST   /recovery/accept-loss       | Admin   | AcceptLoss       | Recovery      | changed                                     |
 // | 44 | POST   /recovery/finish            | Admin   |                  | Recovery      | not_ready                                   |
+// | 48 | POST   /recovery/confirm           | Admin   |                  | Recovery      |                                             |
 // | 45 | GET    /settings                   | Admin   |                  | Settings      |                                             |
 // | 46 | PUT    /settings                   | Admin   | Settings         | Settings      |                                             |
 // | 47 | DELETE /items/:item/refused/:version      | Admin |             | null          | not_found                                   |
@@ -391,7 +392,12 @@ export type Attention =
   /** More than 60 seconds, without a conflict in this list that says so already. */
   | { kind: 'clocks'; clockDifference: number }
   /** A restore has to be reviewed, or is paused. */
-  | { kind: 'recovery'; state: 'review' | 'paused' };
+  | { kind: 'recovery'; state: 'review' | 'paused' }
+  /**
+   * The public server says that Home was restored, and Home knows nothing of it. The link waits. "Yes" is route 48, "No"
+   * leads to route 41 with `exposed`. It ends by itself if the public server says something else later.
+   */
+  | { kind: 'unexpected-restore' };
 
 export type Link =
   /** Home only. */
@@ -425,7 +431,7 @@ export type LinkProblem =
   | 'refused'
   /** An answer that makes no sense. Home has stopped the link. */
   | 'failed'
-  /** The public server says that Home deleted what it never deleted. Home ignored it, and the link goes on. */
+  /** The public server says that Home removed what it never removed. Home ignored it, and the link goes on. */
   | 'false-marks';
 
 export type Server = {
@@ -737,6 +743,7 @@ export type Routes = {
   'DELETE /server': { request: RemoveServer; answer: Server };
   'GET /recovery': { request: null; answer: Recovery };
   'POST /recovery/accept-loss': { request: AcceptLoss; answer: Recovery };
+  'POST /recovery/confirm': { request: null; answer: Recovery };
   'POST /recovery/finish': { request: null; answer: Recovery };
   'GET /settings': { request: null; answer: Settings };
   'PUT /settings': { request: Settings; answer: Settings };

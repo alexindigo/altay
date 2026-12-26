@@ -197,6 +197,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     if (home.keysLeft > 0) {
       all.push({ kind: 'keys', collections: home.keysLeft });
     }
+    if (home.asked) all.push({ kind: 'unexpected-restore' });
     if (recovery.state !== 'none') {
       all.push({ kind: 'recovery', state: recovery.state });
     }
@@ -673,6 +674,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         throw new Refused('not_paired', 'There is no public server.');
       }
       home.link = { state: 'none' };
+      home.asked = false;
       home.removals = [];
       home.certificate = { state: 'none' };
       return server();
@@ -711,6 +713,22 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         );
       }
       return home.settings;
+    },
+    'POST /recovery/confirm': () => {
+      if (home.asked) {
+        home.asked = false;
+        home.recovery = {
+          state: 'review',
+          backupAt: null,
+          old: false,
+          paired: true,
+          waiting: true,
+          lostDevices: 0,
+          unrecoverable: [],
+          differences: [],
+        };
+      }
+      return recovery();
     },
     'POST /recovery/finish': () => {
       if (home.recovery.state !== 'review' || home.recovery.waiting) {

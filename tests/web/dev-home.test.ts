@@ -7,6 +7,7 @@ import {
   SETUP_CODE,
 } from '../../web/dev/home.ts';
 import { makeHousehold, NOW } from '../../web/dev/household.ts';
+import type { Overview, Recovery } from '#altay/admin/types.ts';
 
 const MINUTE = 60_000;
 const url = (path: string) => new URL(path, 'http://home');
@@ -99,6 +100,22 @@ Deno.test('one refused edit can be deleted, and nothing else', () => {
     () => call('DELETE /items/concert/refused/concert-late'),
     Refused,
   );
+});
+
+Deno.test('"Did you restore Home?" ends with either answer', () => {
+  const kinds = ({ call }: ReturnType<typeof start>) =>
+    (call('GET /overview') as Overview).attention.map(({ kind }) => kind);
+  const yes = start('asked');
+  assertEquals(kinds(yes), ['unexpected-restore']);
+  assertEquals(
+    (yes.call('POST /recovery/confirm') as Recovery).state,
+    'review',
+  );
+  assertEquals(kinds(yes), ['recovery']);
+  const no = start('asked');
+  no.call('DELETE /server', { exposed: true });
+  assertEquals(kinds(no), []);
+  assertEquals(no.call('POST /recovery/confirm'), { state: 'none' });
 });
 
 Deno.test('the setup needs its code, and works once', () => {

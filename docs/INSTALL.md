@@ -338,6 +338,10 @@ from after the backup are not in it, so a device that you had removed since then
 is back. With a Facade, Home gets back the calendars and contacts that crossed,
 but not edits that were listed as not applied after the backup.
 
+If you put back a copy of the database or a snapshot of the whole machine
+instead, Home asks **Did you restore Home?** on its overview, and exchanges
+nothing with the Facade until you answer.
+
 ### Get back what was deleted
 
 Without a Facade, a restore brings back everything that is in the backup. With a

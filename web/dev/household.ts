@@ -77,6 +77,8 @@ export type Household = {
   certificate: Certificate;
   /** The disk of Home. */
   isFull: boolean;
+  /** The public server speaks of a restore that nobody at Home knows of. */
+  asked: boolean;
   /** Collections with a key that a removed server knew. */
   keysLeft: number;
   browsers: Browser[];
@@ -418,6 +420,7 @@ function everyday(): Household {
       source: 'server',
     },
     isFull: false,
+    asked: false,
     keysLeft: 0,
     browsers: [
       { id: 'mac', name: 'Safari on Mac', lastUsed: NOW, current: true },
@@ -619,6 +622,17 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   }),
   'false-marks': () => ({ link: { ...healthy(), problem: 'false-marks' } }),
   restarted: () => ({
+    link: {
+      ...healthy(),
+      state: 'down',
+      since: today(10, 35),
+      lastSync: null,
+      inSync: false,
+      minutes: minutes((ago) => ago > 7 ? 'unknown' : 'down'),
+    },
+  }),
+  asked: () => ({
+    asked: true,
     link: {
       ...healthy(),
       state: 'down',
