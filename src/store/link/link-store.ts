@@ -1,7 +1,12 @@
 // The store as the link sees it. See the Home-Facade API, section 12.2. Each method that changes something
 // is one transaction. Its guard runs inside: it throws when the session has ended, and then nothing changes.
 import type { Cut, Id, Position, Run } from '#altay/contract/ids.ts';
-import type { LogPage, Revision, State } from '#altay/contract/revision.ts';
+import type {
+  LogPage,
+  RefusedEntry,
+  Revision,
+  State,
+} from '#altay/contract/revision.ts';
 import type { AllPage, MergePage } from '#altay/net/link-calls.ts';
 import { changeKeyrings, prepareAccess } from '../access.ts';
 import type { CatchUp } from '../catch-up.ts';
@@ -9,6 +14,7 @@ import { type Database, rows, run } from '../database.ts';
 import { Draft } from '../draft.ts';
 import { prepareImport } from '../import.ts';
 import { contains, readNode, type Role } from '../log.ts';
+import { prepareRefused } from '../refuse.ts';
 import type { Store } from '../store.ts';
 import { applyEntries, dropCollection, reject } from './apply.ts';
 import { allPage, dropAside, hasAside, putAside } from './aside.ts';
@@ -154,9 +160,17 @@ export class LinkStore {
         entry.type === 'revision' ? [entry.revision] : []
       );
       const arrivals = await prepareImport(this.#store, db, revisions);
+      const edits = entries.flatMap((entry): RefusedEntry[] =>
+        entry.type === 'refused' ? [entry] : []
+      );
+      // Home never sends one, so a Facade has no use for it.
+      const refused = this.role === 'home'
+        ? await prepareRefused(this.#store, db, edits, revisions)
+        : [];
       this.#store.commit(() => {
         requireCut();
-        applyEntries(this.#store, db, entries, arrivals, this.#store.clock());
+        const prepared = { arrivals, refused };
+        applyEntries(this.#store, db, entries, prepared, this.#store.clock());
         // A log can have gaps, also at the end of a run.
         noteProcessed(db, [
           ...entries.map(({ at }) => at),
@@ -376,7 +390,7 @@ export function requireOrder(
   let last = seqOf(after);
   for (const entry of entries) {
     const seq = seqOf(entry.at);
-    const own = entry.type !== 'revision' || entry.revision.rev === entry.at;
+    const own = !('revision' in entry) || entry.revision.rev === entry.at;
     if (seq <= last || !own) throw new TypeError('malformed page');
     last = seq;
   }

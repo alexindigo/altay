@@ -63,6 +63,8 @@ type Picture = {
   shown: Set<Position>;
   quarantined: Map<Position, Id>;
   archived: Set<Position>;
+  /** Edits that apps lost with 412. */
+  refused: Set<Position>;
   devices: Map<Id, string>;
   removedDevices: Set<Id>;
   removedCollections: Set<Id>;
@@ -322,6 +324,7 @@ export class SimNode {
       held,
       quarantined,
       archived,
+      refused: new Set(column<Position>('SELECT rev AS v FROM refused')),
       visible: new Set(
         column<Position>('SELECT shown AS v FROM objects WHERE visible = 1'),
       ),

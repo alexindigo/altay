@@ -5,16 +5,23 @@ import { forgetCollection, forgetDevice, storeDevice } from '../access.ts';
 import { type Database, row, run } from '../database.ts';
 import { applyImport, type Arrival, isRemoved } from '../import.ts';
 import { setLatest } from '../log.ts';
+import { applyRefused, type PreparedRefused } from '../refuse.ts';
 import { affectedBy, splitMarks, updateShown } from '../revisions.ts';
 import type { Store } from '../store.ts';
 import { peerOf } from './peer.ts';
 
-/** In the order of the log. `arrivals` has every revision of `entries`. */
+/** What `prepareImport` and `prepareRefused` made of the entries. The second is empty on a Facade. */
+export type Prepared = {
+  arrivals: readonly Arrival[];
+  refused: readonly PreparedRefused[];
+};
+
+/** In the order of the log. */
 export function applyEntries(
   store: Store,
   db: Database,
   entries: readonly Entry[],
-  arrivals: readonly Arrival[],
+  { arrivals, refused }: Prepared,
   now: number,
 ): void {
   const byRev = new Map(arrivals.map((one) => [one.revision.rev, one]));
@@ -37,6 +44,8 @@ export function applyEntries(
     if (store.role === 'facade') applyOther(db, entry, entry.at);
   }
   importWaiting();
+  // No version depends on them, so their place among the others does not matter.
+  applyRefused(db, refused, now);
 }
 
 /** Facade only. `at` is `null` for an entry of a full exchange, which is not from the log. */

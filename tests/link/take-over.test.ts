@@ -5,6 +5,7 @@ import type { DeviceRecord, KeyringEntry } from '#altay/contract/revision.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
 import { rows, run } from '#altay/store/database.ts';
+import { listRefused } from '#altay/store/refused.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { removeCollection, setCollections } from './admin.ts';
@@ -423,6 +424,47 @@ Deno.test('a full exchange tells the Facade everything that Home refused', async
     );
     assertEquals(told.map((one) => one.rev), [rev]);
   });
+});
+
+Deno.test('edits that got 412 at the Facade come to Home, by the log or a full exchange', async () => {
+  for (const full of [false, true]) {
+    await withBoth(async (both) => {
+      const entry = newEntry('work');
+      const phone = await newPhone([entry]);
+      await addToHome(both.home, [entry], [phone]);
+      await exchange(both.home, both.facade);
+      const keep = async () => {
+        const there = await open(both.facade, phone, 'work');
+        for (const text of ['1', '2', '3']) {
+          const kept = await there.keepRefused('x', event('u', text));
+          assertEquals(kept.kind, 'kept');
+        }
+      };
+      if (full) {
+        await rollBack(both, async () => {
+          await (await open(both.home, phone, 'work')).put('y', event('v'), {});
+          await exchange(both.home, both.facade);
+          await keep();
+        });
+      } else await keep();
+      const before = await shownIn(await open(both.facade, phone, 'work'));
+      assertEquals((await exchange(both.home, both.facade)).full, full);
+      if (full) await exchange(both.home, both.facade);
+      const listed = await both.home.read((db) => listRefused(db));
+      assertEquals(listed.map(({ device, here }) => [device, here]), [
+        [phone.record.device, false],
+        [phone.record.device, false],
+        [phone.record.device, false],
+      ]);
+      assertEquals(listed[0].account, phone.account);
+      const here = await open(both.home, phone, 'work');
+      assertEquals(await shownIn(here), before, 'apps see no difference');
+      await new LinkStore(both.facade.store)
+        .confirm(new LinkStore(both.home.store).processed(), go);
+      const left = await both.facade.read((db) => listRefused(db));
+      assertEquals(left, [], 'the Facade deletes what Home has');
+    });
+  }
 });
 
 Deno.test('pages can only be read after a take-over', async () => {

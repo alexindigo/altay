@@ -226,10 +226,14 @@ export class SimNetwork {
     if (name === 'hello') return { ...value as State, session: own.id };
     if (name === 'changes') {
       for (const entry of (value as ChangesResponse).entries) {
-        if (entry.type === 'revision') this.#spoil(entry.revision);
+        if ('revision' in entry) this.#spoil(entry.revision);
       }
     }
-    if (name === 'all') (value as AllPage).revisions.forEach(this.#spoil);
+    if (name === 'all') {
+      const { revisions, refused } = value as AllPage;
+      for (const one of revisions) this.#spoil(one);
+      for (const { revision } of refused) this.#spoil(revision);
+    }
     return value;
   }
 

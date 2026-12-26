@@ -2,7 +2,12 @@
 // the nodes the world remembers what really happened, so that the checks can judge what apps are shown.
 import { idle, seedRandom } from './idle.ts';
 import type { Id, Position } from '#altay/contract/ids.ts';
-import type { Collection, Result, Session } from '#altay/contract/vault.ts';
+import type {
+  Collection,
+  NewItem,
+  Result,
+  Session,
+} from '#altay/contract/vault.ts';
 import { clean } from '#altay/store/clean.ts';
 import { rows } from '#altay/store/database.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
@@ -56,6 +61,15 @@ export type Truth = {
   wasLost: boolean;
   /** The present Facade removed it because of its age. */
   cleaned: boolean;
+};
+
+/** An edit that got 412 and was kept (amendment 14). */
+export type Refused = {
+  rev: Position;
+  id: Id;
+  invalid: boolean;
+  /** No node has it any more, and the design allows that. */
+  lost: string | null;
 };
 
 export type Copy = {
@@ -139,6 +153,7 @@ export class World implements Names {
   /** Collections the admin gave up, with the reason. */
   readonly given = new Map<Id, string>();
   readonly grants: Grant[] = [];
+  readonly refused = new Map<Position, Refused>();
   readonly trace: string[] = [];
   readonly root = Deno.makeTempDirSync();
   readonly #config: Config;
@@ -173,7 +188,8 @@ export class World implements Names {
     this.#offsets = { home: offset(), facade: offset() };
     this.#pageSize = config.plain ? 2 : 1 + next() % 4;
     this.network = new SimNetwork({
-      isInvalid: (rev) => this.truth.get(rev)?.invalid ?? false,
+      isInvalid: (rev) =>
+        (this.truth.get(rev) ?? this.refused.get(rev))?.invalid ?? false,
       note: (text) => this.note(text),
     });
   }
@@ -314,13 +330,16 @@ export class World implements Names {
       )
     );
     for (const one of all) {
+      // Home puts a refused edit that it cannot open among the unreadable ones.
+      if (this.refused.has(one.rev)) continue;
       if (!this.truth.has(one.rev)) this.#created(node, one);
       else if (!old.has(one.rev)) this.#stored(role, one.rev);
     }
     const now = new Set(all.map(({ rev }) => rev));
     if (role === 'facade') {
       for (const rev of old) {
-        if (!now.has(rev)) this.truth.get(rev)!.cleaned = true;
+        const t = this.truth.get(rev);
+        if (t !== undefined && !now.has(rev)) t.cleaned = true;
       }
     }
     this.#present[role] = now;
@@ -647,6 +666,11 @@ export class World implements Names {
       `phone${phone.index} ${gone ? 'DELETE' : 'PUT'} ${path}/${name} at ` +
         `${phone.at} if ${copy.etag && revOf(copy.etag)} -> ${result.kind}`,
     );
+    // What the DAV layer does before it answers 412.
+    if (!gone && result.kind === 'precondition-failed') {
+      const item = event(copy.uid, String(++this.#serial));
+      await this.#keep(node, id!, found as Collection, name, item, how);
+    }
     if (how.loseReply) {
       this.note('    the reply is lost');
       return false;
@@ -673,6 +697,36 @@ export class World implements Names {
     if (copy.dirty === 'new') p.items.delete(name);
     else copy.dirty = 'no';
     return true;
+  }
+
+  /** The edit is lost for the app, but not for the people. */
+  async #keep(
+    node: SimNode,
+    id: Id,
+    found: Collection,
+    name: string,
+    item: NewItem,
+    { invalid = false }: { invalid?: boolean },
+  ): Promise<void> {
+    const before = node.picture.refused;
+    const { kind } = await found.keepRefused(name, item);
+    if (kind !== 'kept' || node.struck) return;
+    for (const rev of node.picture.refused) {
+      if (before.has(rev) || this.refused.has(rev)) continue;
+      const bad = invalid && node.role === 'facade';
+      this.refused.set(rev, { rev, id, invalid: bad, lost: null });
+      this.note(`    ${rev} = refused ${id}/${name}${bad ? ' invalid' : ''}`);
+    }
+  }
+
+  /** After a node has lost something: which refused edits are nowhere now? */
+  #loseRefused(why: string, facadeIsGone = false): void {
+    const { refused, quarantined } = this.home.picture;
+    for (const one of this.refused.values()) {
+      const has = refused.has(one.rev) || quarantined.has(one.rev) ||
+        !facadeIsGone && this.facade.picture.refused.has(one.rev);
+      if (!has) one.lost ??= why;
+    }
   }
 
   /** Check 6: an accepted write is visible at that node at once. */
@@ -1061,6 +1115,7 @@ export class World implements Names {
       if (t.atHome) t.lost = null;
       if (!t.atHome && !t.atFacade) t.lost ??= 'restored Home';
     }
+    this.#loseRefused('restored Home', otherPairing);
     this.known.home.clear();
     for (const device of b.known) this.known.home.add(device);
     for (const device of this.removedDevices) {
@@ -1077,6 +1132,7 @@ export class World implements Names {
   }
 
   #loseFacade(): void {
+    this.#loseRefused('lost Facade', true);
     for (const t of this.truth.values()) {
       if (!t.atHome) t.lost ??= 'lost Facade';
       t.atFacade = false;

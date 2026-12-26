@@ -1,6 +1,11 @@
 // Home imports everything the Facade has, in one transaction. See the Home-Facade API, 8.5 step 3, 9 and 10.1.
 import type { Cut, Id, Position } from '#altay/contract/ids.ts';
-import type { DeviceRecord, Keyring } from '#altay/contract/revision.ts';
+import type {
+  DeviceRecord,
+  Keyring,
+  RefusedEntry,
+  Revision,
+} from '#altay/contract/revision.ts';
 import type { AllPage } from '#altay/net/link-calls.ts';
 import { randomBytes, toBase32 } from '#altay/crypto/bytes.ts';
 import { openKeyring, sealKeyring } from '#altay/crypto/keyring.ts';
@@ -22,6 +27,11 @@ import {
   prepareImport,
 } from '../import.ts';
 import { appendEntries } from '../log.ts';
+import {
+  applyRefused,
+  type PreparedRefused,
+  prepareRefused,
+} from '../refuse.ts';
 import type { Store } from '../store.ts';
 import { addReadyKey, dropCollection } from './apply.ts';
 import { asidePages, dropAside, removedIds } from './aside.ts';
@@ -58,6 +68,7 @@ type Plan = {
   lostDevices: Id[];
   known: Map<Id, Known>;
   verdicts: Map<Position, Verdict>;
+  refused: PreparedRefused[];
   records: NewRecord[];
   differences: (Difference & { device: Id })[];
 };
@@ -117,7 +128,7 @@ export async function prepareTakeOver(
     ).map(([id]) => id);
   if (unrecoverable.length > 0) return { unrecoverable };
 
-  const verdicts = await verify(store, db, known);
+  const { verdicts, refused } = await verify(store, db, known, outline.refused);
   const records: NewRecord[] = [];
   const differences: Plan['differences'] = [];
   const knew = new Set(readExchange(db).noticed?.collections);
@@ -171,6 +182,7 @@ export async function prepareTakeOver(
     lostDevices,
     known,
     verdicts,
+    refused,
     records,
     differences,
   };
@@ -187,6 +199,8 @@ type Outline = {
   removedCollections: Id[];
   /** The seal keys that revisions of each collection need. */
   keys: Map<Id, Set<Id>>;
+  /** One that does not open is no reason to stop: it goes to the unreadable edits. */
+  refused: RefusedEntry[];
 };
 
 /** Everything on the pages except the content. */
@@ -196,9 +210,11 @@ function readOutline(db: Database): Outline {
     removedDevices: [],
     removedCollections: [],
     keys: new Map(),
+    refused: [],
   };
   for (const page of asidePages<AllPage>(db)) {
     outline.devices.push(...page.devices);
+    outline.refused.push(...page.refused);
     outline.removedDevices.push(...page.removed.devices);
     outline.removedCollections.push(...page.removed.collections);
     for (const { collection, key } of page.revisions) {
@@ -242,16 +258,27 @@ async function verify(
   store: Store,
   db: Database,
   known: ReadonlyMap<Id, Known>,
-): Promise<Map<Position, Verdict>> {
+  edits: readonly RefusedEntry[],
+): Promise<Pick<Plan, 'verdicts' | 'refused'>> {
+  const collections = new Set(edits.map((one) => one.revision.collection));
+  /** What a refused edit can say the same as. */
+  const alongside: Revision[] = [];
   const verdicts = new Map<Position, Verdict>();
   const keysOf = keysFrom((collection) => known.get(collection) ?? null);
   for (const { revisions } of asidePages<AllPage>(db)) {
     const arrivals = await prepareImport(store, db, revisions, keysOf);
     for (const { revision, ...verdict } of arrivals) {
       verdicts.set(revision.rev, verdict);
+      if (!collections.has(revision.collection)) continue;
+      const isSame = edits.some((one) =>
+        one.revision.object === revision.object ||
+        one.revision.uidTag !== null && one.revision.uidTag === revision.uidTag
+      );
+      if (isSame) alongside.push(revision);
     }
   }
-  return verdicts;
+  const refused = await prepareRefused(store, db, edits, alongside, keysOf);
+  return { verdicts, refused };
 }
 
 function applyPlan(
@@ -276,6 +303,7 @@ function applyPlan(
     applyImport(store, db, arrivals, now);
   }
   dropAside(db);
+  applyRefused(db, plan.refused, now);
   for (const one of plan.differences) {
     run(
       db,

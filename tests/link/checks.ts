@@ -301,6 +301,27 @@ function checkAcknowledged(w: World): void {
   }
 }
 
+/** Amendment 14: every edit that was kept is on Home, for the web pages. */
+function checkRefused(w: World): void {
+  const { refused, quarantined, removedCollections } = w.home.picture;
+  for (const { rev, id, invalid, lost } of w.refused.values()) {
+    if (lost !== null) w.count(`refused edit lost: ${lost}`);
+    else if (removedCollections.has(id)) {
+      w.count('refused edit in a removed collection');
+      if (refused.has(rev)) w.fail('8-removed', `${rev} is still there`);
+    } else if (invalid && quarantined.has(rev)) {
+      w.count('refused edit that failed verification');
+    } else if (refused.has(rev) && !invalid) w.count('refused edit kept');
+    else w.fail('8-refused', `${rev} is not at Home, or not as it should`);
+  }
+  if (w.paired && w.facade.picture.refused.size > 0) {
+    w.fail('8-confirmed', 'the Facade keeps what Home has');
+  }
+  for (const { rev } of w.refused.values()) {
+    if (w.truth.has(rev)) w.fail('8-version', `${rev} became a version`);
+  }
+}
+
 const isYoung = (w: World, t: Truth) => w.clock - t.written < KEEP - 2 * DAY;
 
 /** An acknowledged deletion that no later edit replaced on purpose. */
@@ -374,6 +395,7 @@ function checkAccess(w: World): void {
 export function checkSettled(w: World): void {
   if (w.paired) checkSameState(w);
   checkAcknowledged(w);
+  checkRefused(w);
   checkPhones(w);
   checkAccess(w);
   for (const device of w.removedDevices) {

@@ -4,6 +4,7 @@ import type { Id, Position } from '#altay/contract/ids.ts';
 import type { DeviceRecord, Revision } from '#altay/contract/revision.ts';
 import type { AllPage } from '#altay/net/link-calls.ts';
 import { type Database, row, rows, run } from '../database.ts';
+import { unconfirmedRefused } from '../refused.ts';
 import { loadRevision } from '../revisions.ts';
 import { Budget, type PageLimits } from './limits.ts';
 
@@ -81,20 +82,27 @@ export function removedIds(db: Database, kind: 'device' | 'collection'): Id[] {
   ).map(({ id }) => id);
 }
 
-type Cursor = { kind: 'd'; device: Id } | { kind: 'r'; id: number };
+type Cursor =
+  | { kind: 'd'; device: Id }
+  | { kind: 'r'; id: number }
+  /** Refused edits, by their place in the log. */
+  | { kind: 'e'; seq: number };
 
 export function parseCursor(text: string | null): Cursor {
   if (text === null) return { kind: 'd', device: '' };
-  const [, kind, rest] = /^([dr])\.([a-z0-9]{1,26})$/.exec(text) ?? [];
+  const [, kind, rest] = /^([der])\.([a-z0-9]{1,26})$/.exec(text) ?? [];
   if (kind === 'd') return { kind, device: rest };
-  const id = Number(rest);
-  if (kind !== 'r' || !Number.isSafeInteger(id)) {
+  const number = Number(rest);
+  if (kind === undefined || !Number.isSafeInteger(number)) {
     throw new TypeError('not a cursor');
   }
-  return { kind, id };
+  return kind === 'r' ? { kind, id: number } : { kind: 'e', seq: number };
 }
 
-/** First the removals and devices, then every revision the Facade has, also those that only its log keeps. */
+/**
+ * First the removals and devices, then every revision the Facade has, also those that only its log keeps, and
+ * last the refused edits that Home has not confirmed.
+ */
 export function allPage(
   db: Database,
   cursor: string | null,
@@ -105,6 +113,7 @@ export function allPage(
     devices: [],
     removed: { devices: [], collections: [] },
     revisions: [],
+    refused: [],
     next: null,
   };
   const budget = new Budget(limits);
@@ -126,12 +135,20 @@ export function allPage(
       last = record.device;
     }
   }
-  let last = from.kind === 'r' ? from.id : 0;
-  const all = storedRevisions(db, ['held', 'removed'], last);
-  for (const { id, revision } of all) {
-    if (!budget.take(revision)) return { ...page, next: `r.${last}` };
-    page.revisions.push(revision);
-    last = id;
+  if (from.kind !== 'e') {
+    let last = from.kind === 'r' ? from.id : 0;
+    const all = storedRevisions(db, ['held', 'removed'], last);
+    for (const { id, revision } of all) {
+      if (!budget.take(revision)) return { ...page, next: `r.${last}` };
+      page.revisions.push(revision);
+      last = id;
+    }
+  }
+  let last = from.kind === 'e' ? from.seq : 0;
+  for (const { seq, entry } of unconfirmedRefused(db, last)) {
+    if (!budget.take(entry)) return { ...page, next: `e.${last}` };
+    page.refused.push(entry);
+    last = seq;
   }
   return page;
 }

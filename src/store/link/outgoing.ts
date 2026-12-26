@@ -4,6 +4,7 @@ import type { Entry, LogPage } from '#altay/contract/revision.ts';
 import { formatPosition } from '#altay/crypto/ids.ts';
 import { type Database, row, rows, run } from '../database.ts';
 import { contains } from '../log.ts';
+import { loadRefused } from '../refused.ts';
 import { loadRevision } from '../revisions.ts';
 import { seqOf } from './cuts.ts';
 import { Budget, type PageLimits } from './limits.ts';
@@ -38,6 +39,7 @@ function* logAfter(db: Database, seq: number): Generator<Entry> {
 
 function toEntry(db: Database, { seq, run, type, rev, data }: LogRow): Entry {
   const at = formatPosition(run, seq);
+  if (type === 'refused') return { at, ...loadRefused(db, at)! };
   if (rev === null) return { at, type, ...JSON.parse(data!) } as Entry;
   return { at, type: 'revision', revision: loadRevision(db, rev)! };
 }
