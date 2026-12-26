@@ -15,6 +15,7 @@ import {
   type PageResource,
   Ready,
   useApplication,
+  useGo,
   useResource,
   useTask,
 } from './support.tsx';
@@ -268,6 +269,7 @@ function pairingNotice(
 
 export function Pair() {
   const app = useApplication();
+  const go = useGo();
   const task = useTask();
   const notice = () => pairingNotice(task.state().problem);
   return (
@@ -298,8 +300,7 @@ export function Pair() {
                 body: { code: value('code').trim() },
               });
               app.announce(text.paired);
-              app.navigation.release();
-              app.navigation.open(address('server'));
+              go(address('server'));
             })}
         >
           <ol>
@@ -320,14 +321,14 @@ export function Pair() {
 
 export function Unpair() {
   const app = useApplication();
+  const go = useGo();
   const server = useResource((call) => call('GET /server'));
   const task = useTask();
   function remove(): void {
     void task.run(async () => {
       await app.call('DELETE /server');
       app.announce(text.removed);
-      app.navigation.release();
-      app.navigation.open(address('home'));
+      go(address('home'));
     });
   }
   return (

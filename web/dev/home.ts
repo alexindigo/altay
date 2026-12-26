@@ -258,7 +258,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         ...difference,
         now: rows(difference.person.id)
           .find(({ id }) => id === difference.collection.id)?.access ??
-          difference.now,
+          null,
       })),
     };
   }
@@ -287,6 +287,21 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     if (++home.failures >= 10) home.pausedUntil = now() + 5 * MINUTE;
     checkPause();
     throw refusal;
+  }
+
+  function checkSetup(code: string): void {
+    if (home.setupDone) {
+      throw new Refused('setup_done', 'Altay is set up already. Sign in.');
+    }
+    checkPause();
+    if (code === SETUP_CODE) return;
+    failed(
+      new Refused(
+        'bad_code',
+        'This is not the code from the log. Copy it again.',
+        { field: 'code' },
+      ),
+    );
   }
 
   const me = () => home.session ?? '';
@@ -362,19 +377,11 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       return null;
     },
     'POST /setup/code': ({ code }) => {
-      checkPause();
-      if (code !== SETUP_CODE) {
-        failed(
-          new Refused(
-            'bad_code',
-            'This is not the code from the log. Copy it again.',
-            { field: 'code' },
-          ),
-        );
-      }
+      checkSetup(code);
       return null;
     },
-    'POST /setup': ({ person, calendar }) => {
+    'POST /setup': ({ code, person, calendar }) => {
+      checkSetup(code);
       need(calendar.name, 'name');
       const admin = addPerson(person, 'admin');
       addCollection({ ...calendar, owner: admin.id, contents: 'events' });
@@ -630,7 +637,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
           'The public server did not answer. Check that it runs and that its link port is open.',
         ],
       };
-      if (refusals[code]) throw new Refused(...refusals[code]);
+      if (Object.hasOwn(refusals, code)) throw new Refused(...refusals[code]);
       if (code.length < 20) {
         throw new Refused(
           'bad_pairing_code',

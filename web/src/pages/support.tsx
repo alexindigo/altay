@@ -90,6 +90,22 @@ const text = {
   again: 'Try again',
 };
 
+/**
+ * To another page when something is finished. Not when the person has left meanwhile: then they stay where they are.
+ */
+export function useGo(): (hash: string) => void {
+  const { navigation } = useApplication();
+  let here = true;
+  onCleanup(() => {
+    here = false;
+  });
+  return (hash) => {
+    if (!here) return;
+    navigation.release();
+    navigation.open(hash);
+  };
+}
+
 /** Reads something again. */
 export function Retry(props: { of: { load(): Promise<void> } }) {
   return <Button onPress={() => void props.of.load()}>{text.again}</Button>;

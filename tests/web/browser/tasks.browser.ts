@@ -404,6 +404,62 @@ Deno.test('tasks', async (t) => {
       await page.title('Family weekends');
     });
 
+    await task('Back and signing out are asked about too', {
+      hash: '#/calendars',
+    }, async (page) => {
+      await page.click('Manage Family weekends');
+      await page.title('Family weekends');
+      await page.fill('Name', 'Changed');
+      const kept = `document.querySelector('[name=name]').value === 'Changed'`;
+      for (let times = 0; times < 2; times++) {
+        await page.back();
+        await page.sees('Discard your changes?');
+        await page.click('Stay here');
+        await page.waitFor(`location.hash === '#/calendars/weekends'`);
+        assertEquals(await page.evaluate(kept), true);
+      }
+      await page.evaluate(
+        `location.hash = '#/devices'; location.hash = '#/people'`,
+      );
+      await page.sees('Discard your changes?');
+      await page.click('Stay here');
+      assertEquals(await page.evaluate(kept), true);
+      await page.click('Account of Mara Vale');
+      await page.click('Sign out');
+      await page.sees('Discard your changes?');
+      await page.click('Stay here');
+      assertEquals(await page.evaluate(kept), true);
+      await page.answerNext(500, { error: 'internal', message: 'Not now.' });
+      await page.click('Account of Mara Vale');
+      await page.click('Sign out');
+      await page.click('Discard');
+      await page.sees('Not now.');
+      assertEquals(await page.evaluate(kept), true);
+      // The first of the two moves was a step of its own, so Back leads there.
+      await page.back();
+      await page.sees('Discard your changes?');
+      await page.click('Discard');
+      await page.title('Devices');
+    });
+
+    await task('who has left is not taken along', {
+      scenario: 'local',
+      hash: '#/server/pair',
+    }, async (page) => {
+      await page.fill('Pairing code', 'x'.repeat(200));
+      await page.hold();
+      await page.click('Pair server');
+      await page.click('People');
+      await page.click('Discard');
+      await page.title('People');
+      await page.release();
+      await page.waitFor(
+        `document.querySelector('[role=status].sr').textContent.includes('paired')`,
+      );
+      await page.title('People');
+      assertEquals(await page.evaluate('location.hash'), '#/people');
+    });
+
     await task('choose a version in a conflict', {
       scenario: 'attention',
     }, async (page) => {

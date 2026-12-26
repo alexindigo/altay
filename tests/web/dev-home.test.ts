@@ -100,3 +100,47 @@ Deno.test('one refused edit can be deleted, and nothing else', () => {
     Refused,
   );
 });
+
+Deno.test('the setup needs its code, and works once', () => {
+  const { call, home } = start('setup');
+  const setup = (code: string, username: string) => ({
+    code,
+    person: { name: 'Ada', username, password: 'x' },
+    calendar: { name: 'Family', color: '#226cd3' },
+  });
+  assertThrows(
+    () => call('POST /setup', setup('wrong', 'ada')),
+    Refused,
+    'code',
+  );
+  assertEquals(home.people, []);
+  call('POST /setup', setup(SETUP_CODE, 'ada'));
+  call('DELETE /session');
+  const again = () => call('POST /setup', setup(SETUP_CODE, 'eve'));
+  assertThrows(again, Refused, 'already');
+  assertThrows(
+    () => call('POST /setup/code', { code: SETUP_CODE }),
+    Refused,
+    'already',
+  );
+  assertEquals(home.people.length, 1);
+});
+
+Deno.test('any word can be a wrong pairing code', () => {
+  const { call } = start('local');
+  for (const code of ['constructor', 'toString', '__proto__']) {
+    assertThrows(() => call('POST /server', { code }), Refused, 'whole');
+  }
+});
+
+Deno.test('the review shows access that was taken away since', () => {
+  const { call } = start('restored');
+  call('DELETE /collections/weekends/shares/jun');
+  const { differences } = call('GET /recovery') as {
+    differences: { person: { id: string }; now: string | null }[];
+  };
+  assertEquals(
+    differences.find(({ person }) => person.id === 'jun')?.now,
+    null,
+  );
+});

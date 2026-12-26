@@ -279,7 +279,9 @@ export class Page {
   async waitFor(expression: string, what = expression): Promise<void> {
     const end = Date.now() + WAIT;
     while (Date.now() < end) {
-      const value = await this.evaluate(`!!(${expression})`).catch((error) => {
+      const value = await this.evaluate(
+        `(async () => !!(await (${expression})))()`,
+      ).catch((error) => {
         if (error.message.startsWith('Chromium')) throw error;
         return false;
       });

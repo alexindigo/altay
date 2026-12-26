@@ -19,6 +19,7 @@ import { MemberCalendars, MemberDevices } from './member.tsx';
 import {
   Ready,
   useApplication,
+  useGo,
   useMyId,
   useResource,
   useTask,
@@ -158,6 +159,7 @@ export function People() {
 
 export function AddPerson() {
   const app = useApplication();
+  const go = useGo();
   const task = useTask();
   return (
     <>
@@ -178,8 +180,7 @@ export function AddPerson() {
                 },
               });
               app.announce(text.added(made.name));
-              app.navigation.release();
-              app.navigation.open(address('person', made.id));
+              go(address('person', made.id));
             })}
         >
           <Fields>
@@ -305,6 +306,7 @@ export function PersonPage(props: { id: string }) {
 
 export function RemovePersonPage(props: { id: string }) {
   const app = useApplication();
+  const go = useGo();
   const person = useResource((call) =>
     call('GET /people/:person', { path: [props.id] })
   );
@@ -319,8 +321,7 @@ export function RemovePersonPage(props: { id: string }) {
         body: { handOver: handOverOf(values) },
       });
       app.announce(text.removed(name));
-      app.navigation.release();
-      app.navigation.open(address('people'));
+      go(address('people'));
     });
   }
   return (

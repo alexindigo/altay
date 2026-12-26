@@ -35,6 +35,7 @@ export const Unsaved = createContext<(form: object, unsaved: boolean) => void>(
 );
 
 function problemOfControl(control: Control): string | null {
+  if (!control.willValidate) return null;
   const blank = control.required && !control.value.trim() &&
     control.type !== 'password' && !control.validity.badInput;
   if (control.checkValidity() && !blank) return null;

@@ -22,6 +22,7 @@ import {
   type Application,
   Ready,
   useApplication,
+  useGo,
   useResource,
   useTask,
 } from './support.tsx';
@@ -158,6 +159,7 @@ function PendingRemovals(props: { removals: Removal[] }) {
 
 export function AddDevice(props: { person: string }) {
   const app = useApplication();
+  const go = useGo();
   const people = useResource((call) => call('GET /people'));
   const devices = useResource((call) => call('GET /devices'));
   const task = useTask();
@@ -189,8 +191,7 @@ export function AddDevice(props: { person: string }) {
         // Home forgets it by itself soon.
       });
     }
-    app.navigation.release();
-    app.navigation.open(address('devices'));
+    go(address('devices'));
   }
 
   /** The browser can bring back a page as it was: not with a password on it. */
@@ -200,6 +201,7 @@ export function AddDevice(props: { person: string }) {
   addEventListener('pageshow', returned);
   onCleanup(() => {
     left = true;
+    app.navigation.release();
     removeEventListener('pageshow', returned);
   });
 
@@ -368,6 +370,7 @@ export function DevicePage(props: { id: string }) {
 
 export function RemoveDevice(props: { id: string }) {
   const app = useApplication();
+  const go = useGo();
   const device = useResource((call) =>
     call('GET /devices/:device', { path: [props.id] })
   );
@@ -376,7 +379,7 @@ export function RemoveDevice(props: { id: string }) {
     void task.run(async () => {
       await app.call('DELETE /devices/:device', { path: [props.id] });
       app.announce(text.removed(name));
-      app.navigation.open(address('devices'));
+      go(address('devices'));
     });
   }
   return (

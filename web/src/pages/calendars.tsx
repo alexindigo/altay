@@ -29,6 +29,7 @@ import {
   Ready,
   Retry,
   useApplication,
+  useGo,
   useResource,
   useTask,
 } from './support.tsx';
@@ -158,6 +159,7 @@ export function Calendars() {
 
 export function CreateCollection(props: { book: boolean }) {
   const app = useApplication();
+  const go = useGo();
   const people = useResource((call) => call('GET /people'));
   const task = useTask();
   const noun = () => collectionNoun(props.book ? 'contacts' : 'events');
@@ -190,8 +192,7 @@ export function CreateCollection(props: { book: boolean }) {
                     },
                   });
                   app.announce(text.created(made.name));
-                  app.navigation.release();
-                  app.navigation.open(address('calendar', made.id));
+                  go(address('calendar', made.id));
                 })}
             >
               <CollectionFields color={props.book ? '#b96b16' : null} />
@@ -386,6 +387,7 @@ export function CollectionPage(props: { id: string }) {
 
 export function RemoveCollection(props: { id: string }) {
   const app = useApplication();
+  const go = useGo();
   const collection = useResource((call) =>
     call('GET /collections/:id', { path: [props.id] })
   );
@@ -394,8 +396,7 @@ export function RemoveCollection(props: { id: string }) {
     void task.run(async () => {
       await app.call('DELETE /collections/:id', { path: [props.id] });
       app.announce(text.removed(name));
-      app.navigation.release();
-      app.navigation.open(address('calendars'));
+      go(address('calendars'));
     });
   }
   return (

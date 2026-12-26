@@ -43,6 +43,7 @@ import {
   keepFocus,
   Ready,
   useApplication,
+  useGo,
   useResource,
   useTask,
 } from './support.tsx';
@@ -492,6 +493,7 @@ export function ConflictPage(props: { id: string }) {
 /** An edit that an app made on an old copy: what is there now, and what it wanted. */
 export function RefusedPage(props: { id: string }) {
   const app = useApplication();
+  const go = useGo();
   const item = useResource((call) =>
     call('GET /items/:item', { path: [props.id] })
   );
@@ -512,7 +514,7 @@ export function RefusedPage(props: { id: string }) {
     setDeleting(null);
     app.announce(text.removeDone);
     if (others) keepFocus();
-    else app.navigation.open(address('conflicts'));
+    else go(address('conflicts'));
   }
 
   return (
@@ -803,6 +805,7 @@ export function History(props: { id: string }) {
 
 export function Unreadable(props: { id: string }) {
   const app = useApplication();
+  const go = useGo();
   const edit = useResource((call) =>
     call('GET /unreadable/:edit', { path: [props.id] })
   );
@@ -811,7 +814,7 @@ export function Unreadable(props: { id: string }) {
     void task.run(async () => {
       await app.call('POST /unreadable/:edit/checked', { path: [props.id] });
       app.announce(text.checkedDone);
-      app.navigation.open(address('conflicts'));
+      go(address('conflicts'));
     });
   }
   return (
