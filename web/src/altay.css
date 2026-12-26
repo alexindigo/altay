@@ -941,6 +941,12 @@ code,
   }
 }
 /* What the running pages need in addition */
+/* A title or a place is longer than a time. */
+.hour.text {
+  font-size: var(--h2);
+  line-height: 1.3;
+  letter-spacing: -.02em;
+}
 /* A long name gives way, not the tabs. The label of the menu has all of it. */
 .account .name {
   max-width: 14ch;

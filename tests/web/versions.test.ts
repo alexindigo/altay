@@ -22,6 +22,9 @@ const four = version('b', 'competing', '16:00', {
 const deleted: Version = { ...five, state: 'shown', content: null };
 const old = version('c', 'replaced', '15:00');
 
+const wordsOf = (versions: Version[], by: typeof formats) =>
+  headlines(versions, by).map(({ words }) => words);
+
 Deno.test('the shown version and its competitors', () => {
   const both = item([four, five, old]);
   assertEquals(shownVersion(both)?.id, 'a');
@@ -44,15 +47,15 @@ Deno.test('a title is always there', () => {
 });
 
 Deno.test('the large words are what tells the versions apart', () => {
-  assertEquals(headlines([five, four], formats), ['5:00 PM', '4:00 PM']);
+  assertEquals(wordsOf([five, four], formats), ['5:00 PM', '4:00 PM']);
   const other = version('d', 'competing', '16:00');
   other.content!.start!.date = '2026-12-28';
-  assertEquals(headlines([five, other], formats), [
+  assertEquals(wordsOf([five, other], formats), [
     'Dec 27, 5:00 PM',
     'Dec 28, 4:00 PM',
   ]);
   assertEquals(
-    headlines([deleted, five], formats)[0],
+    wordsOf([deleted, five], formats)[0],
     'Deleted',
   );
   const contact: ItemContent = {
@@ -62,16 +65,25 @@ Deno.test('the large words are what tells the versions apart', () => {
     place: null,
     details: [],
   };
-  assertEquals(headlines([{ ...five, content: contact }], formats), ['Ada']);
+  assertEquals(wordsOf([{ ...five, content: contact }], formats), ['Ada']);
   const day = {
     ...contact,
     start: { date: '2026-12-27', time: null, zone: null },
   };
-  assertEquals(headlines([{ ...five, content: day }], formats), ['Dec 27']);
+  assertEquals(wordsOf([{ ...five, content: day }], formats), ['Dec 27']);
 });
 
 Deno.test('how long and where', () => {
-  assertEquals(summary(five.content), '3 hours / Hall');
+  const time = { lead: 'time', when: '5:00 PM' } as const;
+  assertEquals(summary(five.content, time), '3 hours / Hall');
+  assertEquals(
+    summary(five.content, { ...time, lead: 'place' }),
+    '5:00 PM / 3 hours',
+  );
+  assertEquals(
+    summary(five.content, { ...time, lead: 'title' }),
+    '5:00 PM / 3 hours / Hall',
+  );
   const content = five.content!;
   assertEquals(lengthOf({ ...content, end: null }), null);
   assertEquals(
@@ -125,7 +137,7 @@ Deno.test('another year and another time zone of the end are seen', () => {
   const next = structuredClone(four);
   next.content.start!.date = '2027-12-27';
   next.content.end!.date = '2027-12-27';
-  assertEquals(headlines([five, next], formats), [
+  assertEquals(wordsOf([five, next], formats), [
     'Dec 27, 2026, 5:00 PM',
     'Dec 27, 2027, 4:00 PM',
   ]);
@@ -137,4 +149,67 @@ Deno.test('another year and another time zone of the end are seen', () => {
     [{ label: 'Ends', value: 'Dec 27, 8:00 PM (America/Los_Angeles)' }],
     [{ label: 'Ends', value: 'Dec 27, 8:00 PM (America/Denver)' }],
   ]);
+});
+
+/** Another version at the same time. */
+function same(change: Partial<ItemContent>): Version {
+  const { content, ...rest } = version('s', 'competing', '17:00');
+  return { ...rest, content: { ...content, ...change } } as Version;
+}
+
+Deno.test('what differs comes first: the time, else the title, else the place', () => {
+  const leads = (other: Version) =>
+    headlines([five, other], formats).map(({ lead, words, name }) => [
+      lead,
+      words,
+      name,
+    ]);
+  assertEquals(leads(same({ title: 'Concert' })), [
+    ['title', 'Rehearsal', '"Rehearsal"'],
+    ['title', 'Concert', '"Concert"'],
+  ]);
+  assertEquals(leads(same({ place: null })), [
+    ['place', 'Hall', '"Hall"'],
+    ['place', 'No place', null],
+  ]);
+  assertEquals(leads(same({ title: ' ', place: 'Park' }))[1], [
+    'title',
+    'No title',
+    null,
+  ]);
+  const both = structuredClone(four);
+  both.content.title = 'Concert';
+  assertEquals(leads(both), [
+    ['time', '5:00 PM', '5:00 PM'],
+    ['time', '4:00 PM', '4:00 PM'],
+  ]);
+});
+
+Deno.test('a name is only used when it tells the version apart and is short', () => {
+  const names = (...versions: Version[]) =>
+    headlines(versions, formats).map(({ name }) => name);
+  assertEquals(
+    names(five, same({ details: [{ name: 'notes', value: 'x' }] })),
+    [
+      null,
+      null,
+    ],
+  );
+  assertEquals(names(five, same({}), four), [null, null, '4:00 PM']);
+  assertEquals(names(five, same({ title: 'long '.repeat(20) })), [
+    '"Rehearsal"',
+    null,
+  ]);
+});
+
+Deno.test('a version without a date among others says so', () => {
+  assertEquals(wordsOf([five, same({ start: null, end: null })], formats), [
+    'Dec 27, 5:00 PM',
+    'No date',
+  ]);
+});
+
+Deno.test('what is the headline is not repeated below it', () => {
+  const other = same({ title: 'Concert', place: 'Park' });
+  assertEquals(differences([five, other], formats), [[], []]);
 });

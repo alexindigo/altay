@@ -230,6 +230,21 @@ function withLate(item: StoredItem): StoredItem {
   return { ...item, versions: item.versions.toSpliced(at, 0, late()) };
 }
 
+/** Versions at one time that differ in something else. */
+function alike(id: string, change: Partial<ItemContent>): StoredItem {
+  const [shown, other] = concert(true).versions;
+  const content = { ...rehearsal('17:00', '18:00'), ...change };
+  return {
+    ...concert(true),
+    id,
+    versions: [shown, { ...other, content } as Version, {
+      ...late(),
+      id: `${id}-late`,
+      content,
+    } as Version],
+  };
+}
+
 const deletedConcert = (): StoredItem => {
   const [shown, , first] = concert(false).versions;
   return {
@@ -491,6 +506,13 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     },
     items: [withLate(concert(true))],
     unreadable: [unreadable()],
+  }),
+  alike: () => ({
+    items: [
+      alike('titles', { title: 'Winter concert' }),
+      alike('places', { place: 'Town hall' }),
+      alike('notes', { details: [] }),
+    ],
   }),
   'edit-to-deleted': () => ({ items: [deletedConcert()] }),
   local: localOnly,

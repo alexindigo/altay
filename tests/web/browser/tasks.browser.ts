@@ -534,11 +534,48 @@ Deno.test('tasks', async (t) => {
       await page.click('Restore 4:30 PM');
       await page.sees('Restore 4:30 PM?');
       await page.click('Restore');
-      await page.sees('There is no such edit any more');
+      await page.title('Edit restored');
+      assertEquals(await page.focused(), 'Edit restored');
+      await page.sees('The edit was restored');
+      await page.sees('Everyone gets 4:30 PM on their next sync.');
+      assertEquals(await page.has('There is no such edit any more'), false);
+      await page.click('View event');
+      await page.title('Event history');
+      assertEquals(
+        await page.evaluate(
+          `document.querySelector('.row strong').textContent`,
+        ),
+        '4:30 PM / Cedar Hall / 1 hour',
+      );
       await page.click('Conflicts');
       await page.title('Conflicts and history');
       assertEquals(await page.has('Edit not applied'), false);
       assertEquals(await page.has('Two versions'), false);
+    });
+
+    await task('versions at one time are told apart by what differs', {
+      scenario: 'alike',
+      hash: '#/refused/titles',
+    }, async (page) => {
+      await page.sees('"Winter concert rehearsal" stays.');
+      await page.click('Delete edit "Winter concert"');
+      await page.sees('Delete the edit "Winter concert"?');
+      await page.click('Cancel');
+      await page.click('Restore "Winter concert"');
+      await page.sees('Restore "Winter concert"?');
+      await page.click('Restore');
+      await page.sees('Everyone gets "Winter concert" on their next sync.');
+      await page.evaluate(`location.hash = '#/conflicts/places'`);
+      await page.title('One conflict');
+      await page.sees('Altay shows "Cedar Hall" because Home recorded');
+      await page.sees('delete "Town hall" on June 24, 2027');
+      await page.click('Keep "Cedar Hall"');
+      await page.sees('Everyone gets "Cedar Hall" on their next sync.');
+      await page.evaluate(`location.hash = '#/refused/notes'`);
+      await page.title('Edit not applied');
+      await page.sees('the version shown now stays.');
+      await page.click('Restore this version');
+      await page.sees('Restore this version?');
     });
 
     await task('an edit brings a deleted event back', {
@@ -554,7 +591,7 @@ Deno.test('tasks', async (t) => {
       await page.title('Edit not applied');
       await page.click('Restore 4:30 PM');
       await page.click('Restore');
-      await page.click('View history');
+      await page.click('View event');
       await page.sees('Shown now');
     });
 
