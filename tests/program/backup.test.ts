@@ -3,7 +3,7 @@ import { backUp, restore } from '#altay/program/backup.ts';
 import { databaseIn } from '#altay/program/data-folder.ts';
 import { localTime } from '#altay/program/log.ts';
 import { StartError } from '#altay/program/start-error.ts';
-import { row, rows } from '#altay/store/database.ts';
+import { openWriter, row, rows, run } from '#altay/store/database.ts';
 import { Store } from '#altay/store/store.ts';
 import type { Browser } from '../admin/web.ts';
 import { browserAt, PASSWORD, setUp } from './household.ts';
@@ -230,4 +230,136 @@ Deno.test('a damaged database does not stop a restore, and is kept', async () =>
   assertEquals(Deno.readTextFileSync(old), 'broken');
   assertEquals(Deno.readTextFileSync(`${old}-wal`), 'broken too');
   await folder.run(() => Promise.resolve());
+});
+
+/** Fails unless it is a whole backup. */
+function tryToOpen(folder: HomeFolder, file: string): void {
+  const data = `${folder.dir}/opened`;
+  restore(data, file);
+  Deno.removeSync(data, { recursive: true });
+}
+
+Deno.test('two backups to one file: one is whole, and the other says that it is there', async () => {
+  await using folder = new HomeFolder();
+  await folder.addPerson();
+  const file = `${folder.dir}/backup.sqlite`;
+  for (let i = 0; i < 5; i++) {
+    const both = await Promise.allSettled([
+      backUp(folder.data, file),
+      backUp(folder.data, file),
+    ]);
+    const failed = both.flatMap((one) =>
+      one.status === 'rejected' ? [(one.reason as StartError).event] : []
+    );
+    assertEquals(failed, ['file-exists']);
+    tryToOpen(folder, file);
+    assert(!filesIn(folder.dir).some((name) => name.includes('unfinished')));
+    Deno.removeSync(file);
+  }
+});
+
+Deno.test('a backup is one file, without anything beside it', async () => {
+  await using folder = new HomeFolder();
+  await folder.addPerson();
+  const file = `${folder.dir}/backup.sqlite`;
+  await backUp(folder.data, file);
+  const beside = [...Deno.readDirSync(folder.dir)].map(({ name }) => name)
+    .filter((name) => name.startsWith('backup'));
+  assertEquals(beside, ['backup.sqlite']);
+  // Bytes 18 and 19: it does not expect a write-ahead log.
+  assertEquals([...Deno.readFileSync(file).subarray(18, 20)], [1, 1]);
+});
+
+Deno.test('a backup cannot take a name that Altay uses itself', async () => {
+  await using folder = new HomeFolder();
+  await folder.addPerson();
+  for (const end of ['-reserve', '-wal', '-shm', '-journal', '-restoring']) {
+    const file = databaseIn(folder.data) + end;
+    assertEquals(
+      await laterEventOf(() => backUp(folder.data, file)),
+      'own-name',
+    );
+  }
+  // Also by another way to the same folder.
+  Deno.symlinkSync(folder.data, `${folder.dir}/link`);
+  assertEquals(
+    await laterEventOf(() =>
+      backUp(folder.data, `${folder.dir}/link/altay.sqlite-reserve`)
+    ),
+    'own-name',
+  );
+});
+
+Deno.test('what an interrupted restore has left is not deleted when it is given', async () => {
+  await using folder = new HomeFolder();
+  await folder.addPerson();
+  const left = `${databaseIn(folder.data)}-restoring`;
+  const file = `${folder.dir}/backup.sqlite`;
+  await backUp(folder.data, file);
+  Deno.renameSync(file, left);
+  assertEquals(eventOf(() => restore(folder.data, left)), 'own-name');
+  assert(Deno.statSync(left).size > 0);
+});
+
+Deno.test('every restore keeps what it replaces, also in the same second', async () => {
+  await using folder = new HomeFolder();
+  const [one] = await twoPhones(folder);
+  const file = `${folder.dir}/backup.sqlite`;
+  await backUp(folder.data, file);
+  await folder.run(async (home) => {
+    await one.save(home, 'a.ics', event('a', 'After'));
+  });
+  const kept = [1, 2, 3].map(() => restore(folder.data, file, MADE)!);
+  assertEquals(new Set(kept).size, 3);
+  // The first one has what was there before any of them.
+  restore(folder.data, kept[0], MADE);
+  await folder.run(async (home) => {
+    one.items.clear();
+    await one.refresh(home);
+    assertEquals(one.titles(), { 'a.ics': 'After' });
+  });
+});
+
+Deno.test('a file of somebody else with the name for the old data stays as it is', async () => {
+  await using folder = new HomeFolder();
+  await folder.addPerson();
+  const file = `${folder.dir}/backup.sqlite`;
+  await backUp(folder.data, file);
+  const time = localTime(new Date(MADE)).slice(0, 19).replace(/\D/g, '');
+  const mine = `${folder.data}/before-restore-${time}.sqlite-wal`;
+  Deno.writeTextFileSync(mine, 'mine');
+  const old = restore(folder.data, file, MADE)!;
+  assertEquals(Deno.readTextFileSync(mine), 'mine');
+  assertEquals(old, `${folder.data}/before-restore-${time}-2.sqlite`);
+});
+
+Deno.test('old data that cannot be put in order for lack of space stops the restore', async () => {
+  await using folder = new HomeFolder();
+  const [one] = await twoPhones(folder);
+  const file = `${folder.dir}/backup.sqlite`;
+  await backUp(folder.data, file);
+  await folder.run(async (home) => {
+    await one.save(home, 'a.ics', event('a', 'Only in the log'));
+    // As after a crash: the latest change is only in the write-ahead log.
+    for (const end of ['', '-wal']) {
+      Deno.copyFileSync(databaseIn(folder.data) + end, `${folder.dir}/x${end}`);
+    }
+  });
+  for (const end of ['', '-wal']) {
+    Deno.copyFileSync(`${folder.dir}/x${end}`, databaseIn(folder.data) + end);
+  }
+  // Somebody reads it, so the log cannot be emptied, as on a full disk.
+  const reader = openWriter(databaseIn(folder.data));
+  run(reader, 'BEGIN');
+  row(reader, 'SELECT count(*) FROM node');
+  try {
+    assertEquals(eventOf(() => restore(folder.data, file)), 'data-in-use');
+  } finally {
+    reader.close();
+  }
+  await folder.run(async (home) => {
+    one.items.clear();
+    await one.refresh(home);
+    assertEquals(one.titles(), { 'a.ics': 'Only in the log' });
+  });
 });

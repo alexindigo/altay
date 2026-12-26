@@ -18,7 +18,7 @@ function restoreCommand({ data }: Settings, file: string): string {
   const kept = old === null
     ? ''
     : `\nThe data from before is kept as ${old}. Remove it when you do not need it any more.`;
-  return `The backup is in place.${kept}
+  return `The backup is in place, in the folder ${data}.${kept}
 Start Altay, then check the devices and who can see what: changes from after the backup are not in it.`;
 }
 
@@ -52,10 +52,12 @@ export function runUnpair(isCertain: boolean): Promise<number> {
 To do it, stop Altay and use: altay unpair --yes`,
       );
     }
-    forgetHome(data);
-    return Promise.resolve(
-      'Everything is removed. Start Altay for a new pairing code.',
-    );
+    const kept = forgetHome(data);
+    const done = kept === null
+      ? 'Everything is removed.'
+      : `This data could not be read, so it was not removed: perhaps it is not from a Facade. It is kept as ${kept}.
+Remove it yourself when you are sure that nobody needs it.`;
+    return Promise.resolve(`${done}\nStart Altay for a new pairing code.`);
   });
 }
 

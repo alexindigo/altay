@@ -1,9 +1,9 @@
 // Backup and restore of Home, as one file. A backup has the keys of the whole family in it.
 import { backup } from 'node:sqlite';
-import { dirname, join } from '@std/path';
+import { basename, dirname } from '@std/path';
 import {
-  createFile,
   type Database,
+  isDamaged,
   isFull,
   migrate,
   openReader,
@@ -13,12 +13,24 @@ import {
 } from '#altay/store/database.ts';
 import { markRestored } from '#altay/store/admin/restores.ts';
 import { MIGRATIONS } from '#altay/store/schema.ts';
-import { exists, flush, removeDatabase, removeFile } from './database-files.ts';
+import {
+  claim,
+  exists,
+  flush,
+  nameBeside,
+  removeDatabase,
+  removeFile,
+} from './database-files.ts';
 import { databaseIn, DataFolder } from './data-folder.ts';
-import { localTime } from './log.ts';
 import { StartError } from './start-error.ts';
 
-/** Copies the database while Home may be running. The file appears only when it is complete. */
+/** The names in the data folder that Altay uses itself, and would write over or remove. */
+const OWN_NAMES = /^altay\.(sqlite.*|lock|toml)$/;
+
+/**
+ * Copies the database while Home may be running. The file appears only when it is complete and on disk, and never
+ * takes the place of another one, also not of a second backup at the same time.
+ */
 export async function backUp(
   data: string,
   file: string,
@@ -28,25 +40,66 @@ export async function backUp(
   if (!exists(database)) {
     throw new StartError('no-database', 'There is no Altay data to back up.');
   }
-  if (exists(file)) {
-    throw new StartError('file-exists', 'The backup file exists already.');
+  if (isIn(data, file) && OWN_NAMES.test(basename(file))) {
+    throw new StartError(
+      'own-name',
+      'Altay uses this name itself. Choose another one for the backup.',
+    );
   }
-  const unfinished = `${file}.unfinished`;
-  explained(() => {
-    removeFile(unfinished);
-    createFile(unfinished);
-  }, 'The backup file cannot be written there.');
+  if (exists(file)) throw fileExists();
+  const unfinished = `${file}.${crypto.randomUUID().slice(0, 8)}.unfinished`;
+  explained(
+    () => void claim(unfinished),
+    'The backup file cannot be written there.',
+  );
   try {
     await copy(database, unfinished);
     prepare(unfinished, now);
+    checkCopy(unfinished);
     flush(unfinished);
-    Deno.renameSync(unfinished, file);
+    publish(unfinished, file);
     flush(dirname(file));
   } catch (error) {
-    removeFile(unfinished);
-    if (!isFull(error)) throw error;
+    if (!isNoSpace(error)) throw error;
     throw new StartError('disk-full', 'There is not enough space.');
+  } finally {
+    removeDatabase(unfinished);
   }
+}
+
+function fileExists(): StartError {
+  return new StartError('file-exists', 'The backup file exists already.');
+}
+
+/** Gives the file its name, unless something has that name by now. */
+function publish(from: string, to: string): void {
+  try {
+    Deno.linkSync(from, to);
+    return;
+  } catch (error) {
+    if (error instanceof Deno.errors.AlreadyExists) throw fileExists();
+  }
+  // A memory stick may not know a second name for a file. Then the name is taken first, and only for a moment.
+  if (!claim(to)) throw fileExists();
+  try {
+    Deno.renameSync(from, to);
+  } catch (error) {
+    removeFile(to);
+    throw error;
+  }
+}
+
+function isIn(folder: string, file: string): boolean {
+  try {
+    return Deno.realPathSync(folder) === Deno.realPathSync(dirname(file));
+  } catch {
+    return false; // The folder of the file is not there.
+  }
+}
+
+function isNoSpace(error: unknown): boolean {
+  return isFull(error) ||
+    (error as { code?: unknown } | null)?.code === 'ENOSPC';
 }
 
 /** More pages than a database can have. */
@@ -70,12 +123,12 @@ function prepare(file: string, now: number): void {
   using copied = closing(openWriter(file));
   migrate(copied.db, MIGRATIONS, now);
   transaction(copied.db, () => markRestored(copied.db, now));
-  requireWhole(copied.db);
+  makeOneFile(copied.db);
 }
 
 /**
  * Replaces the data of a Home that is not running. Returns where the data from before is now, or `null` when
- * there was none. If this stops half-way, the old data is still in use.
+ * there was none. If this stops half-way or fails, the old data is still in use, with everything in it.
  */
 export function restore(
   data: string,
@@ -85,6 +138,12 @@ export function restore(
   using folder = DataFolder.open(data);
   const { database } = folder;
   const next = `${database}-restoring`;
+  if (isIn(data, file) && basename(file).startsWith(basename(next))) {
+    throw new StartError(
+      'own-name',
+      'This is what an interrupted restore has left. Give it another name first.',
+    );
+  }
   removeDatabase(next);
   try {
     explained(
@@ -93,12 +152,14 @@ export function restore(
     );
     check(next);
     markNext(next, now);
-    finishLog(next);
     flush(next);
-    const old = exists(database) ? putAside(database, data, now) : null;
+    const old = exists(database) ? keepOld(database, data, now) : null;
     Deno.renameSync(next, database);
     flush(data);
     return old;
+  } catch (error) {
+    if (!isNoSpace(error)) throw error;
+    throw new StartError('disk-full', 'There is not enough space.');
   } finally {
     removeDatabase(next);
   }
@@ -114,6 +175,13 @@ function markNext(file: string, now: number): void {
     'SELECT backup FROM restores',
   );
   transaction(db, () => markRestored(db, made?.backup ?? null));
+  makeOneFile(db);
+}
+
+/** As it is on the disk now, not as it was in memory. */
+function checkCopy(file: string): void {
+  using copied = closing(openReader(file));
+  requireWhole(copied.db);
 }
 
 /** Refuses what is not a whole backup of a Home that this Altay understands. */
@@ -129,7 +197,7 @@ function check(file: string): void {
       Math.max(...MIGRATIONS.map(({ id }) => id)),
     ) === undefined;
   } catch (error) {
-    if (error instanceof StartError) throw error;
+    if (error instanceof StartError || isNoSpace(error)) throw error;
     throw new StartError('no-backup', 'This file is not a backup of Altay.');
   }
   if (!known) {
@@ -161,16 +229,17 @@ function requireHome(db: Database): void {
  * Copies the present data before anything opens it: with a damaged database, SQLite may throw the write-ahead log
  * away. The database itself stays whole until the restored one takes its place.
  */
-function putAside(database: string, data: string, now: number): string {
-  const time = localTime(new Date(now)).slice(0, 19).replace(/\D/g, '');
-  const old = join(data, `before-restore-${time}.sqlite`);
+function keepOld(database: string, data: string, now: number): string {
+  const old = nameBeside(data, 'restore', now);
   try {
     copyFiles(database, old);
-  } catch {
+    flush(data);
+    emptyLog(database);
+  } catch (error) {
     removeDatabase(old);
+    if (error instanceof StartError) throw error;
     throw new StartError('disk-full', 'There is not enough space.');
   }
-  finishLog(database);
   // Only a damaged database still has these. They must not meet the restored one.
   for (const end of ['-wal', '-shm']) removeFile(database + end);
   return old;
@@ -180,21 +249,41 @@ function putAside(database: string, data: string, now: number): string {
 function copyFiles(from: string, to: string): void {
   for (const end of ['', '-wal']) {
     if (end !== '' && !exists(from + end)) continue;
-    createFile(to + end);
+    if (!claim(to + end)) throw new Error('the name is taken');
     Deno.copyFileSync(from + end, to + end);
     Deno.chmodSync(to + end, 0o600);
     flush(to + end);
   }
 }
 
-/** Closing the last connection puts the write-ahead log into the database. */
-function finishLog(database: string): void {
+/**
+ * Puts the write-ahead log into the old database, which can then lose it. Fails when that is not possible, unless the
+ * database is damaged: that may be the reason for the restore, and nothing more can be done with it.
+ */
+function emptyLog(database: string): void {
+  let isBusy: boolean;
   try {
     using opened = closing(openWriter(database));
-    row(opened.db, 'PRAGMA wal_checkpoint(TRUNCATE)');
-  } catch {
-    // It is damaged, which may be the reason for the restore.
+    const sql = 'PRAGMA wal_checkpoint(TRUNCATE)';
+    isBusy = row<{ busy: number }>(opened.db, sql)?.busy !== 0;
+  } catch (error) {
+    if (isDamaged(error)) return;
+    throw error;
   }
+  if (!isBusy) return;
+  throw new StartError(
+    'data-in-use',
+    'Another program is using the present data. Nothing was changed.',
+  );
+}
+
+/** Without a write-ahead log, so that the one file has everything. Throws if something stays outside of it. */
+function makeOneFile(db: Database): void {
+  const mode = row<{ journal_mode: string }>(
+    db,
+    'PRAGMA journal_mode = DELETE',
+  );
+  if (mode?.journal_mode !== 'delete') throw new Error('not one file');
 }
 
 function closing(db: Database): Disposable & { db: Database } {
