@@ -6,6 +6,7 @@ import { createServer } from 'node:https';
 import type { AddressInfo, Socket } from 'node:net';
 import { Readable } from 'node:stream';
 import type { Credential } from './certificate.ts';
+import { Connections } from './connections.ts';
 import { settled } from './settled.ts';
 
 export type PublicHandler = (
@@ -28,6 +29,8 @@ const REQUEST_MS = 5 * 60_000;
 const FINISH_MS = 5_000;
 /** For handlers whose connection was cut then, so they do not find their store closed. */
 const LAST_MS = 1_000;
+/** Phones and computers of a whole family can share one address, each with several connections. */
+export const CONNECTIONS_PER_ADDRESS = 100;
 
 /** `null` when the request does not say a usable host, or its target is not a path. */
 export function requestUrl(
@@ -125,11 +128,15 @@ export async function startPublicServer(options: {
   handler: PublicHandler;
   /** Told about failures of the handler. The app only gets a 500. */
   report?: (error: unknown) => void;
+  /** More connections from one address are refused. */
+  perAddress?: number;
   /** How long `close` lets running requests finish. */
   finishMs?: number;
 }): Promise<PublicServer> {
-  const { finishMs = FINISH_MS } = options;
+  const { perAddress = CONNECTIONS_PER_ADDRESS, finishMs = FINISH_MS } =
+    options;
   const sockets = new Set<Socket>();
+  const connections = new Connections<Socket>();
   const active = new Set<Promise<void>>();
   const closing = new AbortController();
 
@@ -170,8 +177,15 @@ export async function startPublicServer(options: {
     void work.finally(() => active.delete(work));
   });
   server.on('connection', (socket: Socket) => {
+    const address = socket.remoteAddress;
+    if (connections.count(address) >= perAddress) {
+      socket.destroy();
+      return;
+    }
+    connections.enter(socket, address);
     sockets.add(socket);
     socket.once('close', () => {
+      connections.leave(socket);
       sockets.delete(socket);
     });
   });

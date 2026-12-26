@@ -20,7 +20,12 @@ import {
   LinkClient,
 } from '#altay/net/link-client.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
-import { linkTarget, queryInput } from '#altay/net/link-server.ts';
+import {
+  linkTarget,
+  queryInput,
+  STRANGERS_PER_ADDRESS,
+} from '#altay/net/link-server.ts';
+import type { LinkPeer } from '#altay/net/pairing-code.ts';
 import {
   emptyState,
   FACADE,
@@ -30,6 +35,7 @@ import {
   RUN,
   withLink,
 } from './link-fixture.ts';
+import { happens } from './wait.ts';
 
 async function refused(work: Promise<unknown>): Promise<string> {
   const error = await assertRejects(() => work);
@@ -486,6 +492,68 @@ for (const ending of ['hello', 'unpair'] as const) {
     });
   });
 }
+
+/**
+ * Connects with a key that is not paired and stays silent. The server's own time for that is longer than
+ * `happens` waits, so only the limit can end it.
+ */
+async function silent(peer: LinkPeer) {
+  const socket = await connectPinned(
+    peer,
+    await createLinkCredential(),
+    AbortSignal.timeout(10_000),
+  );
+  const state = { open: true };
+  socket.on('error', () => {});
+  const ended = new Promise<void>((resolve) =>
+    socket.once('close', () => {
+      state.open = false;
+      resolve();
+    })
+  );
+  return { state, ended, close: () => socket.destroy() };
+}
+
+Deno.test('strangers who hold connections do not keep Home out', async () => {
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await withLink({
+    paired: true,
+    handlers: {
+      changes: async () => {
+        waiting.resolve();
+        await release.promise;
+        return { entries: [], through: null, head: null, ask: 0 };
+      },
+    },
+  }, async ({ client, peer }) => {
+    const home = client();
+    await home.hello(emptyState());
+    const call = home.call('changes', { after: null, wait: 30, rejected: [] });
+    await waiting.promise;
+    const strangers = [];
+    for (let i = 0; i < STRANGERS_PER_ADDRESS * 3; i++) {
+      strangers.push(await silent(peer));
+    }
+    // The oldest ones have to go.
+    await happens(
+      'the end of the oldest',
+      Promise.all(
+        strangers.slice(0, -STRANGERS_PER_ADDRESS).map(({ ended }) => ended),
+      ),
+    );
+    assertEquals(
+      strangers.filter(({ state }) => state.open).length,
+      STRANGERS_PER_ADDRESS,
+    );
+    // Home is older than all of them, but it is no stranger. And it can still connect.
+    await home.call('getTls', {});
+    release.resolve();
+    assertEquals((await call).ask, 0);
+    for (const one of strangers) one.close();
+    await Promise.all(strangers.map(({ ended }) => ended));
+  });
+});
 
 Deno.test('refusals keep their code, and unexpected failures say nothing', async () => {
   await withLink({

@@ -4,12 +4,12 @@
 // then the body. A client that is not the paired Home can reach `enroll` and nothing else.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
-import type { AddressInfo } from 'node:net';
-import type { Duplex } from 'node:stream';
+import type { AddressInfo, Socket } from 'node:net';
 import type { TLSSocket } from 'node:tls';
 import type { State } from '#altay/contract/revision.ts';
 import { BodyProblem, readJson } from './body.ts';
 import { type Credential, peerPin } from './certificate.ts';
+import { Connections } from './connections.ts';
 import {
   callFor,
   type CallName,
@@ -70,6 +70,12 @@ export type LinkServer = {
 };
 
 const HANDSHAKE_MS = 10_000;
+/**
+ * Connections that have not shown the key of the paired Home. When there are more, the oldest are cut,
+ * not the new one refused: so nobody can keep Home out by holding connections.
+ */
+export const STRANGERS_PER_ADDRESS = 8;
+export const MAX_STRANGERS = 32;
 const HEADERS_MS = 10_000;
 const REQUEST_MS = 5 * 60_000;
 const ENROLL_MS = 10_000;
@@ -89,6 +95,9 @@ export function queryInput(name: CallName, query: string | null): unknown {
     ? { cursor: new URLSearchParams(query ?? '').get('cursor') }
     : {};
 }
+
+const socketKey = ({ remoteAddress, remotePort }: Socket) =>
+  `${remoteAddress} ${remotePort}`;
 
 function toLinkError(error: unknown): LinkError {
   if (error instanceof LinkError) return error;
@@ -117,7 +126,9 @@ export async function startLinkServer(
 ): Promise<LinkServer> {
   const { pairing, handlers } = options;
   const sessions = new Sessions();
-  const sockets = new Set<Duplex>();
+  /** By address and port, which the TLS connection on top of a socket also has. */
+  const sockets = new Map<string, Socket>();
+  const strangers = new Connections<string>();
   const active = new Set<Promise<void>>();
   const closing = new AbortController();
 
@@ -260,9 +271,28 @@ export async function startLinkServer(
     active.add(work);
     void work.finally(() => active.delete(work));
   });
-  server.on('connection', (socket) => {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
+  server.on('connection', (socket: Socket) => {
+    const key = socketKey(socket);
+    const address = socket.remoteAddress;
+    sockets.set(key, socket);
+    strangers.enter(key, address);
+    socket.once('close', () => {
+      if (sockets.get(key) !== socket) return; // The port is already in use again.
+      sockets.delete(key);
+      strangers.leave(key);
+    });
+    const oldest = strangers.excess(address, {
+      perAddress: STRANGERS_PER_ADDRESS,
+      total: MAX_STRANGERS,
+    });
+    if (oldest !== undefined) {
+      strangers.leave(oldest);
+      sockets.get(oldest)?.destroy();
+    }
+  });
+  server.on('secureConnection', (socket) => {
+    const pin = peerPin(socket.getPeerCertificate()?.raw);
+    if (pin && pairing.isPeer(pin)) strangers.leave(socketKey(socket));
   });
   // A failed handshake is not our failure, and strangers must not fill a log.
   server.on('tlsClientError', (_error, socket) => socket.destroy());
@@ -286,7 +316,7 @@ export async function startLinkServer(
           server.close(() => resolve())
         );
         await Promise.all(active);
-        for (const socket of sockets) socket.destroy();
+        for (const socket of sockets.values()) socket.destroy();
         await stopped;
       })(),
   };

@@ -23,7 +23,7 @@ async function withServer(
     reports: unknown[],
   ) => Promise<void>,
   credential: typeof first | null = first,
-  options: { finishMs?: number } = {},
+  options: { finishMs?: number; perAddress?: number } = {},
 ) {
   const reports: unknown[] = [];
   const server = await startPublicServer({
@@ -365,6 +365,59 @@ for (const method of ['HEAD', 'DELETE']) {
     });
   });
 }
+
+Deno.test('one address cannot hold more connections than its share', async () => {
+  await withServer(
+    () => new Response('ok'),
+    async (server, get) => {
+      const open = () =>
+        Deno.connect({ hostname: '127.0.0.1', port: server.port });
+      const held = [await open(), await open(), await open()];
+      // Without the limit this would work, because the held ones are only silent.
+      await assertRejects(() => get('/'));
+      // The others stay, and a place that becomes free can be used.
+      let ended = 0;
+      const waits = held.map((one) =>
+        one.read(new Uint8Array(1)).catch(() => null).then(() => ended++)
+      );
+      await assertRejects(() => get('/'));
+      assertEquals(ended, 0);
+      held[0].close();
+      let answer = '';
+      for (let tries = 0; !answer && tries < 100; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        answer = await get('/').then((one) => one.text(), () => '');
+      }
+      assertEquals(answer, 'ok');
+      held[1].close();
+      held[2].close();
+      await Promise.all(waits);
+    },
+    first,
+    { perAddress: 3 },
+  );
+});
+
+Deno.test('a family behind one address has room', async () => {
+  await withServer(() => new Response('ok'), async (server) => {
+    const sockets = await Promise.all(
+      Array.from(
+        { length: 60 },
+        () =>
+          new Promise<ReturnType<typeof connect>>((resolve, reject) => {
+            const socket = connect({
+              host: '127.0.0.1',
+              port: server.port,
+              rejectUnauthorized: false,
+            });
+            socket.once('secureConnect', () => resolve(socket));
+            socket.once('error', reject);
+          }),
+      ),
+    );
+    for (const socket of sockets) socket.destroy();
+  });
+});
 
 Deno.test('requestUrl takes a path and a plain host', () => {
   assertEquals(
