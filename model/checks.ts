@@ -234,6 +234,31 @@ function checkSameState(w: World): void {
   if (h !== f) w.fail('1-devices', `Home ${h}, Facade ${f}`);
 }
 
+/**
+ * At rest each node has processed the whole log of the other, so the link needs
+ * no full exchange when it returns, and no token of one is ahead of the other.
+ */
+function checkCuts(w: World): void {
+  for (const node of [w.home, w.facade]) {
+    const peer = w.node(node.peer);
+    if (peer.s.processed !== node.s.head) {
+      w.fail(
+        '1-cut',
+        `${node.peer} is at ${peer.s.processed}, not ${node.s.head}`,
+      );
+    }
+    for (const id of node.s.held.keys()) {
+      const { home, facade } = node.token(id);
+      if (!peer.covers(node.token(id))) {
+        w.fail(
+          '1-token',
+          `${node.role} gives ${id} ${home} ${facade}, ahead of its peer`,
+        );
+      }
+    }
+  }
+}
+
 /** Check 2. Home is used, because the web UI with the history is there. */
 function checkAcknowledged(w: World): void {
   const s = w.home.s;
@@ -623,7 +648,10 @@ function checkConflictsCleared(w: World): void {
 }
 
 export function checkSettled(w: World): void {
-  if (w.paired) checkSameState(w);
+  if (w.paired) {
+    checkSameState(w);
+    checkCuts(w);
+  }
   checkAcknowledged(w);
   checkPhones(w);
   checkAccess(w);

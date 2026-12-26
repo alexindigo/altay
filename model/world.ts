@@ -224,7 +224,7 @@ export function makeSteps(
   if (stress) {
     const names = STRESS.map(([op]) => op);
     ops.splice(0, ops.length, ...ops.filter(([op]) => !names.includes(op)));
-    ops.push(...STRESS);
+    ops.push(...STRESS.filter(([op]) => allowed(op)));
   }
   if (clears) ops.push(...CLEARS.filter(([op]) => allowed(op)));
   const total = ops.reduce((n, [, w]) => n + w, 0);

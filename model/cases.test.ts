@@ -1,5 +1,5 @@
-// The 46 fixed cases of section 13 of version 1, one test each, and 47 to 61 for
-// cleared conflicts (7.5) and refused edits. Each test states what
+// The 46 fixed cases of section 13 of version 1, one test each, and 47 to 63 for
+// later changes: cleared conflicts (7.5), refused edits, 8.5. Each test states what
 // the design promises, so a red test is a mistake in the design.
 
 import type { Position, Revision } from './choose.ts';
@@ -1561,5 +1561,43 @@ Deno.test('61 false marks in a full exchange without a rollback', () => {
   bothShow(w, 'x', winner);
   bothShow(w, 'y', other);
   isGone(w, 'x', ...lost);
+  settled(w);
+});
+
+Deno.test('62 a `resume` request arrives twice, the second after a push', () => {
+  const { w, h } = apart();
+  w.replaceFacade();
+  w.setLink(true);
+  until(w, 'resume');
+  const again = w.link.queue.find((e) => e.body.kind === 'resume')!;
+  w.calm();
+  const last = put(w, h, 'x');
+  w.calm();
+  const { processed } = w.facade.s;
+  const n = w.link.fullExchanges;
+  w.link.queue.push(again);
+  w.calm();
+  check(w.facade.s.processed === processed, 'the Facade went back', w);
+  w.setLink(false);
+  w.setLink(true);
+  w.calm();
+  check(w.link.fullExchanges === n, 'a needless full exchange', w);
+  bothShow(w, 'x', last);
+  settled(w);
+});
+
+Deno.test('63 a new Facade, then a phone crossing with the link down', () => {
+  const { w, h, f } = apart();
+  put(w, f, 'x');
+  w.setLink(true);
+  w.calm();
+  w.replaceFacade();
+  w.calm();
+  w.sync(h, P);
+  w.setLink(false);
+  at(w, 0, 'facade');
+  const { answers } = h;
+  w.sync(h, P);
+  check(h.answers === answers + 1, 'the Facade answers 503', w);
   settled(w);
 });

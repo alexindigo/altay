@@ -482,7 +482,7 @@ export class Node {
     }
   }
 
-  private setLatest(id: string, log: Role, at: Position): void {
+  private setLatest(id: string, log: Role, at: Cut): void {
     this.s.dav.set(id, { ...this.dav(id), [log]: at });
   }
 
@@ -1500,6 +1500,15 @@ export class Node {
       seqOf(theirs.processed) >= seqOf(waiting.merged);
   }
 
+  /**
+   * 8.5: `merged` is new in every exchange. So a `resume` that names a processed
+   * one arrives again, and must not set `processed` back.
+   */
+  hasResumed(merged: Cut): boolean {
+    return this.mutation !== 67 && merged !== null &&
+      this.peerProcessed(merged);
+  }
+
   resume(cut: Cut, runs: readonly Run[]): void {
     const s = this.s;
     s.processed = cut;
@@ -1518,7 +1527,10 @@ export class Node {
     this.receiveTable(runs);
   }
 
-  /** 11.1 after a full exchange: only positions that count as processed. */
+  /**
+   * 11.1 after a full exchange: only positions that count as processed. One in
+   * the log of a Facade that was replaced goes, or no token would be covered.
+   */
   private latestFromHeld(runs: readonly Run[], seq: number): void {
     for (const [id, names] of this.s.held) {
       let latest = this.dav(id)[this.peer];
@@ -1531,7 +1543,8 @@ export class Node {
           }
         }
       }
-      if (latest !== null) this.setLatest(id, this.peer, latest);
+      if (latest === null && this.mutation === 68) continue;
+      this.setLatest(id, this.peer, latest);
     }
   }
 

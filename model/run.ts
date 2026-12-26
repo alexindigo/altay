@@ -63,6 +63,18 @@ function flag(name: string, fallback: string): string {
   return i < 0 ? fallback : Deno.args[i + 1] ?? fallback;
 }
 
+/** A whole number, or an error: otherwise a typing mistake finds no failure. */
+function count(name: string, fallback: number, least = 0): number {
+  const text = flag(name, String(fallback));
+  const value = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value < least) {
+    throw new Error(
+      `--${name} needs a whole number from ${least}, not ${text}`,
+    );
+  }
+  return value;
+}
+
 /** Counts per check, apart for runs that can lose something and others. */
 class Tally {
   readonly codes = new Map<string, [number, number]>();
@@ -102,12 +114,12 @@ interface Shape {
 }
 
 function main(): void {
-  const runs = Number(flag('runs', '1000'));
-  const length = Number(flag('steps', '80'));
-  const first = Number(flag('seed', '1'));
-  const mutation = Number(flag('mutation', '0')) as Mutation;
+  const runs = count('runs', 1000, 1);
+  const length = count('steps', 80, 1);
+  const first = count('seed', 1);
+  const mutation: Mutation = count('mutation', 0);
   const without = new Set(flag('without', '').split(',').filter(Boolean));
-  const limit = Number(flag('shrink', '4'));
+  const limit = count('shrink', 4);
   const shorten = Deno.args.includes('--shorten');
   const stress = Deno.args.includes('--stress');
   const clears = Deno.args.includes('--clears');
@@ -158,7 +170,7 @@ function main(): void {
   printShapes(
     shapes,
     { mutation, shorten, clears },
-    Number(flag('print', '2')),
+    count('print', 2),
   );
   console.log('\nAllowed exceptions:');
   for (const [what, n] of [...counts].sort()) console.log(`  ${n} ${what}`);

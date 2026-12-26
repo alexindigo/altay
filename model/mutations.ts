@@ -57,6 +57,8 @@ const RULES: Readonly<Record<number, string>> = {
   64: 'Home takes every mark in `all`',
   65: 'Home ignores the marks in `all` also after a rollback',
   66: 'Home takes the list of a mark that it has already',
+  67: 'a `resume` that arrives again is applied again',
+  68: 'tokens of Home still name the log of a replaced Facade',
 };
 
 const LIMIT = 60_000;
@@ -273,6 +275,27 @@ function clearedUnshared(mutation: Mutation): World {
   return w;
 }
 
+/** A copy of the last request of a full exchange arrives after a push. */
+function resumeTwice(mutation: Mutation): World {
+  const w = begin(mutation);
+  w.setLink(false);
+  w.replaceFacade();
+  w.setLink(true);
+  until(w, 'resume');
+  const again = w.link.queue.find((e) => e.body.kind === 'resume')!;
+  w.calm();
+  w.edit(w.phones[0], 'p0', 'z');
+  w.sync(w.phones[0], 'p0');
+  w.calm();
+  const n = w.link.fullExchanges;
+  w.link.deliver(again);
+  w.settle();
+  if (w.link.fullExchanges > n) {
+    w.fail('5-again', 'a full exchange that nothing asked for');
+  }
+  return w;
+}
+
 /** The phone holds the ETag of a cleared version that a restored Home lost. */
 function oldEtagOfCleared(mutation: Mutation): World {
   const w = begin(mutation, true);
@@ -318,6 +341,7 @@ const FIXED: Readonly<Record<number, (mutation: Mutation) => World>> = {
   57: oldEtagOfCleared,
   59: oldEventLosesToday,
   61: longRowLoses,
+  67: resumeTwice,
 };
 
 for (const [key, rule] of Object.entries(RULES)) {

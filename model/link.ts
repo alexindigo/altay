@@ -357,9 +357,11 @@ export class Link {
         this.reply(id, { kind: 'merge' });
         break;
       case 'resume':
-        node.mergePages(this.mergeAside);
+        if (!node.hasResumed(m.home)) {
+          node.mergePages(this.mergeAside);
+          node.resume(m.home, m.runs);
+        }
         this.mergeAside = [];
-        node.resume(m.home, m.runs);
         this.reply(id, { kind: 'resume' });
         break;
     }
