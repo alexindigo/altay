@@ -1,0 +1,811 @@
+import {
+  assert,
+  assertEquals,
+  assertInstanceOf,
+  assertRejects,
+} from '@std/assert';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { connect } from 'node:tls';
+import {
+  createLinkCredential,
+  pinOfCertificate,
+} from '#altay/net/certificate.ts';
+import { MAX_BODY_BYTES, MAX_ENROLL_BYTES } from '#altay/net/link-calls.ts';
+import {
+  answerDeadline,
+  callDeadline,
+  connectPinned,
+  enroll,
+  LinkClient,
+} from '#altay/net/link-client.ts';
+import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
+import {
+  linkTarget,
+  queryInput,
+  STRANGERS_PER_ADDRESS,
+} from '#altay/net/link-server.ts';
+import type { LinkPeer } from '#altay/net/pairing-code.ts';
+import {
+  emptyState,
+  FACADE,
+  type Fixture,
+  HOME,
+  raw,
+  RUN,
+  withLink,
+} from './link-fixture.ts';
+import { happens } from './wait.ts';
+
+async function refused(work: Promise<unknown>): Promise<string> {
+  const error = await assertRejects(() => work);
+  assert(
+    error instanceof LinkError || error instanceof LinkFailure,
+    String(error),
+  );
+  return error instanceof LinkError ? error.code : error.reason;
+}
+
+const paths: [string, string][] = [
+  ['POST', 'hello'],
+  ['POST', 'changes'],
+  ['POST', 'push'],
+  ['GET', 'all'],
+  ['POST', 'merge'],
+  ['POST', 'resume'],
+  ['GET', 'tls'],
+  ['PUT', 'tls'],
+  ['GET', 'enroll'],
+  ['POST', 'enroll?again'],
+  ['POST', 'enroll/'],
+  ['POST', 'other'],
+];
+
+function codeOf({ peer, pairing }: Fixture) {
+  return { ...peer, secret: pairing.createSecret() };
+}
+
+Deno.test('pairing, then a session, over real connections', async () => {
+  const seen: unknown[] = [];
+  await withLink({
+    handlers: {
+      hello: (state) => {
+        seen.push(state);
+        return { filled: true, ...emptyState() };
+      },
+      changes: (request) => {
+        seen.push(request);
+        return {
+          entries: [{ at: `${RUN}.1`, type: 'started' }],
+          through: `${RUN}.1`,
+          head: `${RUN}.1`,
+          ask: 4,
+        };
+      },
+      all: (request) => {
+        seen.push(request);
+        return {
+          devices: [],
+          removed: { devices: [HOME], collections: [] },
+          revisions: [],
+          next: null,
+        };
+      },
+    },
+  }, async (link) => {
+    const result = await enroll(codeOf(link), link.home, HOME);
+    assertEquals(result, { node: FACADE, peer: link.peer });
+    const client = link.client();
+    const hello = await client.hello(emptyState());
+    assertEquals([hello.protocol, hello.filled], [1, true]);
+    const page = await client.call('changes', {
+      after: null,
+      wait: 0,
+      rejected: [`${RUN}.7`],
+    });
+    assertEquals(page.entries, [{ at: `${RUN}.1`, type: 'started' }]);
+    assertEquals(page.ask, 4);
+    const all = await client.call('all', { cursor: 'a b&c'.replace(' ', '+') });
+    assertEquals(all.removed.devices, [HOME]);
+    assertEquals(await client.call('getTls', {}), {
+      state: 'none',
+      name: null,
+      chain: null,
+      keyPin: null,
+      notAfter: null,
+      error: null,
+    });
+    assertEquals(seen, [
+      emptyState(),
+      { after: null, wait: 0, rejected: [`${RUN}.7`] },
+      { cursor: 'a+b&c' },
+    ]);
+  });
+});
+
+Deno.test('an unknown client reaches enroll and nothing else', async () => {
+  let calls = 0;
+  const count = () => {
+    calls++;
+    throw new Error('must not be called');
+  };
+  const handlers = {
+    hello: count,
+    changes: count,
+    push: count,
+    all: count,
+    merge: count,
+    resume: count,
+    getTls: count,
+    putTls: count,
+  };
+  const stranger = await createLinkCredential();
+  for (const paired of [false, true]) {
+    await withLink({ handlers, paired }, async ({ peer }) => {
+      for (const [method, path] of paths) {
+        const answer = await raw(peer, stranger, {
+          method,
+          path: '/link/v1/' + path,
+        });
+        assertEquals([path, answer.status, answer.error], [
+          path,
+          401,
+          'unauthorized',
+        ]);
+      }
+    });
+  }
+  assertEquals(calls, 0);
+});
+
+Deno.test('a client without a certificate gets nothing, also not enroll', async () => {
+  await withLink({}, async (link) => {
+    const secret = link.pairing.createSecret();
+    const answer = await raw(link.peer, {}, {
+      path: '/link/v1/enroll',
+      body: JSON.stringify({ secret, node: HOME, protocols: [1] }),
+    });
+    assertEquals(answer.status, 401);
+    assertEquals(link.store.state.peer, null);
+    assertEquals(link.store.state.secret?.wrong, 0);
+  });
+});
+
+Deno.test('a stranger is refused before the body of its request arrives', async () => {
+  await withLink({ paired: true }, async ({ peer }) => {
+    const stranger = await createLinkCredential();
+    // The announced body never comes. An answer shows that nobody waited for it.
+    for (const [path, status] of [['hello', 401], ['enroll', 409]] as const) {
+      const socket = await connectPinned(
+        peer,
+        stranger,
+        AbortSignal.timeout(10_000),
+      );
+      socket.write(
+        `POST /link/v1/${path} HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n`,
+      );
+      const first = await new Promise((resolve, reject) => {
+        socket.once('data', (data) => resolve(String(data).slice(9, 12)));
+        socket.once('close', () => reject(new Error('closed')));
+      });
+      assertEquals(first, String(status));
+      socket.destroy();
+    }
+  });
+});
+
+Deno.test('Home sends nothing to a Facade with another key', async () => {
+  await withLink({}, async (link) => {
+    const secret = link.pairing.createSecret();
+    const other = pinOfCertificate((await createLinkCredential()).cert);
+    const code = { url: link.peer.url, pin: other, secret };
+    assertEquals(await refused(enroll(code, link.home, HOME)), 'wrong_peer');
+    assertEquals(
+      await refused(
+        new LinkClient({ ...link.peer, pin: other }, link.home).hello(
+          emptyState(),
+        ),
+      ),
+      'wrong_peer',
+    );
+    assertEquals(link.store.state.peer, null);
+    assertEquals(link.store.state.secret?.wrong, 0);
+  });
+});
+
+Deno.test('TLS 1.2 is refused', async () => {
+  await withLink({ paired: true }, async ({ peer, home }) => {
+    const result = await new Promise((resolve) => {
+      const socket = connect({
+        host: '127.0.0.1',
+        port: Number(new URL(peer.url).port),
+        ...home,
+        rejectUnauthorized: false,
+        minVersion: 'TLSv1.2',
+        maxVersion: 'TLSv1.2',
+      });
+      socket.once('secureConnect', () => {
+        resolve('connected');
+        socket.destroy();
+      });
+      socket.once('error', () => resolve('refused'));
+    });
+    assertEquals(result, 'refused');
+  });
+});
+
+Deno.test('the first hello ends the use of the secret', async () => {
+  await withLink({}, async (link) => {
+    const code = codeOf(link);
+    await enroll(code, link.home, HOME);
+    // The answer was lost: the same call again.
+    assertEquals((await enroll(code, link.home, HOME)).node, FACADE);
+    const stranger = await createLinkCredential();
+    assertEquals(await refused(enroll(code, stranger, HOME)), 'paired');
+    await link.client().hello(emptyState());
+    assertEquals(link.store.state.secret, null);
+    assertEquals(await refused(enroll(code, link.home, HOME)), 'paired');
+  });
+});
+
+Deno.test('a call without the present session changes nothing', async () => {
+  let pushes = 0;
+  await withLink({
+    paired: true,
+    handlers: { push: () => (pushes++, { processed: null }) },
+  }, async ({ client, peer, home, server }) => {
+    const page = {
+      after: null,
+      entries: [],
+      through: null,
+      head: null,
+      answers: 0,
+    };
+    const [older, newer] = [client(), client()];
+    assertEquals(await refused(older.call('push', page)), 'hello_needed');
+    await older.hello(emptyState());
+    await older.call('push', page);
+    await newer.hello(emptyState());
+    assertEquals(await refused(older.call('push', page)), 'hello_needed');
+    await newer.call('push', page);
+    const body = JSON.stringify(page);
+    for (const headers of [{}, { 'altay-session': '' }]) {
+      const answer = await raw(peer, home, {
+        path: '/link/v1/push',
+        headers: headers as Record<string, string>,
+        body,
+      });
+      assertEquals([answer.status, answer.error], [409, 'hello_needed']);
+    }
+    server.endSession();
+    assertEquals(await refused(newer.call('push', page)), 'hello_needed');
+    assertEquals(pushes, 2);
+  });
+});
+
+Deno.test('hello ends a call that is still waiting', async () => {
+  const waiting = Promise.withResolvers<void>();
+  let after: boolean | undefined;
+  await withLink({
+    paired: true,
+    handlers: {
+      changes: async (_request, call) => {
+        waiting.resolve();
+        await new Promise<void>((resolve) =>
+          call.signal.addEventListener('abort', () => resolve())
+        );
+        after = call.current();
+        return { entries: [], through: null, head: null, ask: 0 };
+      },
+    },
+  }, async ({ client }) => {
+    const [older, newer] = [client(), client()];
+    await older.hello(emptyState());
+    const call = refused(
+      older.call('changes', { after: null, wait: 30, rejected: [] }),
+    );
+    await waiting.promise;
+    await newer.hello(emptyState());
+    assertEquals(await call, 'hello_needed');
+    assertEquals(after, false);
+  });
+});
+
+Deno.test('of two hellos at once only the later one counts', async () => {
+  const first = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let hellos = 0;
+  await withLink({
+    paired: true,
+    handlers: {
+      hello: async () => {
+        if (hellos++ === 0) {
+          first.resolve();
+          await release.promise;
+        }
+        return { filled: true, ...emptyState() };
+      },
+    },
+  }, async ({ client }) => {
+    const [older, newer] = [client(), client()];
+    const early = refused(older.hello(emptyState()));
+    await first.promise;
+    await newer.hello(emptyState());
+    release.resolve();
+    assertEquals(await early, 'hello_needed');
+    await newer.call('getTls', {});
+  });
+});
+
+Deno.test('an answer is not given to a Home that was unpaired meanwhile', async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await withLink({
+    paired: true,
+    handlers: {
+      all: async () => {
+        entered.resolve();
+        await release.promise;
+        return {
+          devices: [],
+          removed: { devices: [], collections: [] },
+          revisions: [],
+          next: null,
+        };
+      },
+    },
+  }, async ({ client, pairing }) => {
+    const home = client();
+    await home.hello(emptyState());
+    const call = refused(home.call('all', { cursor: null }));
+    await entered.promise;
+    pairing.unpair();
+    release.resolve();
+    assertEquals(await call, 'unauthorized');
+    assertEquals(await refused(home.hello(emptyState())), 'unauthorized');
+  });
+});
+
+/** A Facade that answers in an order of the test's choice. */
+async function withScript(
+  answer: (path: string) => Promise<[status: number, body: unknown]>,
+  run: (client: LinkClient) => Promise<void>,
+) {
+  const facade = await createLinkCredential();
+  const server = createServer(
+    { ...facade, minVersion: 'TLSv1.3' },
+    async (request, response) => {
+      const [status, body] = await answer(request.url!.slice(9));
+      response.writeHead(status).end(JSON.stringify(body));
+    },
+  );
+  await new Promise<void>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve())
+  );
+  const { port } = server.address() as AddressInfo;
+  const peer = {
+    url: `https://127.0.0.1:${port}`,
+    pin: pinOfCertificate(facade.cert),
+  };
+  try {
+    await run(new LinkClient(peer, await createLinkCredential()));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+const helloAnswer = (session: string) => ({
+  protocol: 1,
+  session: session.repeat(26),
+  filled: true,
+  ...emptyState(),
+});
+
+Deno.test('a late answer to an older hello does not replace the session', async () => {
+  const arrived = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<void>();
+  let hellos = 0;
+  await withScript(async (path) => {
+    if (path !== 'hello') {
+      return [200, { processed: null }];
+    }
+    if (hellos++ > 0) return [200, helloAnswer('b')];
+    arrived.resolve();
+    await late.promise;
+    return [200, helloAnswer('a')];
+  }, async (client) => {
+    const older = refused(client.hello(emptyState()));
+    await arrived.promise;
+    const { session } = await client.hello(emptyState());
+    const call = client.call('push', {
+      after: null,
+      entries: [],
+      through: null,
+      head: null,
+      answers: 0,
+    });
+    late.resolve();
+    assertEquals(await older, 'hello_needed');
+    assertEquals(session, 'b'.repeat(26));
+    // The session of the newer one is still in use.
+    assertEquals(await call, { processed: null });
+  });
+});
+
+Deno.test('a refusal from an ended session does not count either', async () => {
+  const arrived = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<void>();
+  await withScript(async (path) => {
+    if (path === 'hello') return [200, helloAnswer('a')];
+    arrived.resolve();
+    await late.promise;
+    return [409, { error: 'wrong_cut', processed: `${RUN}.3` }];
+  }, async (client) => {
+    await client.hello(emptyState());
+    const call = refused(client.call('getTls', {}));
+    await arrived.promise;
+    const next = client.hello(emptyState());
+    late.resolve();
+    assertEquals(await call, 'hello_needed');
+    await next;
+  });
+});
+
+Deno.test('an answer that is none does not leave the call waiting', async () => {
+  const facade = await createLinkCredential();
+  const server = createServer({ ...facade, minVersion: 'TLSv1.3' });
+  server.on('request', (request) =>
+    request.socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n' +
+        'Upgrade: websocket\r\n\r\n',
+    ));
+  await new Promise<void>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve())
+  );
+  const { port } = server.address() as AddressInfo;
+  const client = new LinkClient({
+    url: `https://127.0.0.1:${port}`,
+    pin: pinOfCertificate(facade.cert),
+  }, await createLinkCredential());
+  const stop = new AbortController();
+  const call = refused(client.hello(emptyState(), stop.signal));
+  setTimeout(() => stop.abort(), 500);
+  try {
+    assertEquals(await happens('the end of the call', call), 'unreachable');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+for (const ending of ['hello', 'unpair'] as const) {
+  Deno.test(`a handler that fails after ${ending} is not heard`, async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const failures = [
+      new LinkError('wrong_cut', `${RUN}.3`),
+      new Error('disk'),
+    ];
+    let calls = 0;
+    await withLink({
+      paired: true,
+      handlers: {
+        changes: async () => {
+          const error = failures[calls++];
+          if (calls === failures.length) entered.resolve();
+          await release.promise;
+          throw error;
+        },
+      },
+    }, async ({ client, pairing, peer, home, reports }) => {
+      const { session } = await client().hello(emptyState());
+      const work = failures.map(() =>
+        raw(peer, home, {
+          path: '/link/v1/changes',
+          headers: { 'altay-session': session },
+          body: '{"after":null,"wait":0,"rejected":[]}',
+        })
+      );
+      await entered.promise;
+      if (ending === 'hello') await client().hello(emptyState());
+      else pairing.unpair();
+      release.resolve();
+      const code = ending === 'hello' ? 'hello_needed' : 'unauthorized';
+      for (const answer of await Promise.all(work)) {
+        assertEquals([answer.error, 'processed' in answer], [code, false]);
+      }
+      // Only Home does not hear of it. The disk is still broken.
+      assertEquals(reports, [['changes', failures[1]]]);
+    });
+  });
+}
+
+/**
+ * Connects with a key that is not paired and stays silent. The server's own time for that is longer than
+ * `happens` waits, so only the limit can end it.
+ */
+async function silent(peer: LinkPeer) {
+  const socket = await connectPinned(
+    peer,
+    await createLinkCredential(),
+    AbortSignal.timeout(10_000),
+  );
+  const state = { open: true };
+  socket.on('error', () => {});
+  const ended = new Promise<void>((resolve) =>
+    socket.once('close', () => {
+      state.open = false;
+      resolve();
+    })
+  );
+  return { state, ended, close: () => socket.destroy() };
+}
+
+Deno.test('strangers who hold connections do not keep Home out', async () => {
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await withLink({
+    paired: true,
+    handlers: {
+      changes: async () => {
+        waiting.resolve();
+        await release.promise;
+        return { entries: [], through: null, head: null, ask: 0 };
+      },
+    },
+  }, async ({ client, peer }) => {
+    const home = client();
+    await home.hello(emptyState());
+    const call = home.call('changes', { after: null, wait: 30, rejected: [] });
+    await waiting.promise;
+    const strangers = [];
+    for (let i = 0; i < STRANGERS_PER_ADDRESS * 3; i++) {
+      strangers.push(await silent(peer));
+    }
+    // The oldest ones have to go.
+    await happens(
+      'the end of the oldest',
+      Promise.all(
+        strangers.slice(0, -STRANGERS_PER_ADDRESS).map(({ ended }) => ended),
+      ),
+    );
+    assertEquals(
+      strangers.filter(({ state }) => state.open).length,
+      STRANGERS_PER_ADDRESS,
+    );
+    // Home is older than all of them, but it is no stranger. And it can still connect.
+    await home.call('getTls', {});
+    release.resolve();
+    assertEquals((await call).ask, 0);
+    for (const one of strangers) one.close();
+    await Promise.all(strangers.map(({ ended }) => ended));
+  });
+});
+
+Deno.test('refusals keep their code, and unexpected failures say nothing', async () => {
+  await withLink({
+    paired: true,
+    handlers: {
+      push: () => {
+        throw new LinkError('wrong_cut', `${RUN}.3`);
+      },
+      merge: () => {
+        throw new LinkError('storage_full');
+      },
+      resume: () => {
+        throw new Error('private detail');
+      },
+    },
+  }, async ({ client, peer, home, reports }) => {
+    const link = client();
+    const { session } = await link.hello(emptyState());
+    const error = await assertRejects(() =>
+      link.call('push', {
+        after: null,
+        entries: [],
+        through: null,
+        head: null,
+        answers: 0,
+      })
+    );
+    assertInstanceOf(error, LinkError);
+    assertEquals([error.code, error.processed], ['wrong_cut', `${RUN}.3`]);
+    assertEquals(
+      await refused(link.call('merge', {
+        home: `${RUN}.1`,
+        entries: [],
+        rejected: [],
+        revisions: [],
+      })),
+      'storage_full',
+    );
+    const answer = await raw(peer, home, {
+      path: '/link/v1/resume',
+      headers: { 'altay-session': session },
+      body: JSON.stringify({ home: `${RUN}.1`, facade: null, runs: [] }),
+    });
+    assertEquals(answer, {
+      status: 500,
+      error: 'internal',
+      message: 'internal error',
+    });
+    assertEquals(reports.length, 1);
+    assertEquals(reports[0][0], 'resume');
+  });
+});
+
+Deno.test('a body that is too large, broken or of the wrong shape is refused', async () => {
+  let pushes = 0;
+  await withLink({
+    paired: true,
+    handlers: { push: () => (pushes++, { processed: null }) },
+  }, async ({ client, peer, home }) => {
+    const { session } = await client().hello(emptyState());
+    const push = (body: string | Uint8Array, extra = {}) =>
+      raw(peer, home, {
+        path: '/link/v1/push',
+        headers: { 'altay-session': session, ...extra },
+        body,
+      });
+    const good = '{"after":null,"entries":[],"through":null,"head":null,' +
+      '"answers":0,"unknown":1';
+    assertEquals((await push(good + '}')).status, 200);
+    const pad = (size: number) =>
+      good + ',"x":"' +
+      'x'.repeat(size - good.length - 8) + '"}';
+    assertEquals((await push(pad(MAX_BODY_BYTES))).status, 200);
+    assertEquals(pushes, 2);
+    for (
+      const body of [
+        good,
+        '',
+        'null',
+        '[]',
+        good.replace('"answers":0', '"answers":-1') + '}',
+        good.replace('"entries":[]', '"entries":[{"at":"x"}]') + '}',
+        Uint8Array.of(0x22, 0xff, 0x22),
+      ]
+    ) {
+      const answer = await push(body);
+      assertEquals([answer.status, answer.error], [400, 'bad_request']);
+    }
+    assertEquals(pushes, 2);
+  });
+});
+
+Deno.test('more than the limit is never read', async () => {
+  await withLink({ paired: true }, async ({ client, peer, home }) => {
+    const { session } = await client().hello(emptyState());
+    const socket = await connectPinned(
+      peer,
+      home,
+      AbortSignal.timeout(10_000),
+    );
+    socket.on('error', () => {});
+    socket.write(
+      `POST /link/v1/push HTTP/1.1\r\nHost: x\r\nAltay-Session: ${session}\r\n` +
+        `Content-Length: ${MAX_BODY_BYTES + 1}\r\n\r\n`,
+    );
+    const first = await new Promise((resolve) =>
+      socket.once('data', (data) => resolve(String(data).slice(9, 12)))
+    );
+    assertEquals(first, '400');
+    socket.destroy();
+  });
+});
+
+Deno.test('enroll takes only a small body', async () => {
+  await withLink({}, async (link) => {
+    const secret = link.pairing.createSecret();
+    const stranger = await createLinkCredential();
+    const answer = await raw(link.peer, stranger, {
+      path: '/link/v1/enroll',
+      headers: { 'transfer-encoding': 'chunked' },
+      body: JSON.stringify({
+        secret,
+        node: HOME,
+        protocols: [1],
+        x: 'x'.repeat(MAX_ENROLL_BYTES),
+      }),
+    });
+    assertEquals([answer.status, answer.error], [400, 'bad_request']);
+    assertEquals(link.store.state.peer, null);
+  });
+});
+
+Deno.test('a Facade that gives no answer', async (t) => {
+  await t.step('is not there', async () => {
+    let gone: LinkClient | undefined;
+    await withLink({ paired: true }, ({ client }) => {
+      gone = client();
+      return Promise.resolve();
+    });
+    assertEquals(await refused(gone!.hello(emptyState())), 'unreachable');
+  });
+  await t.step('is given up by the caller', async () => {
+    const entered = Promise.withResolvers<void>();
+    await withLink({
+      paired: true,
+      handlers: {
+        hello: async (_state, call) => {
+          entered.resolve();
+          await new Promise<void>((resolve) =>
+            call.signal.addEventListener('abort', () => resolve())
+          );
+          return { filled: true, ...emptyState() };
+        },
+      },
+    }, async ({ client }) => {
+      const stop = new AbortController();
+      const call = refused(client().hello(emptyState(), stop.signal));
+      await entered.promise;
+      stop.abort();
+      assertEquals(await call, 'unreachable');
+    });
+  });
+  await t.step('answers something else', async () => {
+    await withLink({
+      paired: true,
+      // deno-lint-ignore no-explicit-any
+      handlers: { hello: () => ({ filled: 'yes' }) as any },
+    }, async ({ client }) => {
+      assertEquals(await refused(client().hello(emptyState())), 'bad_answer');
+    });
+  });
+});
+
+Deno.test('close ends waiting calls and waits for their handlers', async () => {
+  const entered = Promise.withResolvers<void>();
+  let finished = false;
+  await withLink({
+    paired: true,
+    handlers: {
+      changes: async (_request, call) => {
+        entered.resolve();
+        await new Promise<void>((resolve) =>
+          call.signal.addEventListener('abort', () => resolve())
+        );
+        finished = true;
+        return { entries: [], through: null, head: null, ask: 0 };
+      },
+    },
+  }, async ({ client, server }) => {
+    const home = client();
+    await home.hello(emptyState());
+    const call = refused(
+      home.call('changes', { after: null, wait: 30, rejected: [] }),
+    );
+    await entered.promise;
+    await server.close();
+    assert(finished);
+    assert(['hello_needed', 'unreachable'].includes(await call));
+  });
+});
+
+Deno.test('linkTarget takes the path as it was sent', () => {
+  assertEquals(linkTarget('/link/v1/all?cursor=a?b'), {
+    path: 'all',
+    query: 'cursor=a?b',
+  });
+  assertEquals(linkTarget('/link/v1/%65nroll'), {
+    path: '%65nroll',
+    query: null,
+  });
+  for (
+    const url of [undefined, '/', '/link/v2/all', 'https://x/link/v1/all']
+  ) assertEquals(linkTarget(url), null);
+});
+
+Deno.test('queryInput reads the cursor of all, and nothing for other calls', () => {
+  assertEquals(queryInput('all', 'cursor=a%2Bb'), { cursor: 'a+b' });
+  assertEquals(queryInput('all', null), { cursor: null });
+  assertEquals(queryInput('getTls', 'cursor=a'), {});
+});
+
+Deno.test('deadlines leave room for a page and for the wait', () => {
+  assertEquals(callDeadline('hello'), 30_000);
+  assertEquals(callDeadline('enroll'), 30_000);
+  assertEquals(callDeadline('merge'), 300_000);
+  assertEquals(answerDeadline('changes', 30), 60_000);
+  assertEquals(answerDeadline('merge'), 300_000);
+});
