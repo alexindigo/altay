@@ -317,6 +317,12 @@ Deno.test('what the line of a changed day says is not hidden', () => {
   assert(differ([nine], [nine, 'SUMMARY:A']));
   assert(differ([], [nine]));
   assert(differ([start('1000')], ['DTSTART:20260110T100030Z']));
+  const language = (one: string) => [nine, `SUMMARY;LANGUAGE=${one}:A`];
+  const spoken = (title: string, one: string) =>
+    series(title, { '10': [nine, `SUMMARY;LANGUAGE=${one}:${title}`] });
+  assert(differ(language('en'), language('fr')));
+  assert(hasOtherDifferences([spoken('A', 'en'), spoken('B', 'fr')]));
+  assert(!hasOtherDifferences([spoken('A', 'en'), spoken('B', 'en')]));
   // The line says nothing of these.
   assert(differ([start('1000')], [start('1100'), 'DESCRIPTION:B']));
   assert(differ([start('1000')], [start('1000'), 'LOCATION:B']));

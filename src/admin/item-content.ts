@@ -391,9 +391,10 @@ function hiddenIn(body: string): Map<string, string> {
           : isDay
           ? wordsOfDay(component, main, property)
           : null;
-        // The title of the series is compared there.
+        // The title of the series is compared there, but not in which language it is here.
         const isUsual = isDay && words === '' && name === 'summary';
-        add(words, `${path} ${name}`, isUsual ? 'as in the series' : text);
+        const usual = { ...property, value: 'as in the series' };
+        add(words, `${path} ${name}`, isUsual ? lineText(path, usual) : text);
       }
       if (!isDay) continue;
       // Its line reads as if this were as in the series.
@@ -452,9 +453,9 @@ function dateOf(component: Component): string {
 function linesOf(component: Component, path: string) {
   return component.properties
     .filter((property) => !isBookkeeping(component.name, property))
-    .map((property) => {
-      const { name, value, params } = property;
-      const text = JSON.stringify([path, name, paramEssences(params), value]);
-      return { property, text };
-    });
+    .map((property) => ({ property, text: lineText(path, property) }));
+}
+
+function lineText(path: string, { name, value, params }: Property): string {
+  return JSON.stringify([path, name, paramEssences(params), value]);
 }
