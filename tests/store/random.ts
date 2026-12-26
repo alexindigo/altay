@@ -33,13 +33,41 @@ export class Random {
   }
 }
 
+/** `Random` uses 32 bits. */
+export const MAX_SEED = 0xffffffff;
+
+/** The seed of one history. After the last seed comes 0, so each can be given again. */
+export function seedAt(seed: number, index: number): number {
+  return (seed + index) >>> 0;
+}
+
+/** A setting from the environment. Refuses what would silently test nothing, or the same again. */
+export function wholeNumber(
+  name: string,
+  text: string | undefined,
+  usual: number,
+  least: number,
+  most: number,
+): number {
+  if (text === undefined) return usual;
+  const number = Number(text);
+  if (
+    !/^[0-9]+$/.test(text) || number < least || number > most
+  ) {
+    throw new Error(`${name} is not a whole number from ${least} to ${most}`);
+  }
+  return number;
+}
+
+export function setting(name: string, usual: number, least: number): number {
+  return wholeNumber(name, Deno.env.get(name), usual, least, MAX_SEED);
+}
+
 /** `ALTAY_HISTORIES` and `ALTAY_SEED` change what a random test runs. It prints both. */
 export function histories(name: string, usual: number) {
-  const count = Number(Deno.env.get('ALTAY_HISTORIES') ?? usual);
-  const chosen = Deno.env.get('ALTAY_SEED');
-  const seed = chosen === undefined
-    ? crypto.getRandomValues(new Uint32Array(1))[0]
-    : Number(chosen);
+  const count = setting('ALTAY_HISTORIES', usual, 1);
+  const random = crypto.getRandomValues(new Uint32Array(1))[0];
+  const seed = setting('ALTAY_SEED', random, 0);
   console.log(`${name}: ${count} histories from seed ${seed}`);
   return { count, seed };
 }
@@ -60,10 +88,10 @@ export async function runHistories(
     while (next < count) {
       const index = next++;
       try {
-        await history(new Random(seed + index), index, lane);
+        await history(new Random(seedAt(seed, index)), index, lane);
       } catch (error) {
         next = count;
-        throw new Error(`${name}: seed ${seed + index} fails`, {
+        throw new Error(`${name}: seed ${seedAt(seed, index)} fails`, {
           cause: error,
         });
       }

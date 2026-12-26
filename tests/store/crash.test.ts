@@ -1,9 +1,10 @@
 // Killed at random points, the store must have everything it acknowledged, and nothing half done.
 import { assert, assertEquals } from '@std/assert';
+import { fromFileUrl } from '@std/path';
 import { toBase64 } from '#altay/crypto/bytes.ts';
 import { rows } from '#altay/store/database.ts';
 import { readNode } from '#altay/store/log.ts';
-import { histories, Random } from './random.ts';
+import { histories, Random, seedAt, setting } from './random.ts';
 import {
   addToHome,
   allOf,
@@ -43,7 +44,7 @@ async function writeAndKill(
       '--allow-read',
       '--allow-write',
       '--allow-env',
-      new URL('./crash-writer.ts', import.meta.url).pathname,
+      fromFileUrl(new URL('./crash-writer.ts', import.meta.url)),
       dir,
       String(seed),
       JSON.stringify({ ...rest, unlock: toBase64(unlock) }),
@@ -75,7 +76,7 @@ Deno.test({
   ignore: denied,
   fn: async () => {
     const { seed } = histories('crash', 1);
-    const rounds = Number(Deno.env.get('ALTAY_CRASHES') ?? 25);
+    const rounds = setting('ALTAY_CRASHES', 25, 1);
     const dir = Deno.makeTempDirSync();
     const entry = newEntry('work');
     const phone = await newPhone([entry]);
@@ -86,8 +87,8 @@ Deno.test({
     let writes = 0;
     let unknown = 0;
     for (let round = 0; round < rounds; round++) {
-      const wait = new Random(seed + round).below(1500);
-      const said = await writeAndKill(dir, phone, seed + round, wait);
+      const wait = new Random(seedAt(seed, round)).below(1500);
+      const said = await writeAndKill(dir, phone, seedAt(seed, round), wait);
       let open_: Will | null = null;
       for (const { will, done } of said) {
         if (will) open_ = will;
@@ -107,7 +108,11 @@ Deno.test({
       const maybe = open_ === null ? expected : after(expected, open_);
       const same = JSON.stringify(sorted(bodies));
       if (same !== JSON.stringify(sorted(expected))) {
-        assertEquals(sorted(bodies), sorted(maybe), `seed ${seed + round}`);
+        assertEquals(
+          sorted(bodies),
+          sorted(maybe),
+          `seed ${seedAt(seed, round)}`,
+        );
         unknown++;
       }
       expected = bodies;

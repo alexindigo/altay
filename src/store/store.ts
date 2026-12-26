@@ -55,6 +55,8 @@ export class Store {
   #last: Promise<unknown> = Promise.resolve();
   #writing = false;
   #closed = false;
+  #closing: Promise<void> | null = null;
+  /** Snapshots that somebody reads. */
   #open = 0;
   #truncate = true;
   readonly #listeners = new Set<() => void>();
@@ -214,12 +216,24 @@ export class Store {
     }
   }
 
+  /** A short read without keys. Nothing else can happen until it returns. */
+  look<T>(work: (db: Database) => T): T {
+    const { db, close } = this.openSnapshot();
+    try {
+      return work(db);
+    } finally {
+      close();
+    }
+  }
+
   /** For reads that outlive one call. The caller must close it. */
   openSnapshot(): { db: Database; close: () => void } {
     if (this.#closed) throw new Error('the store is closed');
     const db = this.#idle.pop() ?? openReader(this.#path);
-    run(db, 'BEGIN');
-    readNode(db); // SQLite fixes the view at the first read.
+    closingOnError(db, () => {
+      run(db, 'BEGIN');
+      readNode(db); // SQLite fixes the view at the first read.
+    });
     let open = true;
     this.#open++;
     return {
@@ -228,7 +242,7 @@ export class Store {
         if (!open) return;
         open = false;
         this.#open--;
-        run(db, 'COMMIT');
+        closingOnError(db, () => run(db, 'COMMIT'));
         if (this.#closed || this.#idle.length >= MAX_IDLE_READERS) db.close();
         else this.#idle.push(db);
         this.#tryTruncate();
@@ -236,13 +250,26 @@ export class Store {
     };
   }
 
-  /** Waits for the writes that have begun. */
-  async close(): Promise<void> {
-    if (this.#closed) return;
-    const last = this.#last;
+  /** Takes no new work, and waits for the writes that have begun. Every call waits for the same end. */
+  close(): Promise<void> {
+    this.#closing ??= this.#close();
+    return this.#closing;
+  }
+
+  async #close(): Promise<void> {
     this.#closed = true;
-    await last;
+    await this.#last;
     for (const db of this.#idle.splice(0)) db.close();
     this.#db.close();
+  }
+}
+
+/** A reader that failed is in an unknown state: nobody may use it again. */
+function closingOnError(db: Database, work: () => void): void {
+  try {
+    work();
+  } catch (error) {
+    db.close();
+    throw error;
   }
 }

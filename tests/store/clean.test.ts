@@ -1,8 +1,10 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
+import { parseEtag } from '#altay/crypto/etag.ts';
 import { clean, KEEP_MS } from '#altay/store/clean.ts';
 import { rows } from '#altay/store/database.ts';
+import { loadRevision } from '#altay/store/revisions.ts';
 import {
-  closePair,
+  conflictsIn,
   DAY,
   etagOf,
   event,
@@ -39,6 +41,32 @@ Deno.test('history stays for 180 days, and the shown version for ever', async ()
   await requireConsistent(node);
 });
 
+Deno.test('an old event that is edited or deleted keeps its last version for 180 days', async () => {
+  for (const change of ['edited', 'deleted']) {
+    const { node, work } = await single();
+    await using _ = node;
+    const calendar = await work();
+    const first = etagOf(await calendar.put('x', event('u', 'good'), {}));
+    const rev = parseEtag(first)!.rev;
+    node.clock.tick(KEEP_MS + 20 * DAY);
+    if (change === 'edited') await calendar.put('x', event('u', 'wrong'), {});
+    else await calendar.remove('x', {});
+    const kept = () => node.read((db) => loadRevision(db, rev) !== null);
+    await clean(node.store);
+    assert(await kept());
+    node.clock.tick(KEEP_MS / 2);
+    // A later edit does not make it stay longer.
+    await calendar.put('x', event('u', 'again'), {});
+    node.clock.tick(KEEP_MS / 2 - 1);
+    await clean(node.store);
+    assert(await kept());
+    node.clock.tick(1);
+    await clean(node.store);
+    assert(!await kept());
+    assertEquals(Object.keys(await shownIn(calendar)), ['x']);
+  }
+});
+
 Deno.test('a deleted object goes as a whole, with the name it was renamed from', async () => {
   const { node, phone, work } = await single();
   await using _ = node;
@@ -52,8 +80,8 @@ Deno.test('a deleted object goes as a whole, with the name it was renamed from',
   await calendar.remove('y', {});
   node.clock.tick(KEEP_MS - 1);
   await clean(node.store);
-  // `x` is gone since yesterday, and the deletion of `y` is still here.
-  assertEquals(await items(node), 2);
+  // `x` is gone since yesterday. `y` can still be restored: its content and its deletion are here.
+  assertEquals(await items(node), 3);
   const { token } = await work();
   assertEquals((await calendar.changes(token)).kind, 'ok');
   node.clock.tick(1);
@@ -68,7 +96,7 @@ Deno.test('a deleted object goes as a whole, with the name it was renamed from',
 });
 
 Deno.test('what the peer does not have is always kept', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { facade, clock } = both;
   facade.store.setCatchUp(() => Promise.resolve(true));
   const calendar = await both.atFacade();
@@ -96,11 +124,10 @@ Deno.test('what the peer does not have is always kept', async () => {
   clock.tick(KEEP_MS);
   await clean(facade.store);
   assertEquals(await items(facade), 1);
-  await closePair(both);
 });
 
 Deno.test('a deletion waits until the node has caught up, and the clean-up asks for it', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { facade, clock } = both;
   await (await both.atFacade()).put('x', event('u'), {});
   await (await both.atFacade()).remove('x', {});
@@ -122,11 +149,10 @@ Deno.test('a deletion waits until the node has caught up, and the clean-up asks 
   assertEquals([asked, await items(facade)], [3, 0]);
   await clean(facade.store);
   assertEquals(asked, 3);
-  await closePair(both);
 });
 
 Deno.test('a deletion takes along the duplicate that it replaced under another name', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { home, clock } = both;
   await (await both.atFacade()).put('two', event('same'), {});
   clock.tick();
@@ -142,7 +168,26 @@ Deno.test('a deletion takes along the duplicate that it replaced under another n
   assertEquals(await items(home), 0);
   assertEquals(await shownIn(await both.atHome()), {});
   await requireConsistent(home);
-  await closePair(both);
+});
+
+Deno.test('a deletion after several renames leaves nothing that could come back', async () => {
+  const { node, phone, entry, work } = await single();
+  await using _ = node;
+  await (await work()).put('a', event(null), {});
+  const session = await login(node, phone);
+  const at = (name: string) => ({ path: 'work', name });
+  await session.move(at('a'), at('b'), {}, false);
+  await session.move(at('b'), at('c'), {}, false);
+  node.clock.tick(DAY);
+  await (await work()).remove('c', {});
+  // The deletions of `a` and `b` go a day earlier, then only this one is left to hold them back.
+  for (const time of [KEEP_MS - DAY, DAY]) {
+    node.clock.tick(time);
+    await clean(node.store);
+    assertEquals(await shownIn(await work()), {});
+    assertEquals(await conflictsIn(node, entry.id), []);
+  }
+  assertEquals(await items(node), 0);
 });
 
 Deno.test('Home does not shorten its history', async () => {

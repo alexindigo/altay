@@ -18,8 +18,12 @@ export class CatchUps {
   readonly #clock: () => number;
   readonly #limit: number;
   #run: CatchUp | null = null;
+  #link = 0;
+  /** Counts the questions to the peer. */
   #step = 0;
-  /** Which device got `behind` for which path, and when. In memory only. */
+  /** The latest question that was answered. */
+  #answered = 0;
+  /** Which device got `behind` for which path, and when it had asked. In memory only. */
   readonly #refused = new Map<string, number>();
   #since = -Infinity;
 
@@ -32,7 +36,9 @@ export class CatchUps {
   /** What was heard from an earlier peer does not count for the next one. */
   set(run: CatchUp | null): void {
     this.#run = run;
+    this.#link++;
     this.#since = -Infinity;
+    this.#answered = 0;
   }
 
   /** When the last catching up that succeeded began. */
@@ -40,30 +46,59 @@ export class CatchUps {
     return this.#since;
   }
 
-  /** True also without a peer: then there is nothing to wait for. */
+  /** Marks the arrival of a request. Only questions after it can settle the request. */
+  get asked(): number {
+    return this.#step;
+  }
+
+  /**
+   * Has this node everything that the peer had when the request arrived? True also when another request
+   * asked and got the answer, and without a peer: then there is nothing to wait for.
+   */
+  isSettled(asked: number): boolean {
+    return !this.#isPaired() || this.#answered > asked;
+  }
+
+  /** Asks the peer. Whether it succeeded is judged when it ends, not by its own answer alone. */
   async now(): Promise<boolean> {
-    if (!this.#isPaired()) {
-      this.#refused.clear();
-      return true;
-    }
-    if (this.#run === null) return false;
+    const { asked } = this;
+    if (this.#isPaired() && this.#run !== null) await this.#ask(this.#run);
+    if (!this.#isPaired()) this.#refused.clear();
+    return this.isSettled(asked);
+  }
+
+  async #ask(run: CatchUp): Promise<void> {
     const since = this.#clock();
     const step = ++this.#step;
-    if (!await within(this.#run, this.#limit)) return false;
+    const link = this.#link;
+    if (!await within(run, this.#limit)) return;
+    // Another link has taken over meanwhile. What the old one heard says nothing about its peer.
+    if (this.#link !== link) return;
     this.#since = Math.max(this.#since, since);
-    // Only what was refused before the peer was asked is settled by its answer.
-    for (const [who, when] of this.#refused) {
-      if (when < step) this.#refused.delete(who);
+    this.#answered = Math.max(this.#answered, step);
+    for (const [who, asked] of this.#refused) {
+      if (asked < step) this.#refused.delete(who);
     }
+  }
+
+  /**
+   * Remembers that a request got `behind`. Returns false, and remembers nothing, when it is settled or
+   * no longer `isBehind`. Nothing can happen between that check and the refusal: there is no `await`.
+   */
+  refuse(
+    device: Id,
+    path: string,
+    asked: number,
+    isBehind: () => boolean,
+  ): boolean {
+    if (this.isSettled(asked) || !isBehind()) return false;
+    const who = `${device} ${path}`;
+    this.#refused.set(who, Math.max(asked, this.#refused.get(who) ?? 0));
     return true;
   }
 
-  refuse(device: Id, path: string): void {
-    this.#refused.set(`${device} ${path}`, this.#step);
-  }
-
   wasRefused(device: Id, path: string): boolean {
-    return this.#refused.has(`${device} ${path}`);
+    return this.#isPaired() && this.#refused.has(`${device} ${path}`);
   }
 }
 

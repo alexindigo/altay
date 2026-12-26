@@ -21,6 +21,7 @@ import { deviceKeys, newRoot } from '#altay/crypto/keys.ts';
 import { parsePassword } from '#altay/crypto/password.ts';
 import {
   changeKeyrings,
+  deviceById,
   deviceByVerifier,
   forgetCollection,
   isPathUsed,
@@ -88,7 +89,7 @@ class StoredSession implements Session {
     return this.#store.read(async (db) => {
       const found: Collection[] = [];
       const keyring = await currentKeyring(db, this.#device);
-      for (const entry of keyring?.collections ?? []) {
+      for (const entry of keyring.collections) {
         const place = await openPlace(db, entry);
         if (place === null) continue;
         found.push(
@@ -100,15 +101,30 @@ class StoredSession implements Session {
   }
 
   async collection(path: string): Promise<Collection | 'not-found' | Behind> {
+    const { catchUps } = this.#store;
+    const { asked } = catchUps;
     const found = await this.#find(path);
     if (found !== 'unknown') return found;
-    const { catchUps } = this.#store;
-    if (!await catchUps.now()) {
-      if (PATH.test(path)) catchUps.refuse(this.#device.id, path);
-      return BEHIND;
+    await catchUps.now();
+    while (true) {
+      // Opening the keyring takes time. What was read before it must still hold after it.
+      const settled = catchUps.isSettled(asked);
+      const version = this.#version();
+      const again = await this.#find(path);
+      if (again !== 'unknown') return again;
+      if (settled) return 'not-found';
+      const isBehind = () => this.#version() === version;
+      // Of the paths that no calendar can have, none is worth remembering.
+      const noted = PATH.test(path) ? path : '';
+      if (catchUps.refuse(this.#device.id, noted, asked, isBehind)) {
+        return BEHIND;
+      }
     }
-    const again = await this.#find(path);
-    return again === 'unknown' ? 'not-found' : again;
+  }
+
+  /** Of the device record, which holds the paths. */
+  #version(): number | undefined {
+    return this.#store.look((db) => deviceById(db, this.#device.id)?.version);
   }
 
   #find(path: string): Promise<Collection | 'not-found' | 'unknown'> {
@@ -134,6 +150,7 @@ class StoredSession implements Session {
         return { kind: 'invalid-data' };
       }
       return await this.#store.write(async (db) => {
+        await currentKeyring(db, this.#device); // The device may be gone by now.
         if (isPathUsed(db, path)) return { kind: 'exists' };
         const entry: KeyringEntry = {
           path,

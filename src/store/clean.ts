@@ -1,4 +1,4 @@
-// What may be removed, and when. See the Home-Facade API, section 7.4.
+// What may be removed, and when. See the Home-Facade API, section 7.4 and amendment 6.
 import type { Id, Mark, Position } from '#altay/contract/ids.ts';
 import { type Database, row, rows, run } from './database.ts';
 import { nextPos, readNode } from './log.ts';
@@ -110,15 +110,19 @@ function lastShared(revisions: readonly Old[]): number | null {
   return last;
 }
 
-/** Row 3: replaced by a revision that is shared too, and shared itself since `limit` or longer. */
+/**
+ * Row 3 (amendment 6): a held revision that replaces it is shared since `limit` or longer. So a version
+ * stays for its time after it was replaced, however old it was then.
+ */
 function oldHistory(db: Database, collection: Id, limit: number): Old[] {
   return rows<Old>(
     db,
-    `${OLD} WHERE r.collection = ? AND r.place = 'held' AND r.shared <= ?
+    `${OLD} WHERE r.collection = ? AND r.place = 'held'
+       AND r.shared IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev)
        AND EXISTS (SELECT 1 FROM replaces x JOIN revisions y ON y.rev = x.rev
          WHERE x.collection = r.collection AND x.mark = r.mark
-           AND x.rev <> r.rev AND y.shared IS NOT NULL)`,
+           AND x.rev <> r.rev AND y.shared <= ?)`,
     collection,
     limit,
   );

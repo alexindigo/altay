@@ -5,7 +5,6 @@ import { row, rows } from '#altay/store/database.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import { readNode } from '#altay/store/log.ts';
 import {
-  closePair,
   dump,
   etagOf,
   event,
@@ -31,18 +30,17 @@ function spoiled(revision: Revision): Revision {
 }
 
 Deno.test('a revision that arrives again changes nothing', async () => {
-  const both = await pair();
+  await using both = await pair();
   await (await both.atFacade()).put('x', event('u'), {});
   const revisions = await both.facade.held();
   await importRevisions(both.home.store, [...revisions, ...revisions]);
   const before = await dump(both.home);
   await importRevisions(both.home.store, revisions);
   assertEquals(await dump(both.home), before);
-  await closePair(both);
 });
 
 Deno.test('an own revision that comes back is shared from then on', async () => {
-  const both = await pair();
+  await using both = await pair();
   await (await both.atHome()).put('x', event('u'), {});
   const shared = () =>
     both.home.read((db) =>
@@ -51,11 +49,10 @@ Deno.test('an own revision that comes back is shared from then on', async () => 
   assertEquals(await shared(), 1);
   await importRevisions(both.home.store, await both.home.held());
   assertEquals(await shared(), 0);
-  await closePair(both);
 });
 
 Deno.test('one that a held revision replaces goes to history', async () => {
-  const both = await pair();
+  await using both = await pair();
   const calendar = await both.atFacade();
   await calendar.put('x', event('u', '1'), {});
   const last = etagOf(await calendar.put('x', event('u', '2'), {}));
@@ -65,11 +62,10 @@ Deno.test('one that a held revision replaces goes to history', async () => {
   await importRevisions(both.home.store, [first]);
   assertEquals(await shownIn(await both.atHome()), { x: last });
   await requireConsistent(both.home);
-  await closePair(both);
 });
 
 Deno.test('Home does not trust, but keeps, and tells the Facade once', async () => {
-  const both = await pair();
+  await using both = await pair();
   await (await both.atFacade()).put('x', event('u'), {});
   const [props, item] = await both.facade.held();
   const stranger = { ...item, collection: newId(), rev: `${newId()}.1` };
@@ -89,11 +85,10 @@ Deno.test('Home does not trust, but keeps, and tells the Facade once', async () 
   await importRevisions(both.home.store, [item, props]);
   assertEquals(await shownIn(await both.atHome()), {});
   await requireConsistent(both.home);
-  await closePair(both);
 });
 
 Deno.test('a Facade ignores what was rejected or belongs to a removed calendar', async () => {
-  const both = await pair();
+  await using both = await pair();
   await (await both.atHome()).put('x', event('u'), {});
   const [props, item] = await both.home.held();
   await both.facade.sql('INSERT INTO rejected (rev) VALUES (?)', item.rev);
@@ -104,11 +99,10 @@ Deno.test('a Facade ignores what was rejected or belongs to a removed calendar',
   const late = { ...props, collection: gone, rev: `${newId()}.1` };
   await importRevisions(both.facade.store, [late]);
   assertEquals(await places(both.facade), ['held 1']);
-  await closePair(both);
 });
 
 Deno.test('Home keeps edits to a removed calendar as history', async () => {
-  const both = await pair();
+  await using both = await pair();
   await (await both.atFacade()).put('x', event('u'), {});
   await (await login(both.home, both.phone)).removeCollection('work');
   await send(both.facade, both.home);
@@ -118,11 +112,10 @@ Deno.test('Home keeps edits to a removed calendar as history', async () => {
   );
   assertEquals(known, undefined);
   await requireConsistent(both.home);
-  await closePair(both);
 });
 
 Deno.test('a phone hears of a name that goes because another one arrives', async () => {
-  const both = await pair();
+  await using both = await pair();
   const there = await both.atHome();
   await there.put('x', event('u'), {});
   await send(both.home, both.facade);
@@ -145,11 +138,10 @@ Deno.test('a phone hears of a name that goes because another one arrives', async
   both.clock.tick();
   await there.put('b', event('v'), {});
   assertEquals(await arrives(), [['b'], ['a']]);
-  await closePair(both);
 });
 
 Deno.test('something that is no revision is refused as a whole', async () => {
-  const both = await pair();
+  await using both = await pair();
   await (await both.atFacade()).put('x', event('u'), {});
   const [, item] = await both.facade.held();
   const before = await dump(both.home);
@@ -160,11 +152,10 @@ Deno.test('something that is no revision is refused as a whole', async () => {
     );
   }
   assertEquals(await dump(both.home), before);
-  await closePair(both);
 });
 
 Deno.test('an error while storing leaves nothing, not even a used seq', async () => {
-  const both = await pair();
+  await using both = await pair();
   await (await both.atHome()).put('y', event('v'), {});
   await (await both.atFacade()).put('x', event('u'), {});
   const revisions = await both.facade.held();
@@ -198,5 +189,4 @@ Deno.test('an error while storing leaves nothing, not even a used seq', async ()
   const { seq } = await both.home.read(readNode);
   const etag = etagOf(await calendar.put('x', event('u'), {}));
   assertEquals(etag.split('~')[0], `"${both.home.store.run}.${seq + 1}`);
-  await closePair(both);
 });
