@@ -32,7 +32,7 @@ Deno.test('a pause ends by itself, and not before', () => {
     assertThrows(() => call('POST /session', wrong), Refused);
   }
   assertThrows(() => call('POST /session', right), Refused, 'too many');
-  wait(4 * MINUTE);
+  wait(14 * MINUTE);
   assertThrows(() => call('POST /session', right), Refused, 'too many');
   wait(MINUTE);
   assertThrows(() => call('POST /session', wrong), Refused, 'wrong');
