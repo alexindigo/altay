@@ -1,0 +1,9 @@
+# Certificate files for Home, in addition to compose.home.yml. Not needed with a Facade.
+services:
+  altay:
+    environment:
+      ALTAY_HTTPS_CERTIFICATE: /certificates/fullchain.pem
+      ALTAY_HTTPS_KEY: /certificates/privkey.pem
+    volumes:
+      # The folder and both files must be readable for the user with the number 1000.
+      - ${ALTAY_CERTIFICATES:?the folder with fullchain.pem and privkey.pem}:/certificates:ro

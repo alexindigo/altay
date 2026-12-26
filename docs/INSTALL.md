@@ -5,9 +5,9 @@ images yet: you build Altay from the source. The truth is in this repository:
 [defaults/altay.toml](../defaults/altay.toml), the [Dockerfile](../Dockerfile)
 and [deploy](../deploy).
 
-**What works now:** the role Home, with calendars and contacts over HTTPS, the
-web pages, backup and restore. **What does not:** the role Facade. Altay refuses
-to start with it.
+Altay runs in one of two roles. **Home** is on a machine in your own network and
+has everything. A **Facade** is optional: a small public server that keeps
+phones in sync while they are away. Start with Home. Section 6 adds the Facade.
 
 ## 1. Before you start
 
@@ -19,8 +19,9 @@ to start with it.
 | 4 | An entry for the name in the DNS of your home network, with the address of that machine         | Phones have to find Home                                                                               |
 
 Home does not have to be reachable from the internet, and you should not make it
-so. The certificate can come from Let's Encrypt with the DNS method, which needs
-no open port.
+so. With a Facade you need no certificate of your own: leave number 3 out. The
+certificate can come from Let's Encrypt with the DNS method, which needs no open
+port.
 
 ## 2. Build
 
@@ -52,9 +53,12 @@ readable for the user with the number 1000, because Altay does not run as root.
 ```sh
 cd deploy/docker
 export ALTAY_NAME=sync.example.com ALTAY_CERTIFICATES=/path/to/certificates TZ=Europe/Berlin
-docker compose -f compose.home.yml up -d
+docker compose -f compose.home.yml -f compose.certificate.yml up -d
 docker compose -f compose.home.yml logs
 ```
+
+If a Facade will get the certificate, leave out `compose.certificate.yml` and
+`ALTAY_CERTIFICATES`.
 
 The same without Compose:
 
@@ -120,19 +124,81 @@ new code, and the code is gone when there is an admin.
 A device can only be added when Altay has a public name and a certificate that
 is valid.
 
-## 6. Where things are
+## 6. Add a Facade
+
+You need a small server with a public address, such as a VPS, x86_64 or arm64,
+with a clock that is right.
+
+1. **DNS.** In the public DNS, point the name `sync.example.com` at the server.
+   In your home network the same name still points at Home. Apps then use one
+   name everywhere, and take the shorter way at home.
+2. **Firewall.** Open these ports of the server, and nothing else for Altay:
+
+   | # | Port | For                                                                                                      |
+   | - | ---- | -------------------------------------------------------------------------------------------------------- |
+   | 1 | 443  | Apps                                                                                                     |
+   | 2 | 80   | The check of Let's Encrypt, at the first certificate and at each renewal. Nothing else is answered there |
+   | 3 | 8443 | Home. Only the Home that you pair can use it                                                             |
+
+   Home needs no open port. It connects to the server by itself.
+3. **Start it** with Docker:
+
+   ```sh
+   cd deploy/docker
+   export ALTAY_NAME=sync.example.com TZ=Europe/Berlin
+   docker compose -f compose.facade.yml up -d
+   docker compose -f compose.facade.yml logs
+   ```
+
+   Or as a service, as in section 4, with `role = "facade"` and the `name` in
+   `/etc/altay/altay.toml`, and without the certificate files.
+4. **Pair it.** The log of the Facade has a line `info pairing code=...` with a
+   long code. Copy the whole code. In the pages of Home, open **Public server**
+   and enter it. The code works once, for 15 minutes. For a new one, restart the
+   Facade.
+5. **Wait for the certificate.** Home asks the Facade for one, and both use it.
+   By pairing you accept the terms of Let's Encrypt. When the pages say that the
+   certificate is ready, add your devices.
+
+The calendars and contacts on the disk of the Facade are encrypted, and it can
+open the data of a person only while one of their devices is asking. Do not make
+backups of the Facade: if it is lost, pair a new one. Changes that Home had not
+received are then lost.
+
+### End the pairing
+
+In the pages of Home, remove the public server. The Facade does not hear of
+that. To use it again, or before you give the server back, remove what it has:
+
+```sh
+# Docker, in the folder deploy/docker
+docker compose -f compose.facade.yml stop
+docker compose -f compose.facade.yml run --rm altay unpair --yes
+docker compose -f compose.facade.yml up -d
+
+# Service
+systemctl stop altay
+cd /etc/altay && runuser -u altay -- altay unpair --yes
+systemctl start altay
+```
+
+It then starts as a new Facade, with a new code in its log.
+
+## 7. Where things are
 
 | # | What                                                            | Docker                                       | Service                               |
 | - | --------------------------------------------------------------- | -------------------------------------------- | ------------------------------------- |
 | 1 | Database                                                        | `/data/altay.sqlite`                         | `/var/lib/altay/altay.sqlite`         |
 | 2 | Space kept free, so that deletions work on a full disk (16 MiB) | `/data/altay.sqlite-reserve`                 | `/var/lib/altay/altay.sqlite-reserve` |
 | 3 | Settings                                                        | Environment variables, or `/data/altay.toml` | `/etc/altay/altay.toml`               |
-| 4 | Certificate files                                               | Where you put them. They are not in a backup | The same                              |
+| 4 | Certificate files of your own                                   | Where you put them. They are not in a backup | The same                              |
 
-Altay reads the certificate files again every 10 minutes, so a renewal needs no
-restart.
+Altay reads certificate files again every 10 minutes, so a renewal needs no
+restart. The certificate of a Facade is in the database, and renews itself.
 
-## 7. Backup and restore
+## 8. Backup and restore
+
+Only Home has backups.
 
 A backup is one file, made while Altay runs. It has the keys and the calendars
 of the whole family in it, not encrypted. Keep it as safe as the machine itself.
@@ -169,13 +235,13 @@ The data from before is kept beside the database as
 from after the backup are not in it, so a device that you had removed since then
 is back.
 
-## 8. Health
+## 9. Health
 
 `altay health` asks the Altay on the same machine and ends with 0 when it
 answers and can read its database. The image does this every 30 seconds. From
 elsewhere in the home network, `http://<name>/health` answers `ok`.
 
-## 9. Settings
+## 10. Settings
 
 Few settings are in files or variables. Everything else is stored in the
 database. [defaults/altay.toml](../defaults/altay.toml) explains all of them. A
@@ -190,23 +256,31 @@ where it starts, or from the path in `ALTAY_CONFIG`.
 | 4 | `ALTAY_HTTPS_BIND`, `ALTAY_HTTPS_PORT`       | Address and port for apps. `::` is IPv4 and IPv6 | `0.0.0.0`, `443`                        |
 | 5 | `ALTAY_HTTPS_CERTIFICATE`, `ALTAY_HTTPS_KEY` | The certificate files                            | None                                    |
 | 6 | `ALTAY_HTTP_BIND`, `ALTAY_HTTP_PORT`         | Address and port for the browser                 | `0.0.0.0`, `80`                         |
-| 7 | `ALTAY_LOG_LEVEL`                            | `error`, `warning`, `info` or `debug`            | `info`                                  |
+| 7 | `ALTAY_LINK_BIND`, `ALTAY_LINK_PORT`         | Facade only: where Home connects                 | `0.0.0.0`, `8443`                       |
+| 8 | `ALTAY_LOG_LEVEL`                            | `error`, `warning`, `info` or `debug`            | `info`                                  |
 
 A wrong or unknown setting stops the start, and the log names all of them at
 once. The log never has names of people, calendars or files, and no passwords.
-The code of the first setup is the only secret in it.
+The codes of the first setup and of the pairing are the only secrets in it.
 
-## 10. Known limits
+## 11. Known limits
 
 - Over plain HTTP, calendars and contacts are refused with 403 and an
   explanation. That is on purpose.
+- The way to the certificate was tested only with a stand-in for Let's Encrypt.
+- If someone changes an event elsewhere, and you then edit and move it on a
+  phone that has just come home and has not refreshed yet, the phone can drop
+  the edit that you made together with the move.
+- During an outage between Home and Facade, a phone that has seen something
+  newer on one of them waits with its refresh on the other. It can still send
+  changes.
 - After each restart of Altay, every app lists its calendars once in full. It
   does not download unchanged items.
 - One data folder is for one running Altay. A second one does not start.
 - Do not put Altay behind a proxy that ends HTTPS: the proxy would see the
   passwords, and Altay could not tell apps apart by their address.
 
-## 11. Updating
+## 12. Updating
 
 Make a backup first. Then build the new version as in section 2, and:
 
