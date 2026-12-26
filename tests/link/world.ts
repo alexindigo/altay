@@ -1,0 +1,1625 @@
+// Home, Facade, phones, clocks and the network, moved to the real code from the model of the protocol. Outside
+// the nodes the world remembers what really happened, so that the checks can judge what apps are shown.
+import { idle, seedRandom } from './idle.ts';
+import type { Id, Position } from '#altay/contract/ids.ts';
+import type {
+  Collection,
+  NewItem,
+  Result,
+  Session,
+} from '#altay/contract/vault.ts';
+import { clean } from '#altay/store/clean.ts';
+import { rows } from '#altay/store/database.ts';
+import { StoredPairing } from '#altay/store/link/keep.ts';
+import { readExchange } from '#altay/store/link/exchange.ts';
+import type { Role } from '#altay/store/log.ts';
+import { AccessLostError } from '#altay/store/place.ts';
+import { splitMarks } from '#altay/store/revisions.ts';
+import { NotFilledError } from '#altay/store/vault.ts';
+import { OpenError } from '#altay/crypto/errors.ts';
+import { event, newPhone, type Phone as Secret, USER } from '../store/setup.ts';
+import * as admin from './admin.ts';
+import { checkRemovedDevices, checkSettled, judgeListing } from './checks.ts';
+import { describe, SimNetwork, SimTime } from './network.ts';
+import { type Names, PROPS, SimNode, Struck } from './node.ts';
+import { random, type Step } from './steps.ts';
+
+export const DAY = 86_400_000;
+export const KEEP = 180 * DAY;
+
+export type Config = {
+  seed: number;
+  /** For the fixed cases: no clock offsets, all phones careful, two entries per page. */
+  plain?: boolean;
+};
+
+export type Failure = { code: string; detail: string };
+
+/** What really happened to one revision, kept outside the nodes. */
+export type Truth = {
+  rev: Position;
+  node: Role;
+  id: Id;
+  name: string;
+  kind: string;
+  time: number;
+  /** World clock. */
+  written: number;
+  invalid: boolean;
+  /** Versions its author built on. */
+  knew: ReadonlySet<Position>;
+  acked: boolean;
+  /** Home has had it, as far as Home itself can know. */
+  atHome: boolean;
+  /** The present Facade has had it. */
+  atFacade: boolean;
+  /** An allowed exception. */
+  lost: string | null;
+  /** Clock of the last restored backup that lacked it. */
+  missing: number | null;
+  /** A restored Home lacked it, perhaps only for a while. */
+  wasLost: boolean;
+  /** The present Facade removed it because of its age. */
+  cleaned: boolean;
+};
+
+/** An edit that got 412 and was kept (amendment 14). */
+export type Refused = {
+  rev: Position;
+  id: Id;
+  invalid: boolean;
+  /** No node has it any more, and the design allows that. */
+  lost: string | null;
+};
+
+export type Copy = {
+  etag: string | null;
+  uid: string;
+  dirty: 'no' | 'new' | 'edit' | 'deleted';
+};
+
+export type PhonePath = {
+  token: string | null;
+  /** The collection of the token. */
+  id: Id | null;
+  items: Map<string, Copy>;
+  /** Revisions the phone was shown, or wrote after its last listing. */
+  seen: Map<string, Map<Position, 'listing' | 'write'>>;
+};
+
+export type Phone = {
+  index: number;
+  device: Id;
+  at: Role;
+  /** Sends conditions and tokens. */
+  careful: boolean;
+  paths: Map<string, PhonePath>;
+  /** A request that has no answer yet. */
+  wait: object | null;
+  /** Listings and 404s received. */
+  answers: number;
+  fullLists: number;
+};
+
+type Backup = {
+  files: string;
+  clock: number;
+  pairing: number;
+  known: ReadonlySet<Id>;
+  had: ReadonlySet<Position>;
+};
+
+/** An access change the admin made. */
+export type Grant = {
+  device: Id;
+  id: Id;
+  gives: boolean;
+  at: Position;
+  /** The present Facade has a record that includes it. */
+  reached: boolean;
+  /** Case 4 of 10.1 took it back, and the web UI says so. */
+  listed: boolean;
+};
+
+/** What a write is about to create. */
+type Writing = {
+  name: (kind: string) => string;
+  base: (kind: string) => Position[];
+  invalid: boolean;
+  created: Position[];
+};
+
+const PATHS = ['p0', 'p1', 'p2'];
+const START = Date.UTC(2026, 11, 26);
+
+export const revOf = (etag: string) => etag.slice(1, etag.indexOf('~'));
+
+export class World implements Names {
+  readonly time = new SimTime(START);
+  readonly network: SimNetwork;
+  home!: SimNode;
+  facade!: SimNode;
+  readonly phones: Phone[] = [];
+  readonly truth = new Map<Position, Truth>();
+  readonly failures: Failure[] = [];
+  readonly counts = new Map<string, number>();
+  readonly removedDevices = new Set<Id>();
+  readonly known: Record<Role, Set<Id>> = {
+    home: new Set(),
+    facade: new Set(),
+  };
+  /** Devices this Facade has had. */
+  readonly had = new Set<Id>();
+  /** Collections the admin gave up, with the reason. */
+  readonly given = new Map<Id, string>();
+  readonly grants: Grant[] = [];
+  readonly refused = new Map<Position, Refused>();
+  readonly trace: string[] = [];
+  readonly root = Deno.makeTempDirSync();
+  readonly #config: Config;
+  readonly #secrets = new Map<Id, Secret>();
+  /** Which grants a device record, named by its sealed keyring, stands for. */
+  readonly #records = new Map<string, Grant[]>();
+  /** What each node had after its last commit. */
+  readonly #present: Record<Role, Set<Position>> = {
+    home: new Set(),
+    facade: new Set(),
+  };
+  #devices: Map<Id, string> = new Map();
+  #merged: string | null = null;
+  #decided = 'null';
+  readonly #differences = new Set<string>();
+  #writing: Writing | null = null;
+  readonly #backups: Backup[] = [];
+  readonly #usedPaths = new Set<string>();
+  /** Short names for the trace. */
+  readonly #labels = new Map<string, string>();
+  #pairing = 1;
+  #serial = 0;
+  readonly #offsets: Record<Role, number>;
+  readonly #pageSize: number;
+  readonly #random: () => number;
+
+  private constructor(config: Config) {
+    this.#config = config;
+    const next = this.#random = random(config.seed ^ 0x2545f491);
+    const list = [0, 0, 0, 5000, -5000, 3_600_000, -DAY, DAY];
+    const offset = () => config.plain ? 0 : list[next() % list.length];
+    this.#offsets = { home: offset(), facade: offset() };
+    this.#pageSize = config.plain ? 2 : 1 + next() % 4;
+    this.network = new SimNetwork({
+      isInvalid: (rev) =>
+        (this.truth.get(rev) ?? this.refused.get(rev))?.invalid ?? false,
+      note: (text) => this.note(text),
+    });
+  }
+
+  static async create(config: Config): Promise<World> {
+    seedRandom(random(config.seed ^ 0x1b873593));
+    const w = new World(config);
+    const next = w.#random;
+    w.home = w.#newNode('home');
+    w.facade = w.#newNode('facade');
+    await w.#pairNodes();
+    for (let i = 0; i < 3; i++) {
+      const device = await w.#addAtHome();
+      w.phones.push({
+        index: i,
+        device,
+        at: 'home',
+        careful: config.plain || i < 2 || next() % 3 > 0,
+        paths: new Map(),
+        wait: null,
+        answers: 0,
+        fullLists: 0,
+      });
+    }
+    await w.addCollection('p0');
+    await w.addCollection('p1');
+    if (config.plain || next() % 8 > 0) {
+      await w.setLink(true);
+      await w.calm();
+      for (const phone of w.phones) {
+        for (const path of PATHS) await w.sync(phone, path);
+      }
+      await w.calm();
+    }
+    return w;
+  }
+
+  async close(): Promise<void> {
+    this.network.up = false;
+    this.network.abandon();
+    await this.home.close();
+    await this.facade.close();
+    await idle();
+    Deno.removeSync(this.root, { recursive: true });
+  }
+
+  #newNode(role: Role): SimNode {
+    this.#present[role] = new Set();
+    return new SimNode({
+      role,
+      root: this.root,
+      time: this.time,
+      offset: this.#offsets[role],
+      network: this.network,
+      limits: { bytes: 8 * 1024 * 1024, items: this.#pageSize },
+      names: this,
+    });
+  }
+
+  /** What `enroll` does on both sides. */
+  async #pairNodes(): Promise<void> {
+    const peer = { url: 'https://facade:1', pin: 'pin', node: 'facade' };
+    new StoredPairing(this.facade.store).write({
+      secret: null,
+      peer: { pin: 'pin', node: 'home' },
+    });
+    await this.home.home?.close();
+    await this.home.link.pair(peer);
+    this.home.startHome();
+    await idle();
+  }
+
+  // Helpers
+
+  get clock(): number {
+    return this.time.now;
+  }
+
+  note(text: string): void {
+    this.trace.push(text);
+  }
+
+  /** The trace with short names. */
+  story(): string {
+    return this.trace.join('\n').replace(
+      /[a-z2-7]{26}/g,
+      (id) => this.#labels.get(id) ?? id.slice(0, 4),
+    );
+  }
+
+  label(id: string, text: string): void {
+    this.#labels.set(id, text);
+  }
+
+  fail(code: string, detail: string): void {
+    if (this.failures.some((one) => one.code === code)) return;
+    this.failures.push({ code, detail });
+    this.note(`!!! ${code}: ${detail}`);
+  }
+
+  count(what: string): void {
+    this.counts.set(what, (this.counts.get(what) ?? 0) + 1);
+  }
+
+  node(role: Role): SimNode {
+    return role === 'home' ? this.home : this.facade;
+  }
+
+  get paired(): boolean {
+    return this.home.link.isPaired();
+  }
+
+  nameOf(rev: Position): string {
+    return this.truth.get(rev)!.name;
+  }
+
+  unlockOf(device: Id) {
+    return this.#secrets.get(device)?.unlock ?? null;
+  }
+
+  /** What a commit has changed. Nothing else can have happened since. */
+  committed(node: SimNode): void {
+    type Row = {
+      rev: Position;
+      collection: Id;
+      kind: string;
+      time: number;
+      place: string;
+      replaces: string;
+    };
+    const { role } = node;
+    const old = this.#present[role];
+    const all = node.look((db) =>
+      rows<Row>(
+        db,
+        `SELECT rev, collection, kind, time, place, replaces
+         FROM revisions ORDER BY id`,
+      )
+    );
+    for (const one of all) {
+      // Home puts a refused edit that it cannot open among the unreadable ones.
+      if (this.refused.has(one.rev)) continue;
+      if (!this.truth.has(one.rev)) this.#created(node, one);
+      else if (!old.has(one.rev)) this.#stored(role, one.rev);
+    }
+    const now = new Set(all.map(({ rev }) => rev));
+    if (role === 'facade') {
+      for (const rev of old) {
+        const t = this.truth.get(rev);
+        if (t !== undefined && !now.has(rev)) t.cleaned = true;
+      }
+    }
+    this.#present[role] = now;
+    if (role === 'home') this.#recordsMade(node);
+    else {
+      for (const sealed of node.picture.devices.values()) {
+        for (const g of this.#records.get(sealed) ?? []) g.reached = true;
+      }
+    }
+  }
+
+  #created(
+    { role }: SimNode,
+    { rev, collection, kind, time, replaces }: {
+      rev: Position;
+      collection: Id;
+      kind: string;
+      time: number;
+      replaces: string;
+    },
+  ): void {
+    const writing = this.#writing;
+    if (writing === null) throw new Error('nobody wrote this revision');
+    const knew = new Set<Position>();
+    for (const one of writing.base(kind)) {
+      knew.add(one);
+      for (const older of this.truth.get(one)?.knew ?? []) knew.add(older);
+    }
+    this.truth.set(rev, {
+      rev,
+      node: role,
+      id: collection,
+      name: writing.name(kind),
+      kind,
+      time,
+      written: this.clock,
+      invalid: writing.invalid && kind !== 'deleted',
+      knew,
+      acked: false,
+      atHome: role === 'home',
+      atFacade: role === 'facade',
+      lost: null,
+      missing: null,
+      wasLost: false,
+      cleaned: false,
+    });
+    writing.created.push(rev);
+    this.note(
+      `    ${rev} = ${kind} ${collection}/${writing.name(kind)} replaces ` +
+        `${splitMarks(replaces).length}, knew [${[...knew].join(' ')}]` +
+        (writing.invalid ? ' invalid' : ''),
+    );
+  }
+
+  #stored(role: Role, rev: Position): void {
+    const t = this.truth.get(rev)!;
+    if (role === 'facade') t.atFacade = true;
+    else {
+      t.atHome = true;
+      t.missing = null;
+    }
+    t.lost = null;
+    t.cleaned = false;
+  }
+
+  /** Follows which decisions of the admin the present records of Home stand for. */
+  #recordsMade(home: SimNode): void {
+    const { devices } = home.picture;
+    const { waiting, decided } = home.look(readExchange);
+    const merged = waiting?.merged ?? null;
+    const afterRollback = merged !== null && merged !== this.#merged &&
+      this.#mergedAfterRollback(home);
+    this.#merged = merged;
+    for (const [device, sealed] of devices) {
+      const old = this.#devices.get(device);
+      const theirs = this.facade.picture.devices.get(device);
+      const bases = [old, ...afterRollback ? [theirs] : []]
+        .flatMap((one) =>
+          one === undefined ? [] : this.#records.get(one) ?? []
+        );
+      if (sealed === old && !afterRollback) continue;
+      this.#records.set(sealed, this.grants.filter((g) => bases.includes(g)));
+    }
+    this.#devices = new Map(devices);
+    if (decided !== null && afterRollback) this.#readDifferences(home);
+  }
+
+  /** Only then are the records of the Facade a basis for new ones (10.1). */
+  #mergedAfterRollback(home: SimNode): boolean {
+    const text = JSON.stringify(home.look(readExchange).decided);
+    const news = text !== this.#decided;
+    this.#decided = text;
+    return news;
+  }
+
+  #readDifferences(home: SimNode): void {
+    type Row = {
+      device: Id;
+      collection: Id;
+      result: string | null;
+      time: number;
+    };
+    const found = home.look((db) =>
+      rows<Row>(db, 'SELECT * FROM access_differences')
+    );
+    for (const { device, collection, result, time } of found) {
+      const one = `${device} ${collection} ${time}`;
+      if (result !== null || this.#differences.has(one)) continue;
+      this.#differences.add(one);
+      this.note(`    listed: ${device} has no access to ${collection}`);
+      for (const g of this.grants) {
+        if (g.device === device && g.id === collection && g.gives) {
+          g.listed = true;
+        }
+      }
+    }
+  }
+
+  /** The record that Home has for this device includes this change. */
+  includedAtHome(g: Grant): boolean {
+    const sealed = this.home.picture.devices.get(g.device);
+    return sealed !== undefined &&
+      (this.#records.get(sealed)?.includes(g) ?? false);
+  }
+
+  // Phones
+
+  phonePath(phone: Phone, path: string): PhonePath {
+    let p = phone.paths.get(path);
+    if (p === undefined) {
+      p = { token: null, id: null, items: new Map(), seen: new Map() };
+      phone.paths.set(path, p);
+    }
+    return p;
+  }
+
+  #see(
+    p: PhonePath,
+    name: string,
+    rev: Position,
+    how: 'listing' | 'write',
+  ): void {
+    const map = p.seen.get(name) ?? new Map();
+    p.seen.set(name, map);
+    if (map.get(rev) !== 'listing') map.set(rev, how);
+  }
+
+  #reachable(phone: Phone): boolean {
+    return phone.at === 'home' || this.paired;
+  }
+
+  /** A local edit; it is sent at the next sync. */
+  edit(phone: Phone, path: string, name: string, uid?: string): void {
+    if (phone.wait) return;
+    const p = this.phonePath(phone, path);
+    const copy = p.items.get(name);
+    if (copy?.dirty === 'deleted') return;
+    if (copy) {
+      if (copy.dirty === 'no') copy.dirty = 'edit';
+    } else {
+      p.items.set(name, {
+        etag: null,
+        uid: uid ?? `u${++this.#serial}`,
+        dirty: 'new',
+      });
+    }
+    this.note(`phone${phone.index} edits ${path}/${name}`);
+  }
+
+  erase(phone: Phone, path: string, name: string): void {
+    if (phone.wait) return;
+    const p = this.phonePath(phone, path);
+    const copy = p.items.get(name);
+    if (!copy) return;
+    if (copy.dirty === 'new') p.items.delete(name);
+    else copy.dirty = 'deleted';
+    this.note(`phone${phone.index} deletes ${path}/${name}`);
+  }
+
+  /** Runs the requests of one phone until they are answered or wait for the link. */
+  async #ask(
+    phone: Phone,
+    work: (node: SimNode, present: () => boolean) => Promise<void>,
+  ): Promise<void> {
+    if (phone.wait || !this.#reachable(phone)) return;
+    const node = this.node(phone.at);
+    const { store } = node;
+    const token = phone.wait = {};
+    const present = () => phone.wait === token && node.store === store;
+    const task = async () => {
+      try {
+        await work(node, present);
+      } catch (error) {
+        if (error instanceof Struck || node.struck || !present()) return;
+        if (error instanceof AccessLostError) return;
+        if (error instanceof OpenError) {
+          this.fail('6-key', `${phone.device} cannot open an item`);
+        } else this.fail('0-error', String((error as Error).stack ?? error));
+      } finally {
+        if (phone.wait === token) phone.wait = null;
+      }
+    };
+    void task();
+    await idle();
+  }
+
+  async #login(node: SimNode, phone: Phone): Promise<Session | null> {
+    const { password } = this.#secrets.get(phone.device)!;
+    try {
+      return await node.vault.unlock(USER, password);
+    } catch (error) {
+      if (error instanceof NotFilledError) return null;
+      throw error;
+    }
+  }
+
+  /** Runs a write, and knows what its revisions are based on. */
+  async #write<T>(
+    node: SimNode,
+    writing: () => Pick<Writing, 'name' | 'base'> & { invalid?: boolean },
+    work: () => Promise<T>,
+  ): Promise<{ result: T; created: Position[] }> {
+    const created: Position[] = [];
+    node.atNextWrite = () => {
+      this.#writing = { invalid: false, ...writing(), created };
+    };
+    const running = work();
+    // A write that was refused before its turn has none.
+    if (node.atNextWrite !== null) {
+      const hook = node.atNextWrite;
+      const result = await running;
+      if (node.atNextWrite === hook) node.atNextWrite = null;
+      return { result, created };
+    }
+    return { result: await running, created };
+  }
+
+  /** Row 1 of 7.1: what the node holds of this object and of those it hides (7.3). */
+  #baseOf(node: SimNode, id: Id, name: string): Position[] {
+    const { visible, hidden } = node.view(id);
+    const uid = visible.get(name)?.uidTag ?? null;
+    const names = [
+      name,
+      ...hidden.filter(({ uidTag }) => uid !== null && uidTag === uid)
+        .map((one) => one.name),
+    ];
+    return names.flatMap((one) => node.revisions(id, one))
+      .map(({ rev }) => rev);
+  }
+
+  /** Like DAVx5: local changes first, then the listing. */
+  async sync(
+    phone: Phone,
+    path: string,
+    how: {
+      uploads?: number;
+      read?: boolean;
+      loseReply?: boolean;
+      invalid?: boolean;
+    } = {},
+  ): Promise<void> {
+    await this.#ask(phone, async (node, present) => {
+      const p = this.phonePath(phone, path);
+      const session = await this.#login(node, phone);
+      if (session === null || !present()) return;
+      const found = await session.collection(path);
+      if (!present()) return;
+      if (typeof found !== 'string' && 'kind' in found) {
+        this.note(`phone${phone.index} ${path} at ${phone.at}: 503`);
+        return;
+      }
+      let left = how.uploads ?? Infinity;
+      for (const [name, copy] of [...p.items]) {
+        if (copy.dirty === 'no') continue;
+        if (left-- <= 0) return;
+        const on = await this.#upload(node, phone, path, found, name, how);
+        if (!on || !present()) return;
+      }
+      if (how.read === false) return;
+      if (found === 'not-found') this.#pathGone(phone, path);
+      else await this.#read(node, phone, path, found, present);
+    });
+  }
+
+  /** Returns whether the phone goes on. */
+  async #upload(
+    node: SimNode,
+    phone: Phone,
+    path: string,
+    found: Collection | 'not-found',
+    name: string,
+    how: { loseReply?: boolean; invalid?: boolean },
+  ): Promise<boolean> {
+    const p = this.phonePath(phone, path);
+    const copy = p.items.get(name)!;
+    const gone = copy.dirty === 'deleted';
+    let result: Result = { kind: 'not-found' };
+    let created: Position[] = [];
+    const id = node.accessOf(phone.device).get(path);
+    if (found !== 'not-found' && id !== undefined) {
+      const { etag } = copy;
+      const when = !phone.careful
+        ? {}
+        : etag !== null
+        ? { match: [etag] }
+        : { noneMatch: '*' as const };
+      const writing = () => {
+        const shown = node.view(id).visible.get(name)?.rev;
+        const onShown = when.match === undefined || shown === revOf(etag!);
+        const base = onShown ? this.#baseOf(node, id, name) : [revOf(etag!)];
+        const invalid = how.invalid === true && phone.at === 'facade';
+        return { name: () => name, base: () => base, invalid };
+      };
+      ({ result, created } = await this.#write(
+        node,
+        writing,
+        () =>
+          gone
+            ? found.remove(name, when)
+            : found.put(name, event(copy.uid, String(++this.#serial)), when),
+      ));
+    }
+    this.note(
+      `phone${phone.index} ${gone ? 'DELETE' : 'PUT'} ${path}/${name} at ` +
+        `${phone.at} if ${copy.etag && revOf(copy.etag)} -> ${result.kind}`,
+    );
+    // What the DAV layer does before it answers 412.
+    if (!gone && result.kind === 'precondition-failed') {
+      const item = event(copy.uid, String(++this.#serial));
+      await this.#keep(node, id!, found as Collection, name, item, how);
+    }
+    if (how.loseReply) {
+      this.note('    the reply is lost');
+      return false;
+    }
+    if (result.kind === 'ok') {
+      const [rev] = created;
+      this.truth.get(rev)!.acked = true;
+      this.#see(p, name, rev, 'write');
+      this.#checkShown(node, phone, id!, name, gone, rev);
+      if (gone) p.items.delete(name);
+      else {
+        if (revOf(result.etag!) !== rev) {
+          this.fail('0-etag', `${result.etag} is not that of ${rev}`);
+        }
+        copy.etag = result.etag;
+        copy.dirty = 'no';
+      }
+      return true;
+    }
+    // The local change is dropped; the listing brings what is newer.
+    if (!gone && result.kind !== 'precondition-failed') {
+      this.count(`edit refused with ${result.kind}`);
+    }
+    if (copy.dirty === 'new') p.items.delete(name);
+    else copy.dirty = 'no';
+    return true;
+  }
+
+  /** The edit is lost for the app, but not for the people. */
+  async #keep(
+    node: SimNode,
+    id: Id,
+    found: Collection,
+    name: string,
+    item: NewItem,
+    { invalid = false }: { invalid?: boolean },
+  ): Promise<void> {
+    const before = node.picture.refused;
+    const { kind } = await found.keepRefused(name, item);
+    if (kind !== 'kept' || node.struck) return;
+    for (const rev of node.picture.refused) {
+      if (before.has(rev) || this.refused.has(rev)) continue;
+      const bad = invalid && node.role === 'facade';
+      this.refused.set(rev, { rev, id, invalid: bad, lost: null });
+      this.note(`    ${rev} = refused ${id}/${name}${bad ? ' invalid' : ''}`);
+    }
+  }
+
+  /** After a node has lost something: which refused edits are nowhere now? */
+  #loseRefused(why: string, facadeIsGone = false): void {
+    const { refused, quarantined } = this.home.picture;
+    for (const one of this.refused.values()) {
+      const has = refused.has(one.rev) || quarantined.has(one.rev) ||
+        !facadeIsGone && this.facade.picture.refused.has(one.rev);
+      if (!has) one.lost ??= why;
+    }
+  }
+
+  /** Check 6: an accepted write is visible at that node at once. */
+  #checkShown(
+    node: SimNode,
+    phone: Phone,
+    id: Id,
+    name: string,
+    gone: boolean,
+    rev: Position,
+  ): void {
+    const view = node.view(id);
+    const shown = view.visible.get(name)?.rev;
+    if (gone ? shown === undefined : shown === rev) return;
+    // Hidden by 7.3: the version that wins this name by 7.2, maybe this edit.
+    const hidden = gone
+      ? undefined
+      : view.hidden.find((one) => one.name === name);
+    const over = [...view.visible.values()]
+      .find(({ uidTag }) => uidTag === hidden?.uidTag)?.rev;
+    const winner = shown ?? (hidden?.rev === rev ? over : hidden?.rev);
+    const { knew } = this.truth.get(rev)!;
+    if (winner && !knew.has(winner) && !(over && knew.has(over))) {
+      this.count('accepted edit that loses at once (check 6)');
+      return;
+    }
+    this.fail('6', `${rev} accepted, but ${shown} is shown at ${phone.at}`);
+  }
+
+  /** The changes since the token, or everything. */
+  async #read(
+    node: SimNode,
+    phone: Phone,
+    path: string,
+    found: Collection,
+    present: () => boolean,
+  ): Promise<void> {
+    const p = this.phonePath(phone, path);
+    const before = new Map([...p.items].map(([name, copy]) => [name, copy]));
+    let token = phone.careful ? p.token : null;
+    if (token !== null) {
+      const changes = await found.changes(token);
+      if (!present()) return;
+      if (changes.kind === 'behind') {
+        this.note(`phone${phone.index} ${path} at ${phone.at}: 503`);
+        return;
+      }
+      if (changes.kind === 'ok') {
+        for (const name of changes.removed) p.items.delete(name);
+        for (const { name, etag } of changes.changed) {
+          p.items.set(name, { etag, uid: '', dirty: 'no' });
+        }
+        p.token = changes.token;
+      } else token = null;
+    }
+    if (token === null) {
+      const list = await found.list();
+      if (!present()) return;
+      if (list.kind === 'behind') {
+        this.note(`phone${phone.index} ${path} at ${phone.at}: 503`);
+        return;
+      }
+      p.items.clear();
+      for (const { name, etag } of list.items) {
+        p.items.set(name, { etag, uid: '', dirty: 'no' });
+      }
+      phone.fullLists++;
+      p.token = phone.careful ? list.token : null;
+    }
+    // The app reads what is new to it, and must be able to open it.
+    const missing = [...p.items].filter(([, { uid }]) => uid === '')
+      .map(([name]) => name);
+    const items = await found.get(missing);
+    if (!present()) return;
+    missing.forEach((name, i) => {
+      p.items.get(name)!.uid = items[i]?.uid ?? '';
+    });
+    phone.answers++;
+    const id = node.accessOf(phone.device).get(path);
+    if (id === undefined) return;
+    p.id = id;
+    this.note(
+      `phone${phone.index} lists ${path} at ${phone.at} ` +
+        (token ? 'since token' : 'in full') + ': ' +
+        [...p.items].map(([name, { etag }]) => `${name}=${revOf(etag!)}`)
+          .join(' '),
+    );
+    if (phone.careful) judgeListing(this, phone, p, node, { id, before });
+    for (const [name, { etag }] of p.items) {
+      this.#see(p, name, revOf(etag!), 'listing');
+    }
+    for (const [name, map] of p.seen) {
+      const { shown } = node.choice(id, name);
+      if (shown?.kind === 'deleted') map.set(shown.rev, 'listing');
+      // An own write stays one until a listing could contain it.
+      for (const rev of map.keys()) {
+        if (this.#knownThere(node, id, rev)) map.set(rev, 'listing');
+      }
+    }
+  }
+
+  #pathGone(phone: Phone, path: string): void {
+    const old = phone.paths.get(path);
+    phone.paths.delete(path);
+    phone.answers++;
+    if (!old?.id || !phone.careful) return;
+    this.note(`phone${phone.index} ${path} at ${phone.at}: 404`);
+    const { id } = old;
+    const access = this.home.accessOf(phone.device).get(path);
+    const taken = this.grants.some((g) =>
+      g.device === phone.device && g.id === id && !g.gives
+    );
+    if (taken) return; // 404 was true for a while
+    if (this.#propsAreLost(id)) {
+      this.count('phone had seen: a calendar whose `props` are lost');
+      return; // without `props` it does not exist (6)
+    }
+    const removed = this.node(phone.at).picture.removedCollections.has(id);
+    if (phone.at === 'facade' && access === id && !removed) {
+      this.fail(
+        '4-collection',
+        `phone${phone.index} saw ${path}, the Facade answers 404`,
+      );
+    }
+  }
+
+  /** This node had it, or something valid that was built on it. */
+  #knownThere(node: SimNode, id: Id, rev: Position): boolean {
+    if (node.contains(rev) || node.peerProcessed(rev)) return true;
+    const held = [...node.picture.held.get(id)?.values() ?? []].flat();
+    return held.some((one) => {
+      const t = this.truth.get(one.rev)!;
+      return one.rev === rev || !t.invalid && t.knew.has(rev);
+    });
+  }
+
+  /** Every `props` revision of this collection is lost with a node. */
+  #propsAreLost(id: Id): boolean {
+    const all = [...this.truth.values()].filter((t) =>
+      t.id === id && t.kind === 'props'
+    );
+    return all.length > 0 && all.every((t) => t.lost !== null || t.invalid);
+  }
+
+  #dropWaits(role: Role): void {
+    for (const phone of this.phones) if (phone.at === role) phone.wait = null;
+  }
+
+  async move(
+    phone: Phone,
+    from: string,
+    name: string,
+    to: string,
+    newName: string,
+  ): Promise<void> {
+    await this.#ask(phone, async (node, present) => {
+      const source = this.phonePath(phone, from);
+      const copy = source.items.get(name);
+      const target = this.phonePath(phone, to);
+      if (!copy?.etag || copy.dirty !== 'no' || target.items.has(newName)) {
+        return;
+      }
+      const session = await this.#login(node, phone);
+      if (session === null || !present()) return;
+      const access = node.accessOf(phone.device);
+      const [fromId, toId] = [access.get(from), access.get(to)];
+      const { result, created } = await this.#write(
+        node,
+        () => {
+          const old = this.#baseOf(node, fromId!, name);
+          const there = this.#baseOf(node, toId!, newName);
+          const base = fromId === toId ? [...there, ...old] : there;
+          return {
+            name: (kind) => kind === 'deleted' ? name : newName,
+            base: (kind) => kind === 'deleted' ? old : base,
+          };
+        },
+        () =>
+          session.move(
+            { path: from, name },
+            { path: to, name: newName },
+            { match: [copy.etag!] },
+            false,
+          ),
+      );
+      this.note(
+        `phone${phone.index} MOVE ${from}/${name} to ${to}/${newName} at ` +
+          `${phone.at} -> ${result.kind}`,
+      );
+      if (result.kind !== 'ok') return;
+      for (const rev of created) {
+        const t = this.truth.get(rev)!;
+        t.acked = true;
+        if (t.kind === 'deleted') this.#see(source, name, rev, 'write');
+        else this.#see(target, newName, rev, 'write');
+      }
+      source.items.delete(name);
+      target.items.set(newName, { ...copy, etag: result.etag });
+    });
+  }
+
+  async setProps(phone: Phone, path: string, invalid = false): Promise<void> {
+    await this.#ask(phone, async (node, present) => {
+      const session = await this.#login(node, phone);
+      if (session === null || !present()) return;
+      const found = await session.collection(path);
+      if (!present() || typeof found === 'string' || 'kind' in found) return;
+      const id = node.accessOf(phone.device).get(path)!;
+      const { result, created } = await this.#write(
+        node,
+        () => {
+          const base = this.#baseOf(node, id, PROPS);
+          return {
+            name: () => PROPS,
+            base: () => base,
+            invalid: invalid && phone.at === 'facade',
+          };
+        },
+        () => found.setProps({ color: `#${++this.#serial}` }),
+      );
+      this.note(
+        `phone${phone.index} props ${path} at ${phone.at} -> ${result.kind}`,
+      );
+      if (result.kind !== 'ok') return;
+      for (const rev of created) this.truth.get(rev)!.acked = true;
+    });
+  }
+
+  // Network
+
+  async setLink(up: boolean): Promise<void> {
+    if (this.network.up === up) return;
+    this.network.up = up;
+    if (!up) this.network.abandon();
+    this.note(`link ${up ? 'up' : 'down'}`);
+    await this.after();
+  }
+
+  /** Home does not wait: what the pauses do has its own tests. */
+  #reconnect(): void {
+    const { home } = this.home;
+    if (!this.network.up || home === null) return;
+    if (this.network.waiting().length === 0 && !home.status.stopped) {
+      home.retry();
+    }
+  }
+
+  async deliver(index = 0): Promise<void> {
+    if (!this.network.up) return;
+    const envelope = this.network.take(index);
+    if (envelope === undefined) return;
+    this.note(`deliver ${describe(envelope)}`);
+    this.network.deliver(envelope);
+    await this.after();
+  }
+
+  /** What follows every step at once. */
+  async after(): Promise<void> {
+    await idle();
+    this.#reconnect();
+    await idle();
+    await this.home.readKeyrings();
+    await this.facade.readKeyrings();
+    checkRemovedDevices(this);
+    for (const { reports } of [this.home]) {
+      for (const error of reports) {
+        this.fail('0-link', String((error as Error).stack ?? error));
+      }
+    }
+  }
+
+  async abandon(): Promise<void> {
+    this.network.abandon();
+    await this.after();
+  }
+
+  /** In which part of the exchange Home is. */
+  get phase(): string {
+    const { home } = this.home;
+    if (home?.status.stopped) return 'stopped';
+    const main = this.network.waiting()
+      .find((name) => name !== 'changes' && name !== 'push');
+    return main ?? (home?.status.up ? 'normal' : 'off');
+  }
+
+  isQuiet(): boolean {
+    return this.home.home?.status.up === true && this.network.isQuiet();
+  }
+
+  /** Delivers in order until nothing is left. */
+  async calm(limit = 3000): Promise<boolean> {
+    if (!this.paired || !this.network.up) return true;
+    for (let i = 0; i < limit; i++) {
+      await this.after();
+      if (this.phase === 'stopped') {
+        if (!await this.agree()) return false;
+      } else if (this.isQuiet()) return true;
+      else if (this.network.isStuck()) await this.abandon();
+      else await this.deliver();
+    }
+    return false;
+  }
+
+  /** 10.1: the admin accepts that Home cannot open a collection. */
+  async agree(): Promise<boolean> {
+    const link = this.home.home!;
+    const { problem, unrecoverable } = link.status;
+    if (problem !== 'unrecoverable') {
+      this.fail('5-stopped', `the link has stopped: ${problem}`);
+      return false;
+    }
+    for (const id of unrecoverable) {
+      const roots = this.home.picture.roots.get(id) ?? [];
+      const inRecords = [...this.facade.picture.devices.keys()]
+        .filter((device) => this.home.picture.devices.has(device))
+        .flatMap((device) => this.facade.keyringOf(device)!.collections)
+        .filter((entry) => entry.id === id)
+        .flatMap(({ seals }) => seals.map(({ key }) => key));
+      const keys = [...this.facade.picture.held.get(id)?.values() ?? []]
+        .flat().map(({ key }) => key);
+      const opensAll = keys.every((key) =>
+        roots.includes(key) || inRecords.includes(key)
+      );
+      this.given.set(id, opensAll ? 'root was recoverable' : 'root is lost');
+      this.note(`admin gives up ${id}`);
+    }
+    await this.home.link.giveUp(unrecoverable);
+    link.retry();
+    await this.after();
+    return true;
+  }
+
+  // Lifecycle
+
+  async crash(role: Role): Promise<void> {
+    this.#dropWaits(role);
+    this.network.abandon();
+    await this.node(role).restart();
+    this.note(`${role} crashes, new run ${this.node(role).store.run}`);
+    this.label(this.node(role).store.run, this.#runLabel(role));
+    await this.after();
+  }
+
+  #runLabel(role: Role): string {
+    return `${role === 'home' ? 'H' : 'F'}${++this.#serial}`;
+  }
+
+  backup(): void {
+    if (this.#backups.length > 2) this.#backups.shift();
+    this.#backups.push({
+      files: this.home.backup(),
+      clock: this.clock,
+      pairing: this.#pairing,
+      known: new Set(this.known.home),
+      had: new Set(
+        [...this.truth.values()].filter((t) => t.atHome).map((t) => t.rev),
+      ),
+    });
+    this.note(`backup ${this.#backups.length - 1} of Home`);
+  }
+
+  async restore(index = 0): Promise<void> {
+    if (this.#backups.length === 0 || !this.paired) return;
+    const b = this.#backups[index % this.#backups.length];
+    // 10.2: a backup from before this Facade was paired has no link keys.
+    const otherPairing = b.pairing !== this.#pairing;
+    if (otherPairing) this.#loseFacade();
+    this.#dropWaits('home');
+    this.network.abandon();
+    await this.home.restart(b.files);
+    this.#present.home = new Set(
+      this.home.look((db) =>
+        rows<{ rev: Position }>(db, 'SELECT rev FROM revisions')
+      )
+        .map(({ rev }) => rev),
+    );
+    this.#devices = new Map(this.home.picture.devices);
+    this.#merged = this.home.look(readExchange).waiting?.merged ?? null;
+    this.#decided = JSON.stringify(this.home.look(readExchange).decided);
+    for (const t of this.truth.values()) {
+      t.atHome = b.had.has(t.rev);
+      if (!t.atHome) {
+        t.missing ??= b.clock;
+        t.wasLost = true;
+      }
+      if (t.atHome) t.lost = null;
+      if (!t.atHome && !t.atFacade) t.lost ??= 'restored Home';
+    }
+    this.#loseRefused('restored Home', otherPairing);
+    this.known.home.clear();
+    for (const device of b.known) this.known.home.add(device);
+    for (const device of this.removedDevices) {
+      if (this.known.home.has(device) || this.known.facade.has(device)) {
+        continue;
+      }
+      this.removedDevices.delete(device);
+      this.count('removal of a device lost with a restored Home');
+    }
+    this.label(this.home.store.run, this.#runLabel('home'));
+    this.note(`Home restored, new run ${this.home.store.run}`);
+    if (otherPairing) await this.#newFacade();
+    await this.after();
+  }
+
+  #loseFacade(): void {
+    this.#loseRefused('lost Facade', true);
+    for (const t of this.truth.values()) {
+      if (!t.atHome) t.lost ??= 'lost Facade';
+      t.atFacade = false;
+    }
+    for (const device of this.removedDevices) {
+      if (this.known.home.has(device)) continue;
+      this.removedDevices.delete(device);
+      this.count('removal of a device lost with a restored Home');
+    }
+    for (const g of this.grants) g.reached = false;
+    this.#dropWaits('facade');
+    this.known.facade.clear();
+    this.had.clear();
+  }
+
+  async replaceFacade(): Promise<void> {
+    if (this.paired) this.#loseFacade();
+    await this.#newFacade();
+    await this.after();
+  }
+
+  async #newFacade(): Promise<void> {
+    this.#pairing++;
+    this.known.facade.clear();
+    this.had.clear();
+    this.network.abandon();
+    await this.facade.close();
+    this.facade = this.#newNode('facade');
+    await this.home.home?.close();
+    // A new Facade has a new link key: nothing old can reach it.
+    this.network.queue = [];
+    await this.#pairNodes();
+    this.label(this.facade.store.run, this.#runLabel('facade'));
+    this.note(`new Facade paired, run ${this.facade.store.run}`);
+  }
+
+  async unpair(): Promise<void> {
+    if (!this.paired) return;
+    this.#loseFacade();
+    this.#pairing++;
+    this.network.abandon();
+    await this.home.home?.close();
+    this.home.home = null;
+    this.network.queue = [];
+    await this.home.link.unpair();
+    this.note('Facade unpaired and gone');
+    await this.after();
+  }
+
+  // Admin
+
+  #grant(device: Id, id: Id, gives: boolean, at: Position): void {
+    const grant = { device, id, gives, at, reached: false, listed: false };
+    this.grants.push(grant);
+    const sealed = this.home.picture.devices.get(device)!;
+    this.#records.set(sealed, [...this.#records.get(sealed) ?? [], grant]);
+  }
+
+  async #addAtHome(): Promise<Id> {
+    const ids = [...this.home.picture.paths.values()];
+    const entries = this.home.look((db) =>
+      ids.map((id) => admin.entryOf(db, id))
+    );
+    const secret = await newPhone(entries);
+    const { device } = secret.record;
+    this.#secrets.set(device, secret);
+    this.label(device, `d${this.#secrets.size}`);
+    const logged = await admin.addDevice(this.home.store, secret);
+    for (const id of ids) this.#grant(device, id, true, logged.get(device)!);
+    await this.home.readKeyrings();
+    return device;
+  }
+
+  async addDevice(phone: Phone): Promise<void> {
+    if (this.home.picture.devices.has(phone.device)) return;
+    phone.paths.clear();
+    phone.wait = null;
+    phone.device = await this.#addAtHome();
+    this.note(`admin adds ${phone.device} for phone${phone.index}`);
+    await this.after();
+  }
+
+  async removeDevice(phone: Phone): Promise<void> {
+    if (!this.home.picture.devices.has(phone.device)) return;
+    await admin.removeDevice(this.home.store, phone.device);
+    this.removedDevices.add(phone.device);
+    this.note(`admin removes ${phone.device}`);
+    await this.after();
+  }
+
+  async switchAccess(phone: Phone, path: string): Promise<void> {
+    const keyring = this.home.keyringOf(phone.device);
+    const id = this.home.picture.paths.get(path);
+    if (keyring === null || id === undefined) return;
+    const rest = keyring.collections.filter((entry) => entry.id !== id);
+    const gives = rest.length === keyring.collections.length;
+    const entries = gives
+      ? [...rest, this.home.look((db) => admin.entryOf(db, id))]
+      : rest;
+    const { store } = this.home;
+    const logged = await admin.setCollections(store, keyring.account, entries);
+    this.#grant(phone.device, id, gives, logged.get(phone.device)!);
+    this.note(`admin ${gives ? 'gives' : 'takes'} ${phone.device} ${path}`);
+    await this.after();
+  }
+
+  /** Unique by itself (6). The first calendar of a name keeps the plain name. */
+  #newPath(wanted: string): string {
+    const again = this.#usedPaths.has(wanted);
+    this.#usedPaths.add(wanted);
+    return again ? `${wanted}-${++this.#serial}` : wanted;
+  }
+
+  async addCollection(wanted: string): Promise<void> {
+    if (this.home.picture.paths.has(wanted)) return;
+    const path = this.#newPath(wanted);
+    const { id, logged } = await admin.addCollection(
+      this.home.store,
+      path,
+      (id) => {
+        this.label(id, `c-${path}`);
+        this.#writing = {
+          name: () => PROPS,
+          base: () => [],
+          invalid: false,
+          created: [],
+        };
+      },
+    );
+    for (const rev of this.#writing!.created) this.truth.get(rev)!.acked = true;
+    for (const [device, at] of logged) this.#grant(device, id, true, at);
+    this.note(`admin creates ${path} as ${id}`);
+    await this.after();
+  }
+
+  async removeCollection(path: string): Promise<void> {
+    const { paths, devices } = this.home.picture;
+    const id = paths.get(path);
+    if (id === undefined || paths.size < 2) return;
+    this.given.set(id, 'removed by the admin');
+    const had = [...devices.keys()]
+      .filter((one) => [...this.home.accessOf(one).values()].includes(id));
+    const logged = await admin.removeCollection(this.home.store, id);
+    // Part of the removal may reach the Facade before Home is restored.
+    for (const device of had) {
+      this.#grant(device, id, false, logged.get(device)!);
+    }
+    this.note(`admin removes ${path} (${id})`);
+    await this.after();
+  }
+
+  async replaceKey(path: string): Promise<void> {
+    const id = this.home.picture.paths.get(path);
+    if (id === undefined) return;
+    await admin.replaceKey(this.home.store, id);
+    this.note(`admin replaces the key of ${path}`);
+    await this.after();
+  }
+
+  /** The Restore button: any version Home still has but does not show. */
+  async undo(index: number): Promise<void> {
+    const list: { id: Id; name: string; uid: string }[] = [];
+    for (const [id, names] of this.home.picture.held) {
+      const view = this.home.view(id);
+      if (view.props === null) continue;
+      for (const [name, held] of names) {
+        for (const { rev, kind } of held) {
+          if (kind !== 'item' || view.visible.get(name)?.rev === rev) continue;
+          list.push({ id, name, uid: rev });
+        }
+      }
+    }
+    if (list.length === 0) return;
+    const { id, name, uid: rev } = list[index % list.length];
+    const device = [...this.home.picture.devices.keys()]
+      .find((one) => [...this.home.accessOf(one).values()].includes(id));
+    if (device === undefined) return;
+    const path =
+      [...this.home.accessOf(device)].find(([, one]) => one === id)![0];
+    const old = this.home.revisions(id, name).find((one) => one.rev === rev)!;
+    const { visible } = this.home.view(id);
+    const live = [...visible.values()].find(({ uidTag }) =>
+      uidTag !== null && uidTag === old.uidTag
+    );
+    const taken = visible.has(name) &&
+      visible.get(name)!.uidTag !== old.uidTag;
+    const at = live?.name ?? (taken ? `r${++this.#serial}` : name);
+    const uid = await this.#uidOf(device, rev);
+    const session = await this.home.vault.unlock(
+      USER,
+      this.#secrets.get(device)!.password,
+    );
+    const found = await session!.collection(path);
+    if (typeof found === 'string' || 'kind' in found) return;
+    const base = this.#baseOf(this.home, id, at);
+    const { result, created } = await this.#write(
+      this.home,
+      () => ({ name: () => at, base: () => base }),
+      () => found.put(at, event(uid, `restored ${++this.#serial}`), {}),
+    );
+    this.note(`admin restores ${rev} as ${at} -> ${result.kind}`);
+    for (const one of created) this.truth.get(one)!.acked = true;
+    await this.after();
+  }
+
+  async #uidOf(device: Id, rev: Position): Promise<string> {
+    const { openContent } = await import('#altay/store/place.ts');
+    const { collectionKeys } = await import('#altay/crypto/keys.ts');
+    const { id } = this.truth.get(rev)!;
+    const entry = this.home.keyringOf(device)!.collections
+      .find((one) => one.id === id)!;
+    const keys = await collectionKeys(entry);
+    const plain = await this.home.store.read((db) =>
+      openContent(db, { keys }, rev, 'item')
+    );
+    return plain.uid!;
+  }
+
+  /** Old messages stay under way. */
+  async jump(days: number): Promise<void> {
+    this.time.advance(days * DAY);
+    this.note(`${days} days pass`);
+    await this.abandon();
+  }
+
+  /** May wait for the peer (7.4, row 4). */
+  async cleanUp(role: Role, early = false): Promise<void> {
+    if (role === 'facade' && !this.paired) return;
+    const node = this.node(role);
+    const { store } = node;
+    void clean(store, early ? { history: 0 } : {}).catch((error) => {
+      if (error instanceof Struck || node.store !== store) return;
+      this.fail('0-clean', String(error.stack));
+    });
+    this.note(`${early ? 'early ' : ''}clean-up at ${role}`);
+    await this.after();
+  }
+
+  /** What an app refreshes: its calendars and those the node lists. */
+  #pathsOf(phone: Phone, ...more: string[]): string[] {
+    const listed = this.node(phone.at).accessOf(phone.device).keys();
+    return [...new Set([...phone.paths.keys(), ...listed, ...more])];
+  }
+
+  // Random steps
+
+  async run(steps: readonly Step[]): Promise<void> {
+    for (const step of steps) {
+      await this.step(step);
+      if (this.failures.length > 0) return;
+    }
+    await this.settle();
+  }
+
+  async step({ op, a, b, c, t }: Step): Promise<void> {
+    this.time.advance([0, 0, 1, 20, 1000, 4000][t % 6]);
+    await idle();
+    const phone = this.phones[a % this.phones.length];
+    const known = [...phone.paths.keys()];
+    const path = known[(c >> 5) % Math.max(1, known.length)] ?? 'p0';
+    const anyPath = PATHS[b % PATHS.length];
+    const items = [...phone.paths.get(path)?.items.keys() ?? []];
+    const name = `n${b % 4}`;
+    const send = async () => {
+      const how = (c >> 2) % 6;
+      if (how === 0) return; // stays local
+      if (how === 1) await this.sync(phone, path, { read: false });
+      else if (how === 2 && t % 4 === 0) {
+        await this.sync(phone, path, { loseReply: true });
+      } else await this.sync(phone, path);
+    };
+    switch (op) {
+      case 'edit':
+        this.edit(
+          phone,
+          path,
+          c % 4 && items.length ? items[b % items.length] : name,
+        );
+        await send();
+        break;
+      case 'invalid':
+        this.edit(phone, path, items.length ? items[b % items.length] : name);
+        if (c % 4 === 0) await this.setProps(phone, path, true);
+        else await this.sync(phone, path, { invalid: true });
+        break;
+      case 'invite': {
+        const uid = `invite${b % 2}`;
+        const have = [...phone.paths.get(path)?.items.values() ?? []];
+        if (have.some((one) => one.uid === uid)) break;
+        this.edit(phone, path, c % 3 ? `${name}x${a % 3}` : uid, uid);
+        await send();
+        break;
+      }
+      case 'remove':
+        if (items.length) this.erase(phone, path, items[b % items.length]);
+        await send();
+        break;
+      case 'move': {
+        const to = known[(c >> 3) % Math.max(1, known.length)] ?? path;
+        const item = items[b % Math.max(1, items.length)];
+        if (item) await this.move(phone, path, item, to, `m${c % 3}`);
+        break;
+      }
+      case 'sync': {
+        const all = this.#pathsOf(phone, anyPath);
+        if (c % 5 === 0) {
+          await this.sync(phone, path, { uploads: b % 2, read: false });
+        } else for (const one of all) await this.sync(phone, one);
+        break;
+      }
+      case 'switch':
+        phone.wait = null;
+        phone.at = phone.at === 'home' ? 'facade' : 'home';
+        this.note(`phone${phone.index} moves to ${phone.at}`);
+        break;
+      case 'link':
+        await this.setLink(!this.network.up);
+        break;
+      case 'deliver':
+        await this.deliver(a % 3 ? 0 : b);
+        break;
+      case 'burst':
+        await this.#burst(2 + b % 40, t % 3 ? 0 : 5);
+        break;
+      case 'repeat': {
+        const { queue } = this.network;
+        const envelope = queue[b % Math.max(1, queue.length)];
+        if (envelope) queue.splice(c % queue.length, 0, envelope);
+        break;
+      }
+      case 'drop':
+        this.network.take(b);
+        break;
+      case 'timeout':
+        this.note('Home gives up waiting');
+        await this.abandon();
+        break;
+      case 'crash':
+        await this.crash(a % 2 ? 'home' : 'facade');
+        break;
+      case 'strike':
+        await this.#strike(a % 2 ? 'home' : 'facade', 1 + b % 4);
+        break;
+      case 'cut':
+        await this.#cut(['all', 'merge', 'merge', 'resume'][b % 4], a, c, t);
+        break;
+      case 'backup':
+        this.backup();
+        break;
+      case 'restore':
+        await this.restore(b);
+        break;
+      case 'replace':
+        await this.replaceFacade();
+        break;
+      case 'unpair':
+        await this.unpair();
+        break;
+      case 'addDevice':
+        await this.addDevice(phone);
+        break;
+      case 'removeDevice':
+        await this.removeDevice(phone);
+        break;
+      case 'access':
+        await this.switchAccess(phone, anyPath);
+        break;
+      case 'addCollection':
+        await this.addCollection(anyPath);
+        break;
+      case 'removeCollection':
+        await this.removeCollection(anyPath);
+        break;
+      case 'key':
+        await this.replaceKey(anyPath);
+        break;
+      case 'props':
+        await this.setProps(phone, path);
+        break;
+      case 'undo':
+        await this.undo(b);
+        break;
+      case 'space':
+        await this.cleanUp('facade', true);
+        break;
+      case 'jump':
+        await this.jump([91, 100, 181, 200][b % 4]);
+        if (c % 3) await this.cleanUp('home');
+        if (c % 4) await this.cleanUp('facade');
+        break;
+      case 'cleanup':
+        await this.cleanUp(a % 2 ? 'home' : 'facade');
+        break;
+    }
+    await this.after();
+  }
+
+  async #burst(messages: number, ms: number): Promise<void> {
+    for (let i = 0; i < messages; i++) {
+      if (this.network.isStuck()) await this.abandon();
+      if (this.network.queue.length === 0) break;
+      this.time.advance(ms);
+      await this.deliver();
+    }
+  }
+
+  /** The process ends just before one of its next commits, wherever that is. */
+  async #strike(role: Role, commits: number): Promise<void> {
+    const node = this.node(role);
+    node.strikeIn = commits;
+    for (let i = 0; i < 20 && !node.struck; i++) {
+      if (this.network.isStuck()) await this.abandon();
+      if (this.network.queue.length === 0) break;
+      await this.deliver();
+    }
+    node.strikeIn = 0;
+    if (node.struck) await this.crash(role);
+  }
+
+  /** Runs up to a point in a full exchange and breaks it off there. */
+  async #cut(phase: string, a: number, c: number, t: number): Promise<void> {
+    await this.setLink(true);
+    for (let i = 0; i < 40 && this.phase !== phase; i++) {
+      if (this.network.isStuck()) await this.abandon();
+      if (this.network.queue.length === 0) break;
+      await this.deliver();
+    }
+    const more = this.phase === phase ? a % 4 : 0;
+    for (let i = 0; i < more; i++) await this.deliver();
+    if (c % 3 === 0) {
+      const phone = this.phones[(c >> 2) % this.phones.length];
+      for (const path of this.#pathsOf(phone)) await this.sync(phone, path);
+    }
+    if (c % 5 === 0) await this.switchAccess(this.phones[c % 3], PATHS[t % 2]);
+    if (c % 7 === 0) this.backup();
+    const how = (t >> 3) % 7;
+    if (how === 0) await this.crash('home');
+    else if (how === 1) await this.crash('facade');
+    else if (how <= 3) await this.restore(a >> 2);
+    else if (how === 4) this.network.take(0);
+    else if (how === 5) await this.abandon();
+    else await this.setLink(false);
+  }
+
+  // The end of a run
+
+  async settle(): Promise<void> {
+    this.note('--- settle');
+    if (!this.paired) {
+      if (this.#config.seed % 2) await this.replaceFacade();
+      else {
+        for (const phone of this.phones) {
+          phone.wait = null;
+          phone.at = 'home';
+        }
+      }
+    }
+    await this.setLink(true);
+    let ok = await this.calm();
+    for (let round = 0; round < 2 && ok; round++) {
+      for (const phone of this.phones) {
+        for (const path of this.#pathsOf(phone, ...PATHS)) {
+          await this.#syncPatiently(phone, path);
+        }
+      }
+      ok = await this.calm();
+    }
+    if (!ok) {
+      this.fail('5-link', 'the exchange never comes to rest');
+      return;
+    }
+    checkSettled(this);
+  }
+
+  /** Tries again like an app does after 503, with the link working. */
+  async #syncPatiently(phone: Phone, path: string): Promise<void> {
+    if (!this.node(phone.at).picture.devices.has(phone.device)) return;
+    for (let tries = 1; tries <= 5; tries++) {
+      const { answers } = phone;
+      await this.sync(phone, path);
+      await this.calm();
+      if (phone.answers > answers) return;
+      this.count('read refused with a working link');
+      this.time.advance(65_000);
+      await this.after();
+    }
+    this.fail('5-read', `phone${phone.index} never gets ${path}`);
+    phone.wait = null;
+  }
+}

@@ -5,6 +5,7 @@ import type {
   Entry,
   LogPage,
   OtherEntry,
+  RefusedEntry,
   Revision,
   State,
 } from '#altay/contract/revision.ts';
@@ -47,6 +48,8 @@ export type AllPage = {
   devices: DeviceRecord[];
   removed: { devices: Id[]; collections: Id[] };
   revisions: Revision[];
+  /** Those that Home has not confirmed (amendment 14). */
+  refused: RefusedEntry[];
   next: string | null;
 };
 export type MergePage = {
@@ -119,9 +122,18 @@ const otherEntries = {
   rejected: object({ type: oneOf('rejected'), rev: position }),
 };
 const otherEntry = tagged<OtherEntry>(otherEntries);
-const entryBody = tagged<OtherEntry | { type: 'revision'; revision: Revision }>(
-  { ...otherEntries, revision: object({ type: oneOf('revision'), revision }) },
-);
+const refused = object<RefusedEntry>({
+  type: oneOf('refused'),
+  device: id,
+  revision,
+});
+const entryBody = tagged<
+  OtherEntry | RefusedEntry | { type: 'revision'; revision: Revision }
+>({
+  ...otherEntries,
+  refused,
+  revision: object({ type: oneOf('revision'), revision }),
+});
 const entryPosition = object({ at: position });
 const entry: Shape<Entry> = (value) => ({
   ...entryPosition(value),
@@ -197,6 +209,7 @@ export const calls = {
       devices: list(deviceRecord),
       removed: object({ devices: list(id), collections: list(id) }),
       revisions: list(revision),
+      refused: list(refused),
       next: nullable(cursor),
     }),
   ),

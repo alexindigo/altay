@@ -55,9 +55,11 @@ export class Store {
   #last: Promise<unknown> = Promise.resolve();
   #writing = false;
   #closed = false;
+  #closing: Promise<void> | null = null;
+  /** Snapshots that somebody reads. */
   #open = 0;
   #truncate = true;
-  #closing: Promise<void> | null = null;
+  readonly #listeners = new Set<() => void>();
 
   /** Creates or opens the database, and begins a new run before anything is answered. */
   constructor(options: StoreOptions) {
@@ -133,6 +135,27 @@ export class Store {
    */
   commit<T>(change: () => T, { urgent = false } = {}): T {
     if (!this.#writing) throw new Error('not in a write');
+    const result = this.#transact(change, urgent);
+    for (const listener of this.#listeners) listener();
+    return result;
+  }
+
+  /**
+   * At once, also while another write prepares. Only for tables that no other write reads, and never
+   * for the log.
+   */
+  commitNow<T>(change: (db: Database) => T): T {
+    if (this.#closed) throw new Error('the store is closed');
+    return this.#transact(() => change(this.#db), false);
+  }
+
+  /** `listener` is called after every commit of a write. Returns how to stop that. */
+  onCommit(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #transact<T>(change: () => T, urgent: boolean): T {
     if (!urgent && !this.#reserve.refill()) throw new StorageFullError();
     const attempt = () =>
       transaction(this.#db, () => {
