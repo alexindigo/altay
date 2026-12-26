@@ -1,0 +1,8 @@
+.envrc
+token
+*.local.toml
+
+node_modules/
+dist/
+/tmp/
+.test-tmp/
