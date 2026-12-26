@@ -324,3 +324,40 @@ Deno.test('removing what is not there is no error, also on an item', async () =>
     }
   });
 });
+
+Deno.test('the placeholder of iOS for its task list becomes a name', async () => {
+  await withServer(async (world) => {
+    const nameAt = async (path: string) => (await propsOf(world, path))[0];
+    const named = (name: string) =>
+      set(`<D:displayname>${name}</D:displayname>`);
+    const make = async (path: string, name: string) => {
+      const body = xml('C:mkcalendar', named(name));
+      assertEquals(resultOf(await world.send('MKCALENDAR', path, { body })), [
+        201,
+        null,
+      ]);
+      return await nameAt(path);
+    };
+    assertEquals(
+      await make(`${HOME}ios/`, 'DEFAULT_TASK_CALENDAR_NAME'),
+      'Reminders',
+    );
+    const others = [
+      'default_task_calendar_name',
+      'DEFAULT_TASK_CALENDAR_NAME 2',
+      'DEFAULT_CALENDAR_NAME',
+      'Reminders',
+    ];
+    for (const [index, name] of others.entries()) {
+      assertEquals(await make(`${HOME}other-${index}/`, name), name);
+    }
+    const rename = async (name: string) => {
+      await world.send('PROPPATCH', `${HOME}other-0/`, {
+        body: xml('D:propertyupdate', named(name)),
+      });
+      return await nameAt(`${HOME}other-0/`);
+    };
+    assertEquals(await rename('DEFAULT_TASK_CALENDAR_NAME'), 'Reminders');
+    assertEquals(await rename('Chores'), 'Chores');
+  });
+});
