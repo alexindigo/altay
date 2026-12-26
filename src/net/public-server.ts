@@ -1,0 +1,183 @@
+// HTTPS for apps, on both nodes. The certificate can be replaced while connections are open.
+import { Buffer } from 'node:buffer';
+import { once } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { type Duplex, Readable } from 'node:stream';
+import type { Credential } from './certificate.ts';
+
+export type PublicHandler = (
+  request: Request,
+  info: { remoteAddress: string | undefined },
+) => Response | Promise<Response>;
+
+export type PublicServer = {
+  port: number;
+  /** For new connections. The open ones stay as they are. */
+  setCredential(credential: Credential): void;
+  close(): Promise<void>;
+};
+
+const HANDSHAKE_MS = 10_000;
+const HEADERS_MS = 30_000;
+const REQUEST_MS = 5 * 60_000;
+/** For requests that are running when the server closes, so an accepted write is also answered. */
+const FINISH_MS = 5_000;
+
+/** `null` when the request does not say a usable host, or its target is not a path. */
+export function requestUrl(
+  target: string | undefined,
+  host: string | undefined,
+): URL | null {
+  if (!target?.startsWith('/') || !host || !/^[A-Za-z0-9.:[\]-]+$/.test(host)) {
+    return null;
+  }
+  // Joined as text: as a relative address, a target like `//other/x` would change the host.
+  return URL.parse(`https://${host}${target}`);
+}
+
+function headersOf(message: IncomingMessage): Headers {
+  const headers = new Headers();
+  for (let i = 0; i < message.rawHeaders.length; i += 2) {
+    headers.append(message.rawHeaders[i], message.rawHeaders[i + 1]);
+  }
+  return headers;
+}
+
+function toRequest(message: IncomingMessage, signal: AbortSignal) {
+  const url = requestUrl(message.url, message.headers.host);
+  if (!url) return null;
+  const method = message.method ?? 'GET';
+  const empty = method === 'GET' || method === 'HEAD' ||
+    message.headers['content-length'] === '0' ||
+    message.headers['content-length'] === undefined &&
+      message.headers['transfer-encoding'] === undefined;
+  try {
+    return new Request(url, {
+      method,
+      headers: headersOf(message),
+      signal,
+      body: empty
+        ? undefined
+        : Readable.toWeb(message) as ReadableStream<Uint8Array>,
+    });
+  } catch {
+    return null; // A method that is never allowed, such as TRACE.
+  }
+}
+
+async function writeResponse(
+  target: ServerResponse,
+  response: Response,
+  signal: AbortSignal,
+): Promise<void> {
+  target.statusCode = response.status;
+  for (const [name, value] of response.headers) {
+    if (name !== 'set-cookie') target.setHeader(name, value);
+  }
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length) target.setHeader('set-cookie', cookies);
+  // What the handler did not read is not a next request.
+  if (!target.req.complete) target.setHeader('connection', 'close');
+  if (target.req.method === 'HEAD' || !response.body) {
+    await response.body?.cancel();
+    target.end();
+    return;
+  }
+  const reader = response.body.getReader();
+  const stop = () => void reader.cancel().catch(() => {});
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal.aborted) return;
+      if (done) break;
+      if (!target.write(Buffer.from(value))) {
+        await once(target, 'drain', { signal });
+      }
+    }
+    target.end();
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+export async function startPublicServer(options: {
+  hostname: string;
+  port: number;
+  /** Without one, connections fail until `setCredential`. */
+  credential: Credential | null;
+  handler: PublicHandler;
+  /** Told about failures of the handler. The app only gets a 500. */
+  report?: (error: unknown) => void;
+}): Promise<PublicServer> {
+  const sockets = new Set<Duplex>();
+  const active = new Set<Promise<void>>();
+  const closing = new AbortController();
+
+  async function serve(message: IncomingMessage, target: ServerResponse) {
+    const gone = new AbortController();
+    target.once('close', () => gone.abort());
+    const signal = AbortSignal.any([gone.signal, closing.signal]);
+    try {
+      const request = toRequest(message, signal);
+      const response = request
+        ? await options.handler(request, {
+          remoteAddress: message.socket.remoteAddress,
+        })
+        : new Response(null, { status: 400 });
+      await writeResponse(target, response, signal);
+    } catch (error) {
+      if (!signal.aborted) options.report?.(error);
+      if (target.headersSent) target.destroy();
+      else target.writeHead(500, { connection: 'close' }).end();
+    }
+  }
+
+  const versions = { minVersion: 'TLSv1.2' } as const;
+  const server = createServer({
+    ...versions,
+    ...options.credential,
+    handshakeTimeout: HANDSHAKE_MS,
+    headersTimeout: HEADERS_MS,
+    requestTimeout: REQUEST_MS,
+  }, (message, target) => {
+    const work = serve(message, target).catch(() => {
+      target.destroy();
+    });
+    active.add(work);
+    void work.finally(() => active.delete(work));
+  });
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
+  server.on('tlsClientError', (_error, socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(options.port, options.hostname, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  let closed: Promise<void> | undefined;
+  return {
+    port: (server.address() as AddressInfo).port,
+    setCredential: (credential) =>
+      server.setSecureContext({ ...versions, ...credential }),
+    close: () =>
+      closed ??= (async () => {
+        const stopped = new Promise<void>((resolve) =>
+          server.close(() => resolve())
+        );
+        server.closeIdleConnections();
+        const timer = setTimeout(() => closing.abort(), FINISH_MS);
+        await Promise.all(active);
+        clearTimeout(timer);
+        for (const socket of sockets) socket.destroy();
+        await stopped;
+      })(),
+  };
+}
