@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js';
 import type { ItemView } from '../../../src/admin/types.ts';
-import type { Fact } from '../client/versions.ts';
+import type { Fact, Headline } from '../client/versions.ts';
 import { itemTitle } from '../client/versions.ts';
 import { Icon } from './Icon.tsx';
 import { Actions, Button } from './Link.tsx';
@@ -22,8 +22,7 @@ export function ItemHead(props: { item: ItemView; date: string | null }) {
 export type VersionWords = {
   id: string;
   shown: boolean;
-  /** The large words. */
-  headline: string;
+  headline: Headline;
   summary: string;
   facts: Fact[];
   recorded: string;
@@ -32,6 +31,12 @@ export type VersionWords = {
   /** Instead of `Other version`. */
   label?: string;
 };
+
+/** `at 4:30 PM` or `"Winter concert"`, to say which edit is deleted. */
+export function removalName({ lead, name }: Headline): string {
+  if (name === null) return 'that was not applied';
+  return lead === 'time' ? `at ${name}` : name;
+}
 
 export function VersionChoice(props: {
   version: VersionWords;
@@ -50,7 +55,11 @@ export function VersionChoice(props: {
           <Icon name='ok' /> Shown now
         </Show>
       </h3>
-      <strong class='hour'>{props.version.headline}</strong>
+      <strong
+        class={['hour', { text: props.version.headline.lead !== 'time' }]}
+      >
+        {props.version.headline.words}
+      </strong>
       <div>
         {props.version.summary}
         <For each={props.version.facts}>
@@ -69,7 +78,7 @@ export function VersionChoice(props: {
               style={props.version.shown ? 'primary' : 'secondary'}
               busy={props.busy}
               label={props.version.label &&
-                `${action()} ${props.version.headline}`}
+                `${action()} ${props.version.headline.name ?? 'this version'}`}
               onPress={() => props.onChoose(props.version.id)}
             >
               {action()}
@@ -80,7 +89,7 @@ export function VersionChoice(props: {
           {(remove) => (
             <Button
               style='plain'
-              label={`Delete edit at ${props.version.headline}`}
+              label={`Delete edit ${removalName(props.version.headline)}`}
               busy={props.busy}
               onPress={() => remove()(props.version.id)}
             >

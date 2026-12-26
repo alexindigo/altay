@@ -35,6 +35,7 @@ import { Disclosure, Panel } from '../components/Panel.tsx';
 import { Row } from '../components/Row.tsx';
 import {
   ItemHead,
+  removalName,
   VersionChoice,
   type VersionWords,
 } from '../components/Versions.tsx';
@@ -73,21 +74,28 @@ const text = {
   someApp: 'An app',
   now: 'Now',
   noItem: (noun: string) => `There is no such ${noun} now`,
-  restoreReplaces: (noun: string, shown: string) =>
-    `Restore replaces the whole ${noun} for everyone. It's fine to do nothing: ${shown} stays.`,
+  restoreReplaces: (noun: string, shown: string | null) =>
+    `Restore replaces the whole ${noun} for everyone. It's fine to do nothing: ${
+      shown ?? 'the version shown now'
+    } stays.`,
   restoreBrings: (noun: string) =>
     `Restore brings the whole ${noun} back for everyone. It's fine to do nothing. The ${noun} stays deleted.`,
   unlessRestored: (date: string) =>
     `If you don't restore the edit, Altay will permanently delete it on ${date}.`,
   remove: 'Delete',
-  removeTitle: (what: string) => `Delete the edit at ${what}?`,
+  removeTitle: (what: string) => `Delete the edit ${what}?`,
   removeText: (noun: string) =>
     `This edit is then gone for good. The ${noun} stays as it is.`,
   removeDone: 'The edit was deleted.',
+  restoredPage: 'Edit restored',
+  restored: 'The edit was restored',
+  viewItem: (noun: string) => `View ${noun}`,
   noneRefused: 'There is no such edit any more',
   noneRefusedText: 'It was restored, saved again, or deleted after its time.',
-  unlessChosen: (shown: string, others: string) =>
-    `If you do nothing, ${shown} stays. Altay will permanently delete ${others}.`,
+  unlessChosen: (shown: string | null, others: string) =>
+    `If you do nothing, ${
+      shown ?? 'the version shown now'
+    } stays. Altay will permanently delete ${others}.`,
   on: (what: string, date: string) => `${what} on ${date}`,
   wasDeleted: (noun: string, when: string) =>
     `This ${noun} was deleted ${when}.`,
@@ -112,13 +120,15 @@ const text = {
   keep: (what: string) => `Keep ${what}`,
   restore: (what: string) => `Restore ${what}`,
   thisVersion: 'this version',
+  theOther: 'the other version',
   recorded: (version: Version, when: string) =>
     `${
       version.recordedBy === 'home' ? 'Home' : 'Away'
     } recorded this at ${when}`,
   source: (version: Version, when: string) =>
     `${version.recordedBy === 'home' ? 'Home' : 'Away'} / ${when}`,
-  chosen: (what: string) => `Saved. Everyone gets ${what} on their next sync.`,
+  chosen: (what: string) => `Everyone gets ${what} on their next sync.`,
+  saved: 'Saved.',
   settled: 'This conflict is settled',
   settledText:
     'One version is shown to everyone. The others are in the history.',
@@ -127,7 +137,7 @@ const text = {
     tasks: 'Task history',
     contacts: 'Contact history',
   },
-  saved: 'Saved versions',
+  savedVersions: 'Saved versions',
   shownNow: 'Shown now',
   restoreShort: 'Restore',
   restoreTitle: (what: string) => `Restore ${what}?`,
@@ -349,16 +359,15 @@ export function versionWords(
   now: number,
 ): VersionWords[] {
   const heads = headlines(versions, formats);
-  const distinct = new Set(heads).size === heads.length;
   const facts = differences(versions, formats);
   return versions.map((version, index) => {
     const shown = version.state === 'shown';
-    const what = distinct ? heads[index] : text.thisVersion;
+    const what = heads[index].name ?? text.thisVersion;
     return {
       id: version.id,
       shown,
       headline: heads[index],
-      summary: summary(version.content),
+      summary: summary(version.content, heads[index]),
       facts: facts[index],
       recorded: text.recorded(version, formats.moment(version.recordedAt, now)),
       action: shown ? text.keep(what) : text.restore(what),
@@ -374,10 +383,15 @@ function lossWords(
 ): string {
   const others = versions.flatMap((version, index) =>
     version.state === 'competing'
-      ? [text.on(words[index].headline, formats.fullDate(version.deletedAt))]
+      ? [
+        text.on(
+          words[index].headline.name ?? text.theOther,
+          formats.fullDate(version.deletedAt),
+        ),
+      ]
       : []
   );
-  return text.unlessChosen(words[0]?.headline ?? '', listOf(others));
+  return text.unlessChosen(words[0]?.headline.name ?? null, listOf(others));
 }
 
 /** `Mara Vale / Mara's iPhone / Today, 10:40 AM`, or the server when nobody is known. */
@@ -435,7 +449,7 @@ export function ConflictPage(props: { id: string }) {
         const words = () => versionWords(versions(), app.formats, app.now());
         async function choose(id: string): Promise<void> {
           const chosen = words().find((version) => version.id === id);
-          await restore(data(), id, chosen?.headline ?? text.thisVersion);
+          await restore(data(), id, chosen?.headline.name ?? text.thisVersion);
           if (state().problem?.code === 'changed') await item.load();
         }
         return (
@@ -455,8 +469,10 @@ export function ConflictPage(props: { id: string }) {
               }
             >
               <p>
-                {text.made(versions().length)}{' '}
-                {whyShown(versions(), words()[0]?.headline ?? '')}
+                {text.made(versions().length)} {whyShown(
+                  versions(),
+                  words()[0]?.headline.name ?? text.thisVersion,
+                )}
               </p>
               <Show when={Math.abs(data().clockDifference ?? 0) > 60_000}>
                 <Notice
@@ -550,24 +566,54 @@ export function RefusedPage(props: { id: string }) {
           return app.formats.fullDate(Math.min(...times));
         };
         async function confirmed(version: VersionWords): Promise<void> {
-          const worked = await restore(data(), version.id, version.headline);
+          const worked = await restore(
+            data(),
+            version.id,
+            version.headline.name ?? text.thisVersion,
+          );
           if (worked) setAsking(null);
           else if (state().problem?.code === 'changed') await item.load();
         }
         return (
           <>
-            <Heading title={text.refused} back={back()}>
-              <Link to={address('history', props.id)}>{text.viewHistory}</Link>
-            </Heading>
+            {/* Two headings, so that the new one gets the focus and names the window. */}
+            <Show
+              when={state().done}
+              fallback={
+                <Heading title={text.refused} back={back()}>
+                  <Link to={address('history', props.id)}>
+                    {text.viewHistory}
+                  </Link>
+                </Heading>
+              }
+            >
+              <Heading title={text.restoredPage} back={back()} />
+            </Show>
             <ItemHead item={data()} date={itemDate(data(), app)} />
+            <Show when={state().done}>
+              {(done) => (
+                <Notice
+                  tone='ok'
+                  title={text.restored}
+                  text={done()}
+                  action={
+                    <Link to={address('history', props.id)}>
+                      {text.viewItem(noun(data()))}
+                    </Link>
+                  }
+                />
+              )}
+            </Show>
             <Show
               when={refused().length}
               fallback={
-                <Notice
-                  tone='ok'
-                  title={text.noneRefused}
-                  text={state().done ?? text.noneRefusedText}
-                />
+                <Show when={!state().done}>
+                  <Notice
+                    tone='ok'
+                    title={text.noneRefused}
+                    text={text.noneRefusedText}
+                  />
+                </Show>
               }
             >
               <p>{text.dropped(device() ?? text.someApp)}</p>
@@ -600,7 +646,7 @@ export function RefusedPage(props: { id: string }) {
               </div>
               <p>
                 {shown()
-                  ? text.restoreReplaces(noun(data()), words()[0].headline)
+                  ? text.restoreReplaces(noun(data()), words()[0].headline.name)
                   : text.restoreBrings(noun(data()))}
               </p>
               <small>{text.unlessRestored(deletion())}</small>
@@ -608,7 +654,7 @@ export function RefusedPage(props: { id: string }) {
             <Show when={deleting()}>
               {(version) => (
                 <ConfirmDialog
-                  title={text.removeTitle(version().headline)}
+                  title={text.removeTitle(removalName(version().headline))}
                   text={text.removeText(noun(data()))}
                   action={text.remove}
                   danger
@@ -657,7 +703,7 @@ function RestoreDialog(props: {
     <Show when={props.asking}>
       {(version) => (
         <ConfirmDialog
-          title={text.restoreTitle(version().headline)}
+          title={text.restoreTitle(version().headline.name ?? text.thisVersion)}
           text={text.restoreText(props.noun)}
           action={text.restoreShort}
           task={props.state}
@@ -683,8 +729,12 @@ function SavedVersion(props: {
   return (
     <Row
       icon='calendars'
-      title={[words.headline, content?.place, content && lengthOf(content)]
-        .filter(Boolean).join(' / ')}
+      title={[
+        words.headline.words,
+        words.headline.lead !== 'time' && words.headline.when,
+        words.headline.lead !== 'place' && content?.place,
+        content && lengthOf(content),
+      ].filter(Boolean).join(' / ')}
       note={
         <>
           {credit}
@@ -714,7 +764,7 @@ function SavedVersion(props: {
         ? undefined
         : (
           <Button
-            label={`${text.restoreShort} ${words.headline}, ${credit}`}
+            label={`${text.restoreShort} ${words.headline.words}, ${credit}`}
             onPress={props.onRestore}
           >
             {text.restoreShort}
@@ -738,7 +788,11 @@ export function History(props: { id: string }) {
         const versions = () => data().versions.filter(({ content }) => content);
         const words = () => versionWords(versions(), app.formats, app.now());
         async function confirmed(version: VersionWords): Promise<void> {
-          const worked = await restore(data(), version.id, version.headline);
+          const worked = await restore(
+            data(),
+            version.id,
+            version.headline.name ?? text.thisVersion,
+          );
           if (worked) setAsking(null);
           else if (state().problem?.code === 'changed') await item.load();
         }
@@ -762,7 +816,7 @@ export function History(props: { id: string }) {
                 </p>
               )}
             </Show>
-            <Section title={text.saved}>
+            <Section title={text.savedVersions}>
               <For each={words()}>
                 {(words, index) => (
                   <SavedVersion
@@ -774,7 +828,10 @@ export function History(props: { id: string }) {
                 )}
               </For>
             </Section>
-            <Outcome done={state().done} problem={null} />
+            <Outcome
+              done={state().done && `${text.saved} ${state().done}`}
+              problem={null}
+            />
             <Notice
               title={text.newCopy}
               text={text.newCopyText(

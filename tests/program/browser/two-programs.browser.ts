@@ -242,7 +242,7 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
         await page.click('Restore 4:00 PM');
         await page.sees('Restore 4:00 PM?');
         await page.click('Restore');
-        await page.sees('There is no such edit any more');
+        await page.sees('The edit was restored');
         await everywhere({
           'a.ics': 'Early lunch',
           'b.ics': 'Dentist at four',
