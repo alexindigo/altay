@@ -673,6 +673,22 @@ Deno.test('tasks', async (t) => {
       await page.sees('Home only');
     });
 
+    await task('see that a removed server still knows keys', {
+      scenario: 'keys-left',
+    }, async (page) => {
+      await page.sees('Some keys are not replaced yet');
+      await page.sees('2 calendars or address books still have');
+    });
+
+    await task('what a restore says of deletions, also with an old backup', {
+      scenario: 'restored',
+      hash: '#/recovery',
+    }, async (page) => {
+      await page.sees('Deleted items may reappear.');
+      await page.sees('Most of what was deleted since the backup stays');
+      await page.sees('deletions of the last 180 days');
+    });
+
     await task('remove a public server that somebody broke into', {
       hash: '#/server/remove',
     }, async (page) => {

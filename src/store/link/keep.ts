@@ -127,6 +127,11 @@ function readHomeCertificate(db: Database): HomeCertificate {
   };
 }
 
+/** How many collections still have a key that a removed Facade knew. */
+export function countExposed(db: Database): number {
+  return readHomeCertificate(db).exposed.length;
+}
+
 export type CertificateChange = (state: HomeCertificate) => HomeCertificate;
 
 /** Part of a transaction. */

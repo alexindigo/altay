@@ -2,10 +2,11 @@
 import { assert, assertEquals, assertMatch } from '@std/assert';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import { encodePairingCode } from '#altay/net/pairing-code.ts';
-import { newId } from '#altay/crypto/ids.ts';
 import { beginReview } from '#altay/store/admin/restores.ts';
 import { event } from '../store/setup.ts';
 import { openNamed } from './family.ts';
+import { newId } from '#altay/crypto/ids.ts';
+import { changeHomeCertificate } from '#altay/store/link/keep.ts';
 import { Passwords } from '#altay/admin/passwords.ts';
 import { replacePassword } from '#altay/store/admin/people.ts';
 import { openWriter, transaction } from '#altay/store/database.ts';
@@ -640,6 +641,22 @@ Deno.test('the overview says that Home is full, until there is room', async () =
   assertEquals(await kinds(), ['home-full', 'certificate']);
   disk.hasRoom = true;
   assertEquals(await kinds(), ['certificate']);
+});
+
+Deno.test('the admin sees that a removed server still knows keys', async () => {
+  const { web, mara, family } = await household();
+  await using _ = web;
+  const attention = async () =>
+    (await mara.browser.call('GET /overview')).attention;
+  const left = (exposed: string[]) =>
+    web.node.store.commitNow((db) =>
+      changeHomeCertificate(db, (state) => ({ ...state, exposed }))
+    );
+  assertEquals(await attention(), []);
+  left([family, newId()]);
+  assertEquals(await attention(), [{ kind: 'keys', collections: 2 }]);
+  left([]);
+  assertEquals(await attention(), []);
 });
 
 Deno.test('after a restore the admin sees every difference, and ends the review', async () => {

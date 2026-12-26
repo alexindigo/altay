@@ -67,6 +67,10 @@ class World {
   readonly replaced: string[] = [];
   readonly revoked: string[] = [];
   readonly signals: AbortSignal[] = [];
+  readonly tried: string[] = [];
+  isUnreadable = false;
+  /** Collections that cannot get a new key. */
+  readonly broken = new Set<string>();
   /** Thrown by the next steps, in their order. `null` lets one work. */
   problems: (Error | null)[] = [];
 
@@ -80,13 +84,18 @@ class World {
   start(): KeyChange {
     const made = new KeyChange({
       stored: {
-        read: () => structuredClone(this.state),
+        read: () => {
+          if (this.isUnreadable) throw new Error('disk');
+          return structuredClone(this.state);
+        },
         change: (change) => {
           this.#step();
           this.state = structuredClone(change(this.state));
         },
       },
       replaceKey: (id) => {
+        this.tried.push(id);
+        if (this.broken.has(id)) throw new Error('broken');
         this.#step();
         this.replaced.push(id);
         return Promise.resolve();
@@ -138,8 +147,9 @@ Deno.test('a stop at any step is made up for by the next start', async () => {
       ...Array.from({ length: stop }, () => null),
       ...Array.from({ length: 10 }, () => new Error('stopped')),
     ];
-    await world.start()[Symbol.asyncDispose]();
+    const stopped = world.start();
     await idle();
+    await stopped[Symbol.asyncDispose]();
     assert(world.state.revoke.length + world.state.exposed.length > 0);
     assertEquals(world.state.served, one);
     world.problems = [];
@@ -175,10 +185,58 @@ Deno.test('a failure is tried again, later and later, and holds up nothing else'
   await using _other = other.start();
   await idle();
   assertEquals(other.signals.length, 1);
-  await other.after(119 * MINUTE);
-  assertEquals([other.replaced, other.revoked], [[], []]);
+  await other.after(MINUTE);
+  assertEquals([other.replaced, other.revoked], [['a'], []]);
+  await other.after(118 * MINUTE);
+  assertEquals(other.signals.length, 1);
   await other.after(MINUTE);
   assertEquals([other.replaced, other.revoked], [['a'], [one.cert]]);
+});
+
+Deno.test('one collection that fails keeps no other one from its new key', async () => {
+  const world = new World({ ...todo, exposed: ['a', 'b', 'c'] });
+  world.broken.add('a');
+  const change = world.start();
+  await idle();
+  assertEquals([world.replaced, world.revoked], [['b', 'c'], [one.cert]]);
+  assertEquals(world.state, { ...finished, exposed: ['a'] });
+  // Something new does not wait for it, and does not call it sooner.
+  world.state.exposed.push('d');
+  change.wake();
+  await idle();
+  assertEquals(world.replaced, ['b', 'c', 'd']);
+  assertEquals(world.tried.filter((id) => id === 'a').length, 1);
+  await world.after(MINUTE);
+  assertEquals(world.tried.filter((id) => id === 'a').length, 2);
+  await change[Symbol.asyncDispose]();
+  assertEquals(world.state.exposed, ['a']);
+  // A restart does not wait.
+  world.broken.clear();
+  await using _ = world.start();
+  await idle();
+  assertEquals(world.state, finished);
+});
+
+Deno.test('a disk that cannot be read for a moment does not end the work', async () => {
+  const world = new World(todo);
+  world.isUnreadable = true;
+  await using _ = world.start();
+  await idle();
+  world.isUnreadable = false;
+  await world.after(MINUTE);
+  assertEquals(world.state, finished);
+  assertEquals(world.log.length, 2);
+});
+
+Deno.test('a clock that is set back does not hold up a retry', async () => {
+  const world = new World({ ...NOTHING, exposed: ['a'] });
+  world.problems = [new Error('full')];
+  await using change = world.start();
+  await idle();
+  world.time.now -= 365 * 24 * 60 * MINUTE;
+  change.wake();
+  await idle();
+  assertEquals(world.replaced, ['a']);
 });
 
 Deno.test('what is gone needs nothing: a removed calendar, a certificate that has ended', async () => {

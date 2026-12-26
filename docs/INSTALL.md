@@ -249,7 +249,8 @@ certificate until the new one is there. Then Home has the old one revoked.
 2. In the pages of Home, remove the public server and choose **Somebody may have
    had access to it**. Home then has the certificate revoked at once and gives
    every calendar and address book a new key. If something of that fails, Home
-   tries again until it has worked, also after a restart. Phones at home may not
+   tries again until it has worked, also after a restart. While a calendar or
+   address book has no new key yet, the overview says so. Phones at home may not
    connect until there is a new certificate.
 3. Pair a new Facade on a clean server.
 4. Remove each device and add it again: the running server could see their

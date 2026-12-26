@@ -143,6 +143,7 @@ export const screens: Screen[] = [
   extra('x-restarted', 'Home was restarted, link down', '#/', 'restarted'),
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
   extra('x-home-full', 'Home full', '#/', 'home-full'),
+  extra('x-keys-left', 'Keys not replaced yet', '#/', 'keys-left'),
   extra(
     'x-expired-files',
     'Certificate files have expired',

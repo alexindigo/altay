@@ -74,12 +74,22 @@ export type KeyChangeOptions = {
   timing?: Timing;
 };
 
+/** Finding out what there is to do can fail too. */
+const READING = 'reading';
+
+type Task = { id: string; event: string; work: () => Promise<void> };
+
 /** Does what the state says is still to do, and tries again until everything has worked. */
 export class KeyChange implements AsyncDisposable {
   readonly #options: KeyChangeOptions;
   readonly #timing: Timing;
   readonly #alarm = new Alarm();
   readonly #stop = new AbortController();
+  /** By task. A restart forgets this and tries at once. */
+  readonly #failed = new Map<
+    string,
+    { times: number; at: number; pause: number }
+  >();
   #running: Promise<void> | null = null;
 
   constructor(options: KeyChangeOptions) {
@@ -104,44 +114,70 @@ export class KeyChange implements AsyncDisposable {
 
   async #run(): Promise<void> {
     const { signal } = this.#stop;
-    let failures = 0;
     while (!signal.aborted) {
-      const problems = await this.#doAll();
-      failures = problems.length === 0 ? 0 : failures + 1;
-      const now = this.#timing.now();
-      const pause = problems.length === 0 ? null : Math.max(
-        ...problems.map((problem) => pauseFor(problem, failures, now)),
-      );
-      await this.#alarm.wait(pause, this.#timing, signal);
+      await this.#doAll();
+      await this.#alarm.wait(this.#untilNext(), this.#timing, signal);
     }
   }
 
-  /** One that fails does not hold up the others. Returns what went wrong. */
-  async #doAll(): Promise<unknown[]> {
-    const problems: unknown[] = [];
-    const attempt = async (event: string, work: () => Promise<void>) => {
+  /** Each on its own: one that fails or has to wait does not hold up the others. */
+  async #doAll(): Promise<void> {
+    let tasks: Task[];
+    try {
+      tasks = this.#tasks();
+      this.#failed.delete(READING);
+    } catch (error) {
+      return this.#noteFailure(READING, 'key-change-failed', error);
+    }
+    for (const { id, event, work } of tasks) {
       if (this.#stop.signal.aborted) return;
+      if (this.#waitOf(id) > 0) continue;
       try {
         await work();
+        this.#failed.delete(id);
       } catch (error) {
         if (this.#stop.signal.aborted) return;
-        problems.push(error);
-        this.#options.log.warning(event, kindOf(error));
+        this.#noteFailure(id, event, error);
       }
-    };
-    const { stored } = this.#options;
-    await attempt('keys-not-replaced', async () => {
-      for (const id of stored.read().exposed) await this.#replaceKey(id);
-    });
-    let old: Credential[] = [];
-    await attempt('certificate-not-revoked', () => {
-      old = stored.read().revoke;
-      return Promise.resolve();
-    });
-    for (const one of old) {
-      await attempt('certificate-not-revoked', () => this.#revoke(one));
     }
-    return problems;
+  }
+
+  #noteFailure(id: string, event: string, error: unknown): void {
+    this.#options.log.warning(event, kindOf(error));
+    const times = (this.#failed.get(id)?.times ?? 0) + 1;
+    const at = this.#timing.now();
+    this.#failed.set(id, { times, at, pause: pauseFor(error, times, at) });
+  }
+
+  #tasks(): Task[] {
+    const { exposed, revoke } = this.#options.stored.read();
+    return [
+      ...exposed.map((id) => ({
+        id,
+        event: 'key-not-replaced',
+        work: () => this.#replaceKey(id),
+      })),
+      ...revoke.map((one) => ({
+        id: one.cert,
+        event: 'certificate-not-revoked',
+        work: () => this.#revoke(one),
+      })),
+    ];
+  }
+
+  /** How long this one still has to wait after it failed. */
+  #waitOf(id: string): number {
+    const failure = this.#failed.get(id);
+    if (failure === undefined) return 0;
+    const passed = this.#timing.now() - failure.at;
+    // The clock was set back, so nobody knows.
+    return passed < 0 ? 0 : failure.pause - passed;
+  }
+
+  /** `null` when nothing is left. */
+  #untilNext(): number | null {
+    const waits = [...this.#failed.keys()].map((id) => this.#waitOf(id));
+    return waits.length === 0 ? null : Math.max(0, Math.min(...waits));
   }
 
   async #replaceKey(id: Id): Promise<void> {

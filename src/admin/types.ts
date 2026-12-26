@@ -375,6 +375,11 @@ export type Overview = {
 };
 
 export type Attention =
+  /**
+   * Somebody may have had the removed public server, and so many collections still have a key that it knew. Home tries
+   * again by itself, and it ends when all have a new one.
+   */
+  | { kind: 'keys'; collections: number }
   /** No room on the disk of Home: new changes are refused, and only deletions still work. It ends by itself. */
   | { kind: 'home-full' }
   | { kind: 'conflict'; item: ConflictItem; clockDifference: number | null }

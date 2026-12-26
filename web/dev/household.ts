@@ -77,6 +77,8 @@ export type Household = {
   certificate: Certificate;
   /** The disk of Home. */
   isFull: boolean;
+  /** Collections with a key that a removed server knew. */
+  keysLeft: number;
   browsers: Browser[];
   settings: Settings;
   recovery:
@@ -381,6 +383,7 @@ function everyday(): Household {
       source: 'server',
     },
     isFull: false,
+    keysLeft: 0,
     browsers: [
       { id: 'mac', name: 'Safari on Mac', lastUsed: NOW, current: true },
       {
@@ -569,6 +572,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   }),
   'expired-files': () => ({ certificate: expiredFiles }),
   'home-full': () => ({ isFull: true }),
+  'keys-left': () => ({ ...localOnly(), keysLeft: 2 }),
   'storage-full': () => ({
     link: {
       ...healthy(),

@@ -3,7 +3,7 @@ import { assert, assertEquals, assertRejects } from '@std/assert';
 import { backUp, restore } from '#altay/program/backup.ts';
 import { databaseIn } from '#altay/program/data-folder.ts';
 import { forgetHome } from '#altay/program/unpair.ts';
-import { openReader, rows } from '#altay/store/database.ts';
+import { openReader, openWriter, rows } from '#altay/store/database.ts';
 import {
   addDevice,
   browserAt,
@@ -173,6 +173,44 @@ Deno.test('a Facade without a Home tells strangers nothing', async () => {
   }
   // This machine may ask whether it works.
   assertEquals((await (await fetch(`${at}/health`)).text()).trim(), 'ok');
+});
+
+Deno.test('a calendar whose key cannot be replaced is shown until it is', async () => {
+  await using house = new Household();
+  const { home: folder } = house;
+  await house.startFacade();
+  const change = (sql: string) => {
+    const db = openWriter(databaseIn(folder.data));
+    db.exec(sql);
+    db.close();
+  };
+  const attention = async (browser: Browser) =>
+    (await browser.call('GET /overview')).attention
+      .filter(({ kind }) => kind === 'keys');
+  const count = () =>
+    Object.values(collectionKeys(folder.data)).map(({ length }) => length);
+  await folder.run(async (home) => {
+    const browser = await setUp(home);
+    await pair(browser, house.pairingCode());
+    // The first in the order in which they get their keys.
+    const [id] = Object.keys(collectionKeys(folder.data));
+    change(`CREATE TRIGGER broken BEFORE INSERT ON seal_roots
+      WHEN NEW.collection = '${id}' BEGIN SELECT RAISE(ABORT, 'no'); END`);
+    await browser.call('DELETE /server', { body: { exposed: true } });
+    await until(() => Promise.resolve(count()[1] === 2), 'the other key');
+    assertEquals(count(), [1, 2]);
+    assertEquals(await attention(browser), [{ kind: 'keys', collections: 1 }]);
+  });
+  change('DROP TRIGGER broken');
+  await folder.run(async (home) => {
+    const browser = browserAt(home);
+    await browser.signIn('anna', PASSWORD);
+    await until(
+      async () => (await attention(browser)).length === 0,
+      'the last key',
+    );
+    assertEquals(count(), [2, 2]);
+  });
 });
 
 /** Every key of the calendars and address books of Home, the oldest first. */
@@ -348,6 +386,10 @@ Deno.test('a restore does not undo deletions that the Facade knows, except in th
   await folder.run(async (home) => {
     const browser = await setUp(home);
     await pair(browser, house.pairingCode());
+    const login = await addDevice(browser);
+    const near = house.near(home);
+    phone = new Phone(login, await calendarOf(near, login));
+    // Not before, or it could be the calendar of the phone.
     const [person] = await browser.call('GET /people');
     const added = await browser.call('POST /collections', {
       body: {
@@ -358,9 +400,6 @@ Deno.test('a restore does not undo deletions that the Facade knows, except in th
       },
     });
     extra = added.id;
-    const login = await addDevice(browser);
-    const near = house.near(home);
-    phone = new Phone(login, await calendarOf(near, login));
     await phone.save(near, 'a.ics', event('a', 'One'));
     await phone.save(near, 'b.ics', event('b', 'Two'));
     await pairedAgain(home);
