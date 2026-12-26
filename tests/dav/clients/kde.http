@@ -1,0 +1,50 @@
+### kde-01 home sets, on the URL the user typed
+# source: code, davprincipalhomesetsfetchjob.cpp:59; KDE does not try well-known itself
+# expect: 207 with current-user-principal
+PROPFIND /dav/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 0
+
+<propfind xmlns="DAV:"><prop xmlns="DAV:"><calendar-home-set xmlns="urn:ietf:params:xml:ns:caldav"/><current-user-principal xmlns="DAV:"/><principal-URL xmlns="DAV:"/></prop></propfind>
+
+### kde-02 calendars
+# source: code, kdav caldavprotocol.cpp (6.31 and later adds sync-token)
+# expect: 207; a calendar missing here is removed from the computer
+PROPFIND /dav/calendars/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 1
+
+<propfind xmlns="DAV:"><prop xmlns="DAV:"><displayname xmlns="DAV:"/><resourcetype xmlns="DAV:"/><calendar-color xmlns="http://apple.com/ns/ical/"/><supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav"/><current-user-privilege-set xmlns="DAV:"/><getctag xmlns="http://calendarserver.org/ns/"/><sync-token xmlns="DAV:"/></prop></propfind>
+
+### kde-03 changes, PIM 26.12 with KDAV 6.31
+# source: code, davitemssyncjob.cpp:127
+# expect: 207; KDE does not recover from 403 valid-sync-token
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 1
+
+<D:sync-collection xmlns:D="DAV:">
+    <D:sync-token>{{token}}</D:sync-token>
+    <D:sync-level>1</D:sync-level>
+    <D:prop>
+        <D:getetag/>
+        <D:resourcetype/>
+    </D:prop>
+</D:sync-collection>
+
+### kde-04 list without a token, older versions
+# source: code, kdav caldavprotocol.cpp:50
+# expect: 207
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 1
+
+<calendar-query xmlns="urn:ietf:params:xml:ns:caldav"><prop xmlns="DAV:"><getetag xmlns="DAV:"/><resourcetype xmlns="DAV:"/></prop><filter xmlns="urn:ietf:params:xml:ns:caldav"><comp-filter xmlns="urn:ietf:params:xml:ns:caldav" name="VCALENDAR"><comp-filter xmlns="urn:ietf:params:xml:ns:caldav" name="VEVENT"/></comp-filter></filter></calendar-query>

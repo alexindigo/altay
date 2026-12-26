@@ -1,0 +1,459 @@
+### apple-01 well-known without credentials
+# source: capture, CalendarServer iOS_5/startup_well_known.request; order from Vikunja issue 475 (iOS 14.3)
+# expect: 401 with WWW-Authenticate: Basic
+PROPFIND /.well-known/caldav HTTP/1.1
+Host: {{host}}
+Content-Type: text/xml
+Depth: 0
+Brief: t
+Prefer: return=minimal
+Accept: */*
+User-Agent: iOS/18.6.2 (22G100) accountsd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propfind xmlns:A="DAV:">
+  <A:prop>
+    <A:current-user-principal/>
+    <A:principal-URL/>
+    <A:resourcetype/>
+  </A:prop>
+</A:propfind>
+
+### apple-02 well-known with credentials
+# source: capture, as apple-01
+# expect: 207 with current-user-principal and principal-URL, no redirect
+PROPFIND /.well-known/caldav HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 0
+Brief: t
+Prefer: return=minimal
+Accept: */*
+User-Agent: iOS/18.6.2 (22G100) accountsd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propfind xmlns:A="DAV:">
+  <A:prop>
+    <A:current-user-principal/>
+    <A:principal-URL/>
+    <A:resourcetype/>
+  </A:prop>
+</A:propfind>
+
+### apple-03 site root
+# source: capture of the body as apple-01; that iOS 27 asks the root: vutuv pull request 1712
+# expect: 207 as apple-02
+PROPFIND / HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 0
+User-Agent: iOS/27.0 dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propfind xmlns:A="DAV:">
+  <A:prop>
+    <A:current-user-principal/>
+    <A:principal-URL/>
+    <A:resourcetype/>
+  </A:prop>
+</A:propfind>
+
+### apple-04 options on the principal
+# source: capture of method and path, Vikunja issue 475
+# expect: 200 with DAV containing calendar-access and addressbook, and Allow
+OPTIONS /dav/principals/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Accept: */*
+User-Agent: iOS/18.6.2 (22G100) accountsd/1.0
+
+
+### apple-05 principal, calendar
+# source: capture, CalendarServer OS_X_10_11/startup_principal_propfind.request
+# expect: 207, calendar-home-set in 200, every unknown property named in 404
+PROPFIND /dav/principals/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 0
+Brief: t
+Prefer: return=minimal
+User-Agent: macOS/13.2.1 (22D68) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propfind xmlns:A="DAV:">
+  <A:prop>
+    <B:calendar-home-set xmlns:B="urn:ietf:params:xml:ns:caldav"/>
+    <B:calendar-user-address-set xmlns:B="urn:ietf:params:xml:ns:caldav"/>
+    <A:current-user-principal/>
+    <A:displayname/>
+    <C:dropbox-home-URL xmlns:C="http://calendarserver.org/ns/"/>
+    <C:email-address-set xmlns:C="http://calendarserver.org/ns/"/>
+    <C:notification-URL xmlns:C="http://calendarserver.org/ns/"/>
+    <A:principal-collection-set/>
+    <A:principal-URL/>
+    <A:resource-id/>
+    <B:schedule-inbox-URL xmlns:B="urn:ietf:params:xml:ns:caldav"/>
+    <B:schedule-outbox-URL xmlns:B="urn:ietf:params:xml:ns:caldav"/>
+    <A:supported-report-set/>
+  </A:prop>
+</A:propfind>
+
+### apple-06 principal, contacts
+# source: capture, Radicale issue 1112 (iOS 14.0.1)
+# expect: 207, addressbook-home-set and principal-URL in 200
+PROPFIND /dav/principals/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 0
+Brief: t
+Prefer: return=minimal
+Accept-Encoding: gzip, deflate, br
+User-Agent: iOS/14.0.1 (18A393) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propfind xmlns:A="DAV:">
+  <A:prop>
+    <B:addressbook-home-set xmlns:B="urn:ietf:params:xml:ns:carddav"/>
+    <B:directory-gateway xmlns:B="urn:ietf:params:xml:ns:carddav"/>
+    <A:displayname/>
+    <C:email-address-set xmlns:C="http://calendarserver.org/ns/"/>
+    <A:principal-collection-set/>
+    <A:principal-URL/>
+    <A:resource-id/>
+    <A:supported-report-set/>
+  </A:prop>
+</A:propfind>
+
+### apple-07 reports of the principal collection
+# source: capture, CalendarServer OS_X_10_11/startup_principals_report.request
+# expect: 200 with principal-search-property-set, may be empty
+REPORT /dav/principals/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 0
+User-Agent: macOS/13.2.1 (22D68) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:principal-search-property-set xmlns:A="DAV:"/>
+
+### apple-08 calendar home
+# source: capture, Radicale issue 1288 (macOS 13.2.1); prefixes rewritten
+# expect: 207 with the home and every calendar; sync-token on calendars, not on the home
+PROPFIND /dav/calendars/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 1
+Brief: t
+Prefer: return=minimal
+Accept-Encoding: gzip, deflate, br
+User-Agent: macOS/13.2.1 (22D68) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propfind xmlns:A="DAV:" xmlns:B="urn:ietf:params:xml:ns:caldav" xmlns:C="http://calendarserver.org/ns/" xmlns:D="http://apple.com/ns/ical/" xmlns:E="http://me.com/_namespace/">
+  <A:prop>
+    <A:add-member/>
+    <C:allowed-sharing-modes/>
+    <D:autoprovisioned/>
+    <E:bulk-requests/>
+    <B:calendar-alarm/>
+    <D:calendar-color/>
+    <B:calendar-description/>
+    <B:calendar-free-busy-set/>
+    <D:calendar-order/>
+    <B:calendar-timezone/>
+    <A:current-user-privilege-set/>
+    <B:default-alarm-vevent-date/>
+    <B:default-alarm-vevent-datetime/>
+    <A:displayname/>
+    <C:getctag/>
+    <D:language-code/>
+    <D:location-code/>
+    <B:max-attendees-per-instance/>
+    <A:owner/>
+    <C:pre-publish-url/>
+    <C:publish-url/>
+    <C:push-transports/>
+    <C:pushkey/>
+    <A:quota-available-bytes/>
+    <A:quota-used-bytes/>
+    <D:refreshrate/>
+    <A:resource-id/>
+    <A:resourcetype/>
+    <B:schedule-calendar-transp/>
+    <B:schedule-default-calendar-URL/>
+    <C:source/>
+    <C:subscribed-strip-alarms/>
+    <C:subscribed-strip-attachments/>
+    <C:subscribed-strip-todos/>
+    <B:supported-calendar-component-set/>
+    <B:supported-calendar-component-sets/>
+    <A:supported-report-set/>
+    <A:sync-token/>
+  </A:prop>
+</A:propfind>
+
+### apple-09 color
+# source: capture, CalendarServer OS_X_10_11/startup_calendar_color_proppatch.request
+# expect: 207 with 200 for calendar-color; the attribute symbolic-color is tolerated
+PROPPATCH /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+User-Agent: macOS/13.2.1 (22D68) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propertyupdate xmlns:A="DAV:"><A:set><A:prop><D:calendar-color xmlns:D="http://apple.com/ns/ical/" symbolic-color="orange">#FD8208FF</D:calendar-color></A:prop></A:set></A:propertyupdate>
+
+### apple-10 order
+# source: capture, CalendarServer iOS_5/startup_calendar_order_proppatch.request
+# expect: 207 with 200 for calendar-order
+PROPPATCH /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+User-Agent: iOS/18.6.2 (22G100) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propertyupdate xmlns:A="DAV:"><A:set><A:prop><H:calendar-order xmlns:H="http://apple.com/ns/ical/">0</H:calendar-order></A:prop></A:set></A:propertyupdate>
+
+### apple-11 default alarm on the home
+# source: capture, CalendarServer OS_X_10_11/startup_calendarhome_default_alarm_datetime_proppatch.request
+# expect: 207 naming the property with 403 (not stored) or 200; never 405
+PROPPATCH /dav/calendars/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+User-Agent: macOS/13.2.1 (22D68) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propertyupdate xmlns:A="DAV:"><A:set><A:prop><B:default-alarm-vevent-datetime xmlns:B="urn:ietf:params:xml:ns:caldav">BEGIN:VALARM&#13;
+X-WR-ALARMUID:4AD03A33-54A6-42BE-A157-47273DD60803&#13;
+UID:4AD03A33-54A6-42BE-A157-47273DD60803&#13;
+TRIGGER;VALUE=DATE-TIME:19760401T005545Z&#13;
+ACTION:NONE&#13;
+END:VALARM&#13;
+</B:default-alarm-vevent-datetime></A:prop></A:set></A:propertyupdate>
+
+### apple-12 has the calendar changed
+# source: capture, CalendarServer iOS_5/poll_calendar_propfind.request
+# expect: 207, both properties with the same value
+PROPFIND /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 0
+Brief: t
+Prefer: return=minimal
+User-Agent: iOS/18.6.2 (22G100) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:propfind xmlns:A="DAV:">
+  <A:prop>
+    <C:getctag xmlns:C="http://calendarserver.org/ns/"/>
+    <A:sync-token/>
+  </A:prop>
+</A:propfind>
+
+### apple-13 list of events from a date on, without a token
+# source: capture, CalendarServer iOS_5/poll_calendar_vevent_tr_query.request
+# expect: 207; the time range has no end
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 1
+User-Agent: iOS/18.6.2 (22G100) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<G:calendar-query xmlns:G="urn:ietf:params:xml:ns:caldav">
+  <A:prop xmlns:A="DAV:">
+    <A:getetag/>
+    <A:getcontenttype/>
+  </A:prop>
+  <G:filter>
+    <G:comp-filter name="VCALENDAR">
+      <G:comp-filter name="VEVENT">
+        <G:time-range start="20261127T000000Z"/>
+      </G:comp-filter>
+    </G:comp-filter>
+  </G:filter>
+</G:calendar-query>
+
+### apple-14 list of tasks
+# source: capture, CalendarServer iOS_5/poll_calendar_vtodo_query.request
+# expect: 207 with all tasks, also those without a date
+REPORT /dav/calendars/anna/todo-b8n4r6yz/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 1
+User-Agent: iOS/18.6.2 (22G100) remindd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<G:calendar-query xmlns:G="urn:ietf:params:xml:ns:caldav">
+  <A:prop xmlns:A="DAV:">
+    <A:getetag/>
+    <A:getcontenttype/>
+  </A:prop>
+  <G:filter>
+    <G:comp-filter name="VCALENDAR">
+      <G:comp-filter name="VTODO"/>
+    </G:comp-filter>
+  </G:filter>
+</G:calendar-query>
+
+### apple-15 changes since a token
+# source: capture, CalendarServer OS_X_10_7/poll_calendar_sync.request plus sync-level as in OS_X_10_11/notification_sync.request;
+#   OS X 10.7 sent no sync-level at all. Depth 1 as in Apple's simulator (ical.py:1167)
+# expect: 207 with a new sync-token, also with this Depth
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 1
+User-Agent: macOS/13.2.1 (22D68) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:sync-collection xmlns:A="DAV:">
+  <A:sync-token>{{token}}</A:sync-token>
+  <A:sync-level>1</A:sync-level>
+  <A:prop>
+    <A:getcontenttype/>
+    <A:getetag/>
+  </A:prop>
+</A:sync-collection>
+
+### apple-16 fetch events, one of them gone
+# source: capture, CalendarServer iOS_5/poll_calendar_multiget.request
+# expect: 207; the missing one as response with href and status 404, without propstat
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+User-Agent: iOS/18.6.2 (22G100) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<G:calendar-multiget xmlns:G="urn:ietf:params:xml:ns:caldav">
+  <A:prop xmlns:A="DAV:">
+    <A:getetag/>
+    <G:calendar-data/>
+    <G:schedule-tag/>
+  </A:prop>
+  <A:href xmlns:A="DAV:">/dav/calendars/anna/family-k3v9q2mt/7B0E6A54-2F1D-4C0B-9A57-0C9F0C1B2D11.ics</A:href>
+  <A:href xmlns:A="DAV:">/dav/calendars/anna/family-k3v9q2mt/00000000-0000-4000-8000-000000000000.ics</A:href>
+</G:calendar-multiget>
+
+### apple-17 new event
+# source: made up body; headers from cozy-sync issue 69 and sabredav-discuss (If-None-Match on create)
+# expect: 201 with ETag
+PUT /dav/calendars/anna/family-k3v9q2mt/7B0E6A54-2F1D-4C0B-9A57-0C9F0C1B2D11.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/calendar
+If-None-Match: *
+User-Agent: iOS/18.6.2 (22G100) dataaccessd/1.0
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Apple Inc.//iPhone OS 18.6.2//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+CREATED:20261226T100000Z
+DTEND;TZID=Europe/Berlin:20270110T110000
+DTSTAMP:20261226T100001Z
+DTSTART;TZID=Europe/Berlin:20270110T100000
+LAST-MODIFIED:20261226T100000Z
+SEQUENCE:0
+SUMMARY:Swimming lesson
+UID:7B0E6A54-2F1D-4C0B-9A57-0C9F0C1B2D11
+END:VEVENT
+END:VCALENDAR
+
+### apple-18 move to another calendar
+# source: capture of method, paths and full https Destination, Radicale issue 1461 (iOS 17.4.1); other headers made up
+# expect: 201 or 204, also when Destination says :443
+MOVE /dav/calendars/anna/family-k3v9q2mt/7B0E6A54-2F1D-4C0B-9A57-0C9F0C1B2D11.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Destination: https://{{host}}/dav/calendars/anna/school-m2c7x5qa/7B0E6A54-2F1D-4C0B-9A57-0C9F0C1B2D11.ics
+User-Agent: iOS/17.4.1 (21E236) dataaccessd/1.0
+
+
+### apple-19 change a contact
+# source: capture of the headers, Radicale issue 1112 (iOS 14.0.1); body made up, the real one had 317814 bytes with a photo
+# expect: 204 or 200 with a new ETag; 403 with need-privileges in a read-only book, never 401
+PUT /dav/contacts/anna/people-p7d2m4xw/3C1F8E7A-55D0-4B7C-8E0A-6A2B9D4C7F10.vcf HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/vcard; charset=utf-8
+If-Match: {{etag}}
+Accept-Encoding: gzip, deflate, br
+User-Agent: iOS/14.0.1 (18A393) dataaccessd/1.0
+
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Apple Inc.//iPhone OS 14.0.1//EN
+N:Example;Paula;;;
+FN:Paula Example
+item1.TEL;type=CELL;type=VOICE;type=pref:+49 30 0000000
+item1.X-ABLabel:School
+PHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==
+REV:2026-12-26T10:00:00Z
+UID:3C1F8E7A-55D0-4B7C-8E0A-6A2B9D4C7F10
+END:VCARD
+
+### apple-20 new calendar
+# source: capture, CalendarServer OS_X_10_11/startup_create_calendar.request, time zone shortened
+# expect: Home 201, Facade 403
+MKCALENDAR /dav/calendars/anna/C7D1E705-0E0B-4C5D-A399-A3763EA77E45/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+User-Agent: macOS/13.2.1 (22D68) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<B:mkcalendar xmlns:B="urn:ietf:params:xml:ns:caldav">
+  <A:set xmlns:A="DAV:">
+    <A:prop>
+      <D:calendar-order xmlns:D="http://apple.com/ns/ical/">3</D:calendar-order>
+      <B:supported-calendar-component-set>
+        <B:comp name="VEVENT"/>
+      </B:supported-calendar-component-set>
+      <D:calendar-color xmlns:D="http://apple.com/ns/ical/" symbolic-color="custom">#1BADF8</D:calendar-color>
+      <A:displayname>Garden</A:displayname>
+      <B:schedule-calendar-transp>
+        <B:opaque/>
+      </B:schedule-calendar-transp>
+    </A:prop>
+  </A:set>
+</B:mkcalendar>
+
+### apple-21 delegates
+# source: capture, CalendarServer OS_X_10_11/startup_principal_expand.request
+# expect: 207, both properties empty or in 404
+REPORT /dav/principals/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/xml
+Depth: 0
+User-Agent: macOS/13.2.1 (22D68) dataaccessd/1.0
+
+<?xml version="1.0" encoding="UTF-8"?>
+<A:expand-property xmlns:A="DAV:">
+  <A:property name="calendar-proxy-read-for" namespace="http://calendarserver.org/ns/">
+    <A:property name="calendar-user-address-set" namespace="urn:ietf:params:xml:ns:caldav"/>
+    <A:property name="email-address-set" namespace="http://calendarserver.org/ns/"/>
+    <A:property name="displayname" namespace="DAV:"/>
+  </A:property>
+  <A:property name="calendar-proxy-write-for" namespace="http://calendarserver.org/ns/">
+    <A:property name="calendar-user-address-set" namespace="urn:ietf:params:xml:ns:caldav"/>
+    <A:property name="email-address-set" namespace="http://calendarserver.org/ns/"/>
+    <A:property name="displayname" namespace="DAV:"/>
+  </A:property>
+</A:expand-property>

@@ -57,7 +57,10 @@ export type Inspection =
   | { kind: 'invalid'; reason: string };
 
 export interface Content {
-  /** Section 5.3 of the Home-Facade API: one UID per item. */
+  /**
+   * Section 5.3 of the Home-Facade API: one UID per item. Refuses only text whose UID or kind cannot be
+   * told, or that could harm: an app may throw away an edit that is refused.
+   */
   inspect(contentType: string, body: string): Inspection;
   /** `timezone` is the VTIMEZONE text for floating times, or `null` for UTC. */
   matchesCalendar(
@@ -67,5 +70,6 @@ export interface Content {
   ): boolean;
   matchesContact(body: string, filter: ContactFilter): boolean;
   /** RFC 4791, section 9.6.5: single events in UTC instead of a repeat rule. */
-  expand(body: string, range: { start: number; end: number }): string;
+  /** `null` when the answer would be too large. */
+  expand(body: string, range: { start: number; end: number }): string | null;
 }
