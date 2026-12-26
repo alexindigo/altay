@@ -52,7 +52,7 @@ export async function startHome(
   });
   if (certificate.credential === null) log.warning('no-certificate');
   const link = parts.use(new LinkAtHome(store, certificate, log));
-  parts.adopt(
+  const cleanUp = parts.adopt(
     startCleanUp(store, {
       report: (error) => log.error('clean-up-failed', kindOf(error)),
     }),
@@ -65,6 +65,7 @@ export async function startHome(
       exchange: link,
       address: name === '' ? null : { name, port: https.port },
       version: metadata.version,
+      cleanUp: () => cleanUp.now(),
     }),
     (one) => one.close(),
   );

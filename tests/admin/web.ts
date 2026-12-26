@@ -185,6 +185,8 @@ export type WebOptions = {
 
 export class Web implements AsyncDisposable {
   readonly #http: Deno.HttpServer<Deno.NetAddr>;
+  /** How often a clean-up was asked for. */
+  cleanUps = 0;
 
   private constructor(
     readonly node: TestNode,
@@ -212,9 +214,16 @@ export class Web implements AsyncDisposable {
       address: name === null ? null : { name, port: 443 },
       version: '1.2.3',
       rounds,
+      cleanUp: () => web.cleanUps++,
     });
     parts.defer(() => home.close());
-    const web = new Web(node, home, server, exchange, await createApi(home));
+    const web: Web = new Web(
+      node,
+      home,
+      server,
+      exchange,
+      await createApi(home),
+    );
     parts.move();
     return web;
   }

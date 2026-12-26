@@ -688,6 +688,7 @@ Deno.test('the admin sets after how many days conflicts are deleted', async () =
   assertEquals(await browser.call('GET /settings'), { conflictDays: 180 });
   const body = { conflictDays: 30 };
   assertEquals(await browser.call('PUT /settings', { body }), body);
+  assertEquals(web.cleanUps, 1);
   assertEquals(await browser.call('GET /settings'), body);
   const { field } = await browser.refused('PUT /settings', 'invalid', {
     body: { conflictDays: 0 },
@@ -696,6 +697,7 @@ Deno.test('the admin sets after how many days conflicts are deleted', async () =
   await browser.refused('PUT /settings', 'bad_request', {
     body: { conflictDays: '30' },
   });
+  assertEquals(web.cleanUps, 1);
 });
 
 Deno.test('an error inside tells nobody anything, also not the log', async () => {

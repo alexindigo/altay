@@ -28,6 +28,7 @@ import {
   type SessionRow,
   useSession,
 } from '#altay/store/admin/sessions.ts';
+import { changeSettings } from '#altay/store/admin/settings.ts';
 import { StorageFullError, type Store } from '#altay/store/store.ts';
 import { browserName, hashSecret, newSecret } from './browser.ts';
 import { BusyError, Passwords } from './passwords.ts';
@@ -46,6 +47,7 @@ import type {
   PersonChange,
   PersonView,
   RemovePerson,
+  Settings,
   Setup,
   SignedIn,
   SignIn,
@@ -67,6 +69,8 @@ export type AdministrationOptions = {
   address: Address | null;
   /** Of the running program. */
   version: string;
+  /** Starts the clean-up now. What it deletes depends on the settings. */
+  cleanUp: () => void;
   /** Only tests use fewer. */
   rounds?: number;
 };
@@ -92,6 +96,7 @@ export class Administration {
   readonly exchange: Exchange;
   readonly address: Address | null;
   readonly profiles: Profiles;
+  readonly #cleanUp: () => void;
   readonly #version: string;
   readonly #passwords: Passwords;
   readonly #signIns: Tries;
@@ -99,13 +104,15 @@ export class Administration {
   #setupCode: string | null = null;
 
   private constructor(options: AdministrationOptions) {
-    const { store, server, exchange, address, version, rounds } = options;
+    const { store, server, exchange, address, version, rounds, cleanUp } =
+      options;
     this.store = store;
     this.server = server;
     this.exchange = exchange;
     this.address = address;
     this.profiles = new Profiles(store.clock);
     this.#version = version;
+    this.#cleanUp = cleanUp;
     this.#passwords = new Passwords(rounds);
     this.#signIns = new Tries(store.clock);
     this.#others = new Tries(store.clock);
@@ -367,6 +374,12 @@ export class Administration {
     return retryAt === null
       ? new Refusal(code, { field })
       : new Refusal('paused', { retryAt });
+  }
+
+  /** A shorter time counts at once, also for what is older. */
+  async changeSettings(settings: Settings): Promise<void> {
+    await changeSettings(this.store, settings);
+    this.#cleanUp();
   }
 
   // Devices
