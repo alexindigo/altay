@@ -2,7 +2,10 @@
 
 export type Bytes = Uint8Array<ArrayBuffer>;
 
-export function concat(...parts: Uint8Array[]): Bytes {
+export const concat = (...parts: Uint8Array[]): Bytes => join(parts);
+
+/** For lists of any length: an engine takes only so many arguments. */
+export function join(parts: readonly Uint8Array[]): Bytes {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let at = 0;
   for (const part of parts) {

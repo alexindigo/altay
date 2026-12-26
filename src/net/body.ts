@@ -1,6 +1,6 @@
 // Reading a message of limited size.
 import type { IncomingMessage } from 'node:http';
-import { concat } from './der.ts';
+import { join } from './der.ts';
 
 export class BodyProblem extends Error {
   override name = 'BodyProblem';
@@ -31,7 +31,7 @@ export async function readBody(
   }
   if (size > most) throw new BodyProblem('too-large');
   if (!message.complete) throw new BodyProblem('broken');
-  return concat(...chunks);
+  return join(chunks);
 }
 
 export async function readJson(

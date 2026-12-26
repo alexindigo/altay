@@ -1,7 +1,7 @@
 // Signed requests to a certificate authority (RFC 8555, section 6).
 import { Buffer } from 'node:buffer';
 import { createHash, createPublicKey } from 'node:crypto';
-import { concat } from '../der.ts';
+import { join } from '../der.ts';
 import { readPrivateKey } from '../certificate.ts';
 
 const PROBLEM = 'urn:ietf:params:acme:error:';
@@ -107,7 +107,7 @@ async function readText(response: Response): Promise<string> {
     if (size > MAX_BYTES) throw new AcmeProblem('invalidResponse');
     chunks.push(chunk);
   }
-  return new TextDecoder('utf-8', { fatal: true }).decode(concat(...chunks));
+  return new TextDecoder('utf-8', { fatal: true }).decode(join(chunks));
 }
 
 export class AcmeWire {

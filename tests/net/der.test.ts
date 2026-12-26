@@ -5,6 +5,7 @@ import {
   concat,
   generalizedTime,
   integer,
+  join,
   octets,
   oid,
   readElement,
@@ -24,6 +25,12 @@ Deno.test('concat joins in order', () => {
     concat(Uint8Array.of(1), new Uint8Array(), Uint8Array.of(2, 3)),
     Uint8Array.of(1, 2, 3),
   );
+});
+
+Deno.test('join takes a list of any length', () => {
+  const list = Array.from({ length: 500_000 }, () => Uint8Array.of(7));
+  assertEquals(join(list).length, list.length);
+  assertEquals(join([]).length, 0);
 });
 
 Deno.test('tlv uses the shortest length', () => {
