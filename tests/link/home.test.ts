@@ -1,0 +1,279 @@
+// What Home does when the Facade refuses, disappears or answers nonsense, on a clock that the test moves.
+import { assertEquals } from '@std/assert';
+import type { State } from '#altay/contract/revision.ts';
+import {
+  HomeLink,
+  type LinkStatus,
+  type LinkTransport,
+} from '#altay/link/home.ts';
+import { newId } from '#altay/crypto/ids.ts';
+import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
+import { StoredPairing } from '#altay/store/link/keep.ts';
+import { LinkStore } from '#altay/store/link/link-store.ts';
+import { FacadeLink } from '#altay/link/facade.ts';
+import { StorageFullError } from '#altay/store/store.ts';
+import { TestNode } from '../store/setup.ts';
+import { idle } from './idle.ts';
+import { SimNetwork, SimTime } from './network.ts';
+
+const PEER = { url: 'https://facade:1', pin: 'pin', node: 'a'.repeat(26) };
+
+type Parts = {
+  home: TestNode;
+  facade: TestNode;
+  link: HomeLink;
+  time: SimTime;
+  /** The names of the calls so far. Reading forgets them. */
+  calls: () => string[];
+  /** Makes the next calls of this name fail. */
+  failWith: (name: string, error: unknown) => void;
+  reports: unknown[];
+};
+
+async function withHome(
+  work: (parts: Parts) => Promise<void>,
+  onStatus?: (status: LinkStatus, link: HomeLink) => void,
+): Promise<void> {
+  await using home = new TestNode({ catchUpLimit: 1e9 });
+  await using facade = new TestNode({ role: 'facade', catchUpLimit: 1e9 });
+  const time = new SimTime(0);
+  new StoredPairing(facade.store).write({
+    secret: null,
+    peer: { pin: 'pin', node: PEER.node },
+  });
+  const store = new LinkStore(home.store);
+  await store.pair(PEER);
+  const other = new FacadeLink(new LinkStore(facade.store), time.timing);
+  const network = new SimNetwork({ isInvalid: () => false, note: () => {} });
+  network.connectFacade(other.handlers);
+  network.up = true;
+  const inner = network.transport();
+  const calls: string[] = [];
+  const failures = new Map<string, unknown>();
+  /** Everything arrives at once. */
+  const deliver = <T>(name: string, send: () => Promise<T>): Promise<T> => {
+    calls.push(name);
+    const error = failures.get(name);
+    if (error instanceof Promise) return error;
+    if (error) return Promise.reject(error);
+    const answer = send();
+    void (async () => {
+      while (network.queue.length > 0) {
+        network.deliver(network.take(0)!);
+        await idle();
+      }
+    })();
+    return answer;
+  };
+  const transport: LinkTransport = {
+    hello: (state: State, signal) =>
+      deliver('hello', () => inner.hello(state, signal)),
+    call: (name, request, signal) =>
+      deliver(name, () => inner.call(name, request, signal)),
+  };
+  const reports: unknown[] = [];
+  const link: HomeLink = new HomeLink({
+    onStatus: (status) => onStatus?.(status, link),
+    store,
+    transport,
+    timing: time.timing,
+    report: (error) => reports.push(error),
+  });
+  try {
+    await work({
+      home,
+      facade,
+      link,
+      time,
+      reports,
+      calls: () => calls.splice(0),
+      failWith: (name, error) =>
+        error === null ? failures.delete(name) : failures.set(name, error),
+    });
+  } finally {
+    network.abandon();
+    await link.close();
+    other.close();
+  }
+}
+
+/** Enough for a whole exchange. */
+async function rest(): Promise<void> {
+  for (let i = 0; i < 30; i++) await idle();
+}
+
+Deno.test('Home connects, exchanges everything and says so', async () => {
+  await withHome(async ({ link, calls }) => {
+    link.start();
+    await rest();
+    const all = calls();
+    assertEquals(all.slice(0, 4), ['hello', 'all', 'merge', 'resume']);
+    const { up, inSync, problem, stopped } = link.status;
+    assertEquals({ up, inSync, problem, stopped }, {
+      up: true,
+      inSync: true,
+      problem: null,
+      stopped: false,
+    });
+  });
+});
+
+Deno.test('the pauses grow while the Facade is away, and nobody waits for it', async () => {
+  await withHome(async ({ home, link, time, calls, failWith }) => {
+    failWith('hello', new LinkFailure('unreachable'));
+    link.start();
+    await rest();
+    const tries = [calls().length];
+    for (const ms of [999, 1, 1999, 1, 3999, 1]) {
+      time.advance(ms);
+      await rest();
+      tries.push(calls().length);
+    }
+    assertEquals(tries, [1, 0, 1, 0, 1, 0, 1]);
+    assertEquals(await home.store.catchUps.now(), false);
+    failWith('hello', null);
+    link.retry();
+    await rest();
+    assertEquals(link.status.up, true);
+  });
+});
+
+Deno.test('a refusal stops the link until the admin acts', async () => {
+  const cases = [
+    ['unauthorized', 'refused'],
+    ['version_unsupported', 'version'],
+    ['bad_request', 'failed'],
+  ] as const;
+  for (const [code, problem] of cases) {
+    await withHome(async ({ link, time, calls, failWith }) => {
+      failWith('hello', new LinkError(code));
+      link.start();
+      await rest();
+      calls();
+      time.advance(1e9);
+      await rest();
+      assertEquals(calls(), [], code);
+      assertEquals([link.status.stopped, link.status.problem], [true, problem]);
+      failWith('hello', new LinkFailure('unreachable'));
+      link.retry();
+      await rest();
+      assertEquals([link.status.stopped, link.status.problem], [false, null]);
+      failWith('hello', null);
+      link.retry();
+      await rest();
+      assertEquals(link.status.up, true);
+    });
+  }
+});
+
+Deno.test('a full disk is tried again after a minute', async () => {
+  const cases = [
+    ['merge', new LinkError('storage_full'), 'facade-full'],
+    ['all', new StorageFullError(), 'home-full'],
+  ] as const;
+  for (const [name, error, problem] of cases) {
+    await withHome(async ({ link, time, calls, failWith }) => {
+      failWith(name, error);
+      link.start();
+      await rest();
+      calls();
+      assertEquals([link.status.up, link.status.problem], [false, problem]);
+      time.advance(59_999);
+      await rest();
+      assertEquals(calls(), []);
+      failWith(name, null);
+      time.advance(1);
+      await rest();
+      assertEquals([link.status.up, link.status.problem], [true, null]);
+    });
+  }
+});
+
+Deno.test('a Facade that ends every session is not asked without a pause', async () => {
+  await withHome(async ({ link, calls, failWith }) => {
+    failWith('all', new LinkError('hello_needed'));
+    link.start();
+    await rest();
+    assertEquals(calls(), ['hello', 'all', 'hello', 'all']);
+    assertEquals(link.status.problem, null);
+  });
+});
+
+Deno.test('one direction that always fails is tried with growing pauses', async () => {
+  const cases = [
+    [new LinkError('internal'), 'failed'],
+    [new LinkError('wrong_cut'), 'failed'],
+    // The Facade names a position whose entries are gone: only `hello` can help.
+    [new LinkError('wrong_cut', null), null],
+  ] as const;
+  for (const [error, problem] of cases) {
+    await withHome(async ({ home, link, time, calls, failWith }) => {
+      link.start();
+      await rest();
+      calls();
+      failWith('push', error);
+      await new LinkStore(home.store).giveUp([newId()]); // something to push
+      await rest();
+      let hellos = 0;
+      for (let i = 0; i < 300; i++) {
+        time.advance(1000);
+        await idle();
+        await idle();
+        await idle();
+        hellos += calls().filter((name) => name === 'hello').length;
+      }
+      assertEquals(hellos > 3 && hellos < 15, true, `${hellos} in 5 minutes`);
+      assertEquals(link.status.problem, problem);
+      failWith('push', null);
+      link.retry();
+      await rest();
+      assertEquals([link.status.inSync, link.status.problem], [true, null]);
+    });
+  }
+});
+
+Deno.test('while something waits to be pushed, Home does not say that all is in sync', async () => {
+  const seen: boolean[] = [];
+  await withHome(async ({ home, link, failWith }) => {
+    link.start();
+    await rest();
+    assertEquals(link.status.inSync, true);
+    const answer = Promise.withResolvers<never>(); // none yet
+    failWith('push', answer.promise);
+    seen.length = 0;
+    await new LinkStore(home.store).giveUp([newId()]);
+    const now = [link.status.inSync, [...seen]];
+    answer.reject(new LinkFailure('unreachable'));
+    await rest();
+    assertEquals(now, [false, [false]]);
+  }, ({ inSync }) => seen.push(inSync));
+});
+
+Deno.test('a retry from within the news about a stop is not lost', async () => {
+  await withHome(async ({ link, failWith }) => {
+    failWith('hello', new LinkError('unauthorized'));
+    acting = () => {
+      acting = null;
+      failWith('hello', null);
+      link.retry();
+    };
+    link.start();
+    await rest();
+    assertEquals([link.status.stopped, link.status.up], [false, true]);
+  }, ({ stopped }) => {
+    if (stopped) acting?.();
+  });
+});
+let acting: (() => void) | null = null;
+
+Deno.test('the link goes on when nobody can be told about it', async () => {
+  const error = new Error('status');
+  await withHome(async ({ link, reports }) => {
+    link.start();
+    await rest();
+    assertEquals(link.status.inSync, true);
+    assertEquals(reports.length > 0 && reports.every((e) => e === error), true);
+  }, () => {
+    throw error;
+  });
+});

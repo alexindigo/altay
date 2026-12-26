@@ -7,7 +7,11 @@ import {
   stopSharing,
   viewCollection,
 } from '#altay/store/admin/collections.ts';
-import { addMember } from '#altay/store/admin/people.ts';
+import {
+  addMember,
+  listPeople,
+  removePerson,
+} from '#altay/store/admin/people.ts';
 import { StorageFullError } from '#altay/store/store.ts';
 import { event, requireConsistent } from '../store/setup.ts';
 import {
@@ -108,4 +112,20 @@ Deno.test('access can be taken away on a full disk', async () => {
     () => replaceKey(node.store, own),
     StorageFullError,
   );
+});
+
+Deno.test('a person without devices can be removed on a full disk', async () => {
+  let isFull = false;
+  let left = 3;
+  const { node, mara, jun } = await family({
+    reserve: { refill: () => !isFull, release: () => left-- > 0 },
+  });
+  await using _ = node;
+  const handOver = [
+    { collection: await collectionNamed(node, "Jun's calendar"), owner: mara },
+    { collection: await collectionNamed(node, "Jun's contacts"), owner: mara },
+  ];
+  isFull = true;
+  await removePerson(node.store, jun, { handOver });
+  assertEquals((await node.read(listPeople)).length, 1);
 });

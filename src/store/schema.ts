@@ -216,6 +216,55 @@ CREATE TABLE restores (
 ) STRICT;
 `,
 }, {
+  id: 3,
+  name: 'link',
+  sql: `
+-- The one row about the link itself. Each column holds JSON.
+CREATE TABLE link (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  credential TEXT,               -- own certificate and private key
+  peer TEXT,                     -- Home: address, pin and node of the Facade
+  pairing TEXT,                  -- Facade: section 8.2
+  certificate TEXT               -- HTTPS for apps (8.6), a different shape for each role
+) STRICT;
+
+-- Pages of a full exchange that have no effect yet (8.5). Thrown away at the next hello.
+CREATE TABLE aside (
+  id INTEGER PRIMARY KEY,
+  page TEXT NOT NULL             -- JSON: a page of 'all' on Home, of 'merge' on a Facade
+) STRICT;
+
+-- Home only, from here on. What a full exchange must remember across a restart (8.5, 10.1). JSON.
+CREATE TABLE exchange (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  waiting TEXT,                  -- { merged, facade }: the answer to 'resume' is missing
+  noticed TEXT,                  -- { processed, collections }: known when the rollback was noticed
+  decided TEXT                   -- { processed }: the rollback for which access was decided
+) STRICT;
+
+-- Revisions sent in 'merge'. They are shared once 'resume' was applied.
+CREATE TABLE merge_sent (
+  rev TEXT PRIMARY KEY REFERENCES revisions (rev) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+-- Where the records of both nodes differed after a rollback (10.1). NULL: no access.
+CREATE TABLE access_differences (
+  device TEXT NOT NULL,
+  collection TEXT NOT NULL,
+  home TEXT CHECK (home IN ('read', 'write')),
+  facade TEXT CHECK (facade IN ('read', 'write')),
+  result TEXT CHECK (result IN ('read', 'write')),
+  time INTEGER NOT NULL,
+  PRIMARY KEY (device, collection)
+) STRICT, WITHOUT ROWID;
+
+-- Devices that only the Facade knew. They were removed (10.1).
+CREATE TABLE lost_devices (
+  device TEXT PRIMARY KEY,
+  time INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+`,
+}, {
   id: 4,
   name: 'refused edits',
   sql: `

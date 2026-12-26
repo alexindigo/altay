@@ -69,12 +69,17 @@ export class Passwords {
   }
 
   #derive(password: string, salt: Bytes, rounds: number): Promise<Bytes> {
-    if (this.#waiting >= MAX_WAITING) return Promise.reject(new BusyError());
+    if (this.isBusy) return Promise.reject(new BusyError());
     this.#waiting++;
     const turn = this.#last.then(() => derive(password, salt, rounds))
       .finally(() => this.#waiting--);
     this.#last = turn.catch(() => {});
     return turn;
+  }
+
+  /** The next one would be refused with `BusyError`. */
+  get isBusy(): boolean {
+    return this.#waiting >= MAX_WAITING;
   }
 
   async hash(password: string): Promise<string> {

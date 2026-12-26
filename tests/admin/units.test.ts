@@ -103,8 +103,34 @@ Deno.test('after 10 tries there is a pause, which more tries do not make longer'
   assert(tries.begin('a') !== null);
   tries.forget('a');
   assertEquals(tries.begin('a'), null);
-  // The oldest names make room for new ones.
-  for (let i = 0; i < 10_000; i++) tries.begin(`name ${i}`);
+});
+
+Deno.test('other names never end a pause, and memory has a limit', () => {
+  let now = 1000;
+  const tries = new Tries(() => now, 100);
+  for (let i = 0; i < MAX_TRIES; i++) tries.begin('a');
+  assertEquals(tries.pausedUntil('a'), 1000 + PAUSE_MS);
+  now += 5;
+  for (let i = 0; i < 99; i++) assertEquals(tries.begin(`name ${i}`), null);
+  // It is full. New names wait until the oldest one is forgotten, whoever they are.
+  assertEquals(tries.begin('b'), 1000 + PAUSE_MS);
+  assertEquals(tries.pausedUntil('a'), 1000 + PAUSE_MS);
+  assertEquals(tries.begin('name 1'), null);
+  now = 1000 + PAUSE_MS;
+  assertEquals(tries.pausedUntil('a'), null);
+  assertEquals(tries.begin('b'), null);
+  assertEquals(tries.begin('a'), 1005 + PAUSE_MS);
+});
+
+Deno.test('a clock that is set back makes no pause longer', () => {
+  let now = 20 * PAUSE_MS;
+  const tries = new Tries(() => now);
+  for (let i = 0; i < MAX_TRIES; i++) tries.begin('a');
+  now -= 5 * 60_000;
+  assertEquals(tries.begin('a'), now + PAUSE_MS);
+  now -= 10 * PAUSE_MS;
+  assertEquals(tries.pausedUntil('a'), now + PAUSE_MS);
+  now += PAUSE_MS;
   assertEquals(tries.begin('a'), null);
 });
 
@@ -186,7 +212,7 @@ Deno.test('names, usernames, colors and passwords', () => {
   }
   assertEquals(foldUsername('J\uff35N'), 'jun');
   assertEquals(nameToTry(' J\uff35N '), 'jun');
-  assertEquals(nameToTry('x'.repeat(1001)), '');
+  assertEquals(nameToTry('\ufdfa'.repeat(200)).length, 3600);
   assertEquals(cleanColor('#AABBCC'), '#aabbcc');
   for (const color of ['', 'red', '#abc', '#aabbccdd', '#aabbcg']) {
     refused(() => cleanColor(color), 'color');
@@ -197,6 +223,12 @@ Deno.test('names, usernames, colors and passwords', () => {
     assertEquals(shownColor(color), null);
   }
   assertEquals(cleanPassword('u\u0308 ', 'next'), '\u00fc ');
+  // The same password from two keyboards.
+  const typed = ['\u00e9', 'e\u0301'].map((one) => one.repeat(600));
+  assertEquals(
+    cleanPassword(typed[1], 'next'),
+    cleanPassword(typed[0], 'next'),
+  );
   for (const password of ['', 'x'.repeat(1001), '\ud800']) {
     refused(() => cleanPassword(password, 'next'), 'next');
   }
