@@ -8,6 +8,7 @@ import {
 } from '#altay/admin/item-content.ts';
 import { Refusal } from '#altay/admin/refusal.ts';
 import type {
+  ConflictItem,
   Conflicts,
   HistoryPage,
   ItemCollection,
@@ -15,6 +16,7 @@ import type {
   ItemView,
   RestoreVersion,
   UnreadableEdit,
+  Version,
 } from '#altay/admin/types.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { type CollectionKeys, collectionKeys } from '#altay/crypto/keys.ts';
@@ -34,6 +36,7 @@ import {
 import type { Store } from '../store.ts';
 import { storedCollection } from './change.ts';
 import { describeCollection } from './collections.ts';
+import { deletedAt, readSettings } from './settings.ts';
 import {
   conflictGroups,
   formatCursor,
@@ -93,6 +96,16 @@ export class ItemReader {
     };
   }
 
+  async conflict(group: Group): Promise<ConflictItem> {
+    const since = group.versions.flatMap(({ since }) => since ?? []);
+    return {
+      ...await this.ref(group),
+      competing: since.length,
+      refused: 0,
+      deletedAt: deletedAt(Math.min(...since), readSettings(this.#db)),
+    };
+  }
+
   async view(
     group: Group,
     clockDifference: number | null,
@@ -102,15 +115,24 @@ export class ItemReader {
       if (kind !== 'item') continue;
       bodies.set(rev, (await this.open(group.collection, rev)).body);
     }
-    const versions = group.versions.map(({ rev, state, home, time }) => {
+    const settings = readSettings(this.#db);
+    const versions = group.versions.map((one): Version => {
+      const { rev, state, home, time, since } = one;
       const body = bodies.get(rev);
-      return {
+      const recorded = {
         id: rev,
-        state,
         recordedBy: home === 1 ? 'home' as const : 'away' as const,
         recordedAt: time,
-        content: body === undefined ? null : contentOf(body),
       };
+      const content = body === undefined ? null : contentOf(body);
+      return state === 'competing'
+        ? {
+          ...recorded,
+          state,
+          content: content!,
+          deletedAt: deletedAt(since!, settings),
+        }
+        : { ...recorded, state, content };
     });
     const undecided = openVersions(group).flatMap(({ rev }) =>
       bodies.get(rev) ?? []
@@ -151,8 +173,7 @@ export async function listConflicts(db: Database): Promise<Conflicts> {
   const reader = new ItemReader(db);
   const conflicts: Conflicts['conflicts'] = [];
   for (const group of conflictGroups(db)) {
-    const versions = openVersions(group).length;
-    conflicts.push({ ...await reader.ref(group), versions });
+    conflicts.push(await reader.conflict(group));
   }
   const unreadable = await listUnreadable(db);
   return { conflicts, unreadable, recent: await historyPage(db, null) };

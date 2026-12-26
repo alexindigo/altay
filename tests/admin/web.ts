@@ -60,6 +60,7 @@ export function linkUp(now: number): LinkStatus {
   return {
     state: 'up',
     since: now,
+    retrying: false,
     lastSync: now,
     inSync: true,
     problem: null,

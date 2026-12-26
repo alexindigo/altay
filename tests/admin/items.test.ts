@@ -22,8 +22,11 @@ import {
   viewItem,
   viewUnreadable,
 } from '#altay/store/admin/items.ts';
+import { changeSettings, readSettings } from '#altay/store/admin/settings.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import {
+  DAY,
+  dump,
   etagOf,
   requireConsistent,
   send,
@@ -131,8 +134,13 @@ Deno.test('two edits of one event: both are shown, and either can be kept', asyn
     const { conflicts, unreadable } = await conflictsOf(both);
     assertEquals(unreadable, []);
     assertEquals(conflicts.length, 1);
-    const [{ id, title, date, collection, versions }] = conflicts;
-    assertEquals([title, date, versions], ['Home', '2026-12-28', 2]);
+    const [{ id, title, date, collection, competing, refused }] = conflicts;
+    assertEquals([title, date, competing, refused], [
+      'Home',
+      '2026-12-28',
+      1,
+      0,
+    ]);
     assertEquals([collection.name, collection.removed], ['Family', false]);
     const before = await view(both, id);
     assertEquals(short(before), [
@@ -164,6 +172,35 @@ Deno.test('two edits of one event: both are shown, and either can be kept', asyn
   }
 });
 
+Deno.test('the day of deletion follows the setting at once', async () => {
+  await using both = await pair();
+  await clash(both);
+  const { store, clock } = both.node;
+  const learned = clock.time;
+  const days = async () => {
+    const [{ id, deletedAt }] = (await conflictsOf(both)).conflicts;
+    const [shown, lost, old] = (await view(both, id)).versions;
+    assert(!('deletedAt' in shown) && !('deletedAt' in old));
+    assert(lost.state === 'competing');
+    assertEquals(lost.deletedAt, deletedAt);
+    return (deletedAt - learned) / DAY;
+  };
+  clock.tick(5 * DAY);
+  assertEquals(await store.read((db) => Promise.resolve(readSettings(db))), {
+    conflictDays: 180,
+  });
+  assertEquals(await days(), 180);
+  for (const conflictDays of [1, 30, 400]) {
+    await changeSettings(store, { conflictDays });
+    assertEquals(await days(), conflictDays);
+  }
+  const before = await dump(both.node);
+  for (const conflictDays of [0, -1, 1.5, 1e9, Infinity, NaN]) {
+    await refused(() => changeSettings(store, { conflictDays }), 'invalid');
+  }
+  assertEquals(await dump(both.node), before);
+});
+
 Deno.test('a decision about something else than what is there changes nothing', async () => {
   await using both = await pair();
   await clash(both);
@@ -191,7 +228,7 @@ Deno.test('the same invitation under two names is one conflict', async () => {
   await (await both.here()).put('a.ics', event('u', 'Home'), {});
   await both.meet();
   const { conflicts } = await conflictsOf(both);
-  assertEquals(conflicts.map(({ versions }) => versions), [2]);
+  assertEquals(conflicts.map(({ competing }) => competing), [1]);
   const { id } = conflicts[0];
   const before = await view(both, id);
   assertEquals(short(before), ['shown home Home', 'competing away Away']);

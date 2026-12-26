@@ -23,9 +23,12 @@ export type VersionRow = {
   replaces: string;
   uid_tag: string | null;
   home: 0 | 1;
+  /** When Home learned that it has lost. `null` for all that are not `competing`. */
+  since: number | null;
 };
 
-export type Stated = VersionRow & { state: VersionView['state'] };
+export type State = Exclude<VersionView['state'], 'refused'>;
+export type Stated = VersionRow & { state: State };
 
 export type Group = ItemKey & {
   /** Its calendar was removed. */
@@ -50,7 +53,8 @@ export function parseItem(text: string): ItemKey | null {
 
 const VERSION = `SELECT r.rev, r.object, r.kind, r.time, r.mark, r.replaces,
     r.uid_tag, EXISTS (SELECT 1 FROM runs
-      WHERE runs.run = substr(r.rev, 1, 26)) AS home
+      WHERE runs.run = substr(r.rev, 1, 26)) AS home,
+    (SELECT since FROM conflicts WHERE conflicts.rev = r.rev) AS since
   FROM revisions r`;
 
 /** `null` when there is no such item. A hidden one is a part of the visible one with its UID (7.3). */
@@ -88,11 +92,9 @@ export function groupOf(db: Database, key: ItemKey): Group | null {
   }
   if (own.length === 0) return null;
   const versions = [...all.values()].map((one): Stated => {
-    const competes = one.kind === 'item' && objects.includes(one.object) &&
-      !isReplaced(db, collection, one);
     const state = one.rev === main.shown
       ? 'shown'
-      : competes
+      : one.since !== null
       ? 'competing'
       : 'replaced';
     return { ...one, state };
@@ -112,7 +114,7 @@ function removedGroup(db: Database, key: ItemKey): Group | null {
   return versions.length === 0 ? null : toGroup(key, true, versions);
 }
 
-const STATES: VersionView['state'][] = ['shown', 'competing', 'replaced'];
+const STATES: State[] = ['shown', 'competing', 'replaced'];
 
 function toGroup(key: ItemKey, removed: boolean, versions: Stated[]): Group {
   versions.sort((a, b) =>
@@ -147,32 +149,12 @@ function hiddenWith(
   ).map(({ object }) => object);
 }
 
-function isReplaced(
-  db: Database,
-  collection: Id,
-  { mark, rev }: VersionRow,
-): boolean {
-  return row(
-    db,
-    'SELECT 1 FROM replaces WHERE collection = ? AND mark = ? AND rev <> ?',
-    collection,
-    mark,
-    rev,
-  ) !== undefined;
-}
-
 /** Items with competing versions, the latest change first. Opens nothing. */
 export function conflictGroups(db: Database): Group[] {
   const found = rows<ItemKey>(
     db,
-    `SELECT r.collection, r.object FROM revisions r
-       JOIN objects o ON o.collection = r.collection AND o.object = r.object
-     WHERE r.place = 'held' AND r.kind = 'item' AND r.rev <> o.shown
-       AND NOT EXISTS (SELECT 1 FROM replaces x
-         WHERE x.collection = r.collection AND x.mark = r.mark
-           AND x.rev <> r.rev)
-     UNION SELECT collection, object FROM objects
-     WHERE visible = 0 AND uid_tag IS NOT NULL`,
+    `SELECT DISTINCT r.collection, r.object FROM conflicts c
+     JOIN revisions r ON r.rev = c.rev`,
   );
   const groups = new Map<string, Group>();
   for (const key of found) {
