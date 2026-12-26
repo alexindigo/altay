@@ -140,3 +140,17 @@ Deno.test('a member only gets to their own pages', () => {
   );
   assertEquals(allowedRoute(null, 'admin'), null);
 });
+
+Deno.test('a quick answer waits until the browser has gone back', () => {
+  const browser = fakeBrowser('#/a');
+  const later: (() => void)[] = [];
+  const { go } = browser.history;
+  browser.history.go = (delta) => void later.push(() => go(delta));
+  const navigation = createNavigation(browser);
+  navigation.protect(() => lost);
+  navigation.open('#/b');
+  navigation.leave();
+  while (later.length) later.shift()!();
+  assertEquals(navigation.place.get(), '#/b');
+  assertEquals(browser.location.hash, '#/b');
+});

@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, Show } from 'solid-js';
+import { createSignal, For, onCleanup, Show } from 'solid-js';
 import type {
   Device,
   DeviceKind,
@@ -139,14 +139,21 @@ export function Devices() {
 
 function PendingRemovals(props: { removals: Removal[] }) {
   const app = useApplication();
-  return props.removals.map(({ name, removedAt }) => (
-    <Notice
-      tone='warn'
-      title={text.pending(name)}
-      text={text.pendingText(name, app.formats.moment(removedAt, app.now()))}
-      action={<Link to={address('server')}>{text.pendingLink}</Link>}
-    />
-  ));
+  return (
+    <For each={props.removals}>
+      {({ name, removedAt }) => (
+        <Notice
+          tone='warn'
+          title={text.pending(name)}
+          text={text.pendingText(
+            name,
+            app.formats.moment(removedAt, app.now()),
+          )}
+          action={<Link to={address('server')}>{text.pendingLink}</Link>}
+        />
+      )}
+    </For>
+  );
 }
 
 export function AddDevice(props: { person: string }) {
@@ -157,19 +164,22 @@ export function AddDevice(props: { person: string }) {
   // Only here, in memory. It is gone with this page.
   const [setup, setSetup] = createSignal<DeviceSetup | null>(null);
   let picker!: HTMLDivElement;
+  let left = false;
 
   const value = (name: string) =>
     picker.querySelector<HTMLInputElement>(`[name=${name}]`)?.value ?? '';
 
-  function add(kind: DeviceKind): void {
-    void task.run(async () => {
+  async function add(kind: DeviceKind): Promise<void> {
+    // From now on: the answer has the only copy of the password.
+    app.navigation.protect(() => text.leave);
+    const worked = await task.run(async () => {
       const made = await app.call('POST /devices', {
         body: { kind, person: value('person'), name: value('name').trim() },
       });
-      setSetup(made);
-      app.navigation.protect(() => text.leave);
+      if (!left) setSetup(made);
       app.announce(text.added(made.device.name));
     });
+    if (!worked && !left) app.navigation.release();
   }
 
   function done(): void {
@@ -188,7 +198,10 @@ export function AddDevice(props: { person: string }) {
     if (event.persisted) setSetup(null);
   }
   addEventListener('pageshow', returned);
-  onCleanup(() => removeEventListener('pageshow', returned));
+  onCleanup(() => {
+    left = true;
+    removeEventListener('pageshow', returned);
+  });
 
   return (
     <Show
@@ -236,7 +249,7 @@ export function AddDevice(props: { person: string }) {
                 <ConnectionChoices
                   disabled={devices.data()?.ready === false}
                   busy={task.state().busy}
-                  onChoose={add}
+                  onChoose={(kind) => void add(kind)}
                 />
               </Section>
             </div>

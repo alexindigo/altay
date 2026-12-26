@@ -1,5 +1,5 @@
 // Which page is shown, and what is around it.
-import { createMemo, Match, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, Match, Show, Switch } from 'solid-js';
 import {
   address,
   allowedRoute,
@@ -15,7 +15,7 @@ import { Unsaved } from './components/Form.tsx';
 import { Header, type Theme, ThemeChoice } from './components/Header.tsx';
 import { Heading, PageOpened } from './components/Heading.tsx';
 import { Button, Link } from './components/Link.tsx';
-import { Empty } from './components/Notice.tsx';
+import { Empty, Notice } from './components/Notice.tsx';
 import {
   Calendars,
   CollectionPage,
@@ -69,6 +69,7 @@ const text = {
   review: 'Restore review',
   password: 'Change password',
   signOut: 'Sign out',
+  stillIn: 'You are still signed in',
   missing: 'Page not found',
   missingText: 'The address is not complete, or the page has moved.',
   start: 'Go to the start page',
@@ -189,6 +190,8 @@ function SignedInPages(props: {
   const route = createMemo(() =>
     allowedRoute(parseRoute(place()), props.person.role)
   );
+  // Another page: the failed sign-out is old news.
+  createEffect(route, () => leaving.clear(), { defer: true });
   const admin = () => props.person.role === 'admin';
   return (
     <>
@@ -221,6 +224,16 @@ function SignedInPages(props: {
         }
       />
       <main class='wrap'>
+        <Show when={leaving.state().problem}>
+          {(problem) => (
+            <Notice
+              tone='warn'
+              title={text.stillIn}
+              text={problem().message}
+              answer
+            />
+          )}
+        </Show>
         <Show when={route()} keyed fallback={<Missing />}>
           {(present) => <Page route={present} />}
         </Show>

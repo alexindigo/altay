@@ -41,6 +41,15 @@ Deno.test('times are in words of the reader', () => {
   assertEquals(createFormats(false, 'UTC').time(Date.UTC(2026, 0, 1)), '00:00');
 });
 
+Deno.test('yesterday is the day before, also when the clocks change', () => {
+  const now = Date.parse('2026-11-01T23:30:00-05:00');
+  const at = Date.parse('2026-10-31T12:00:00-04:00');
+  assertEquals(formats.day(at, now), 'Yesterday');
+  assertEquals(formats.day(at - DAY, now), 'Oct 30');
+  const spring = Date.parse('2026-03-09T00:30:00-04:00');
+  assertEquals(formats.day(spring - DAY, spring), 'Mar 7');
+});
+
 Deno.test('the time in an event is not converted', () => {
   const far = createFormats(true, 'Asia/Tokyo');
   const at = { date: '2026-12-27', time: '17:00', zone: 'America/New_York' };

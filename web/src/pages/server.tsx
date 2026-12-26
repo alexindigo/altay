@@ -66,6 +66,7 @@ const text = {
   mustWait: 'Phones cannot be set up until there is one.',
   checkName:
     'Check that the public name points to this server and that port 80 is reachable from the internet.',
+  checkFiles: 'Check the certificate files on the home machine.',
   reason: (words: string) => `The certificate service said: ${words}`,
   again: 'Check again',
   name: 'Public name',
@@ -107,7 +108,7 @@ export function ServerPage() {
       {(data) => (
         <Show
           when={data().link.state !== 'none'}
-          fallback={<WhyPage server={data()} />}
+          fallback={<WhyPage server={data()} resource={server} />}
         >
           <Paired server={data()} resource={server} />
         </Show>
@@ -116,12 +117,21 @@ export function ServerPage() {
   );
 }
 
-function WhyPage(props: { server: Server }) {
+function WhyPage(props: { server: Server; resource: PageResource<Server> }) {
   const status = useStatus();
   return (
     <>
       <Heading title={text.title} back={back()} />
       <Status links={status(props.server)} />
+      <Show when={props.server.certificate.state !== 'ready'}>
+        <Section title={text.secure}>
+          <CertificateState
+            certificate={props.server.certificate}
+            local
+            onCheck={() => void props.resource.load()}
+          />
+        </Section>
+      </Show>
       <Panel title={text.one}>
         <p>{text.explain} {text.carries}</p>
         <p>{text.trust}</p>
@@ -181,6 +191,8 @@ function Paired(props: { server: Server; resource: PageResource<Server> }) {
 
 function CertificateState(props: {
   certificate: Certificate;
+  /** From files, because there is no public server. */
+  local?: boolean;
   onCheck(): void;
 }) {
   const { formats } = useApplication();
@@ -204,7 +216,7 @@ function CertificateState(props: {
         <Notice
           tone='warn'
           title={now.validUntil === null ? text.failedNew : text.failed}
-          text={failedWords(now, formats.date)}
+          text={failedWords(now, formats.date, props.local ?? false)}
           action={check()}
         />
       );
@@ -232,10 +244,11 @@ function CertificateState(props: {
 export function failedWords(
   { validUntil, reason }: Certificate & { state: 'failed' },
   date: (at: number) => string,
+  local: boolean,
 ): string {
   return [
     validUntil === null ? text.mustWait : text.works(date(validUntil)),
-    text.checkName,
+    local ? text.checkFiles : text.checkName,
     reason && text.reason(reason),
   ].filter(Boolean).join(' ');
 }

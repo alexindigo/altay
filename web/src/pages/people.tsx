@@ -270,8 +270,9 @@ export function PersonPage(props: { id: string }) {
                 task={password.state()}
                 submit={text.setPassword}
                 style='secondary'
-                onSubmit={async (value, form) => {
-                  const worked = await password.run(async () => {
+                clears
+                onSubmit={(value) =>
+                  password.run(async () => {
                     person.accept(
                       await app.call('PATCH /people/:person', {
                         path: [props.id],
@@ -279,9 +280,7 @@ export function PersonPage(props: { id: string }) {
                       }),
                     );
                     return text.passwordSet(firstName(data().name));
-                  });
-                  if (worked) form.reset();
-                }}
+                  })}
               >
                 <p>
                   {text.webPasswordText(
@@ -324,51 +323,55 @@ export function RemovePersonPage(props: { id: string }) {
       app.navigation.open(address('people'));
     });
   }
-  const others = (): PersonRef[] =>
-    (people.data() ?? []).filter(({ id }) => id !== props.id);
-
   return (
     <Ready of={person}>
-      {(data) => {
-        const shared = () => data().owned.filter(({ shares }) => shares.length);
-        const alone = () =>
-          listOf(
-            data().owned.filter(({ shares }) => !shares.length)
-              .map(({ name }) => name),
-          );
-        const first = () => firstName(data().name);
-        return (
-          <Confirmation
-            title={text.removeTitle(data().name)}
-            back={{ to: address('person', props.id), label: data().name }}
-            text={text.removeText(first(), alone())}
-            action={`Remove ${first()}`}
-            accept={text.accept(first())}
-            task={task.state()}
-            onConfirm={(form) => remove(data().name, form)}
-          >
-            <Show when={shared().length}>
-              <h3>{text.handOver}</h3>
-              <p>{text.handOverText}</p>
-              <For each={shared()}>
-                {(collection) => (
-                  <Select
-                    label={text.handOverLabel(collection)}
-                    name='handOver'
-                    options={[
-                      { value: '', text: text.removeForAll(collection) },
-                      ...others().map(({ id, name }) => ({
-                        value: `${collection.id} ${id}`,
-                        text: text.giveTo(name),
-                      })),
-                    ]}
-                  />
-                )}
-              </For>
-            </Show>
-          </Confirmation>
-        );
-      }}
+      {(data) => (
+        <Ready of={people}>
+          {(everyone) => {
+            const others = (): PersonRef[] =>
+              everyone().filter(({ id }) => id !== props.id);
+            const shared = () =>
+              data().owned.filter(({ shares }) => shares.length);
+            const alone = () =>
+              listOf(
+                data().owned.filter(({ shares }) => !shares.length)
+                  .map(({ name }) => name),
+              );
+            const first = () => firstName(data().name);
+            return (
+              <Confirmation
+                title={text.removeTitle(data().name)}
+                back={{ to: address('person', props.id), label: data().name }}
+                text={text.removeText(first(), alone())}
+                action={`Remove ${first()}`}
+                accept={text.accept(first())}
+                task={task.state()}
+                onConfirm={(form) => remove(data().name, form)}
+              >
+                <Show when={shared().length}>
+                  <h3>{text.handOver}</h3>
+                  <p>{text.handOverText}</p>
+                  <For each={shared()}>
+                    {(collection) => (
+                      <Select
+                        label={text.handOverLabel(collection)}
+                        name='handOver'
+                        options={[
+                          { value: '', text: text.removeForAll(collection) },
+                          ...others().map(({ id, name }) => ({
+                            value: `${collection.id} ${id}`,
+                            text: text.giveTo(name),
+                          })),
+                        ]}
+                      />
+                    )}
+                  </For>
+                </Show>
+              </Confirmation>
+            );
+          }}
+        </Ready>
+      )}
     </Ready>
   );
 }

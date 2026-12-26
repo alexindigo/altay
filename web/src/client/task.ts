@@ -11,8 +11,9 @@ export type TaskState = {
 
 const idle: TaskState = { busy: false, problem: null, done: null };
 
-export function createTask() {
-  const store = createStore<TaskState>(idle);
+/** `problem`: something that is wrong from the start. */
+export function createTask(problem: Problem | null = null) {
+  const store = createStore<TaskState>({ ...idle, problem });
 
   /** `work` returns what to say, or nothing when the page changes anyway. */
   async function run(work: () => Promise<string | void>): Promise<boolean> {
@@ -27,7 +28,12 @@ export function createTask() {
     }
   }
 
-  return { store, run, clear: () => store.set(idle) };
+  /** Not while it runs: it would look finished. */
+  function clear(): void {
+    if (!store.get().busy) store.set(idle);
+  }
+
+  return { store, run, clear };
 }
 
 export type Task = ReturnType<typeof createTask>;

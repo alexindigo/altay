@@ -23,6 +23,7 @@ export function createNavigation(browser: Browser) {
   let index = positionOf(history.state) ?? 0;
   let guard: (() => Guard | null) | null = null;
   let returning = false;
+  let decided = false;
   let wanted: { hash: string; delta: number | null } | null = null;
 
   function positionOf(state: unknown): number | null {
@@ -34,7 +35,9 @@ export function createNavigation(browser: Browser) {
     const at = positionOf(history.state);
     const hash = location.hash;
     if (returning) {
-      if (at === index) returning = false;
+      if (at !== index) return;
+      returning = false;
+      if (decided) go();
       return;
     }
     if (hash === place.get() && (at === null || at === index)) {
@@ -70,10 +73,17 @@ export function createNavigation(browser: Browser) {
   }
 
   function leave(): void {
-    const target = wanted;
     guard = null;
-    wanted = null;
     question.set(null);
+    // The browser may still be on its way back.
+    if (returning) decided = true;
+    else go();
+  }
+
+  function go(): void {
+    const target = wanted;
+    wanted = null;
+    decided = false;
     if (!target) return;
     if (target.delta === null) open(target.hash);
     else history.go(target.delta);

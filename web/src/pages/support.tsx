@@ -7,7 +7,7 @@ import {
   Show,
   useContext,
 } from 'solid-js';
-import type { Call } from '../client/api.ts';
+import type { Call, Problem } from '../client/api.ts';
 import type { Formats } from '../client/format.ts';
 import type { Navigation } from '../client/navigation.ts';
 import { createResource } from '../client/resource.ts';
@@ -76,8 +76,8 @@ export function useResource<T>(
 
 export type PageResource<T> = ReturnType<typeof useResource<T>>;
 
-export function useTask() {
-  const task = createTask();
+export function useTask(problem: Problem | null = null) {
+  const task = createTask(problem);
   return { state: track(task.store), run: task.run, clear: task.clear };
 }
 
@@ -90,14 +90,17 @@ const text = {
   again: 'Try again',
 };
 
+/** Reads something again. */
+export function Retry(props: { of: { load(): Promise<void> } }) {
+  return <Button onPress={() => void props.of.load()}>{text.again}</Button>;
+}
+
 /** The page once its data is there, or why it is not. */
 export function Ready<T>(props: {
   of: PageResource<T>;
   children: (data: () => T) => JSX.Element;
 }) {
-  const again = () => (
-    <Button onPress={() => void props.of.load()}>{text.again}</Button>
-  );
+  const again = () => <Retry of={props.of} />;
   return (
     <Show
       when={props.of.data() as NonNullable<T> | null}

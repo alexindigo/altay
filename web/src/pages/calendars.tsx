@@ -27,6 +27,7 @@ import {
 import {
   keepFocus,
   Ready,
+  Retry,
   useApplication,
   useResource,
   useTask,
@@ -292,31 +293,51 @@ export function CollectionPage(props: { id: string }) {
             </Section>
             <Panel title={text.share}>
               <Show
-                when={withoutAccess(data()).length}
+                when={people.data()}
                 fallback={
-                  <>
-                    <p>{text.shareAll}</p>
-                    <Outcome done={share.state().done} problem={null} />
-                  </>
+                  <Show when={people.problem()}>
+                    {(problem) => (
+                      <Actions>
+                        <Retry of={people} />
+                        <Outcome done={null} problem={problem().message} />
+                      </Actions>
+                    )}
+                  </Show>
                 }
               >
-                <ShareForm
-                  people={withoutAccess(data())}
-                  contents={data().contents}
-                  task={share.state()}
-                  onShare={(id, access) =>
-                    void share.run(async () => {
-                      const person = withoutAccess(data())
-                        .find((one) => one.id === id);
-                      collection.accept(
-                        await app.call('PUT /collections/:id/shares/:person', {
-                          path: [props.id, id],
-                          body: { access },
-                        }),
-                      );
-                      return text.shared(firstName(person?.name ?? ''), access);
-                    })}
-                />
+                <Show
+                  when={withoutAccess(data()).length}
+                  fallback={
+                    <>
+                      <p>{text.shareAll}</p>
+                      <Outcome done={share.state().done} problem={null} />
+                    </>
+                  }
+                >
+                  <ShareForm
+                    people={withoutAccess(data())}
+                    contents={data().contents}
+                    task={share.state()}
+                    onShare={(id, access) =>
+                      void share.run(async () => {
+                        const person = withoutAccess(data())
+                          .find((one) => one.id === id);
+                        collection.accept(
+                          await app.call(
+                            'PUT /collections/:id/shares/:person',
+                            {
+                              path: [props.id, id],
+                              body: { access },
+                            },
+                          ),
+                        );
+                        return text.shared(
+                          firstName(person?.name ?? ''),
+                          access,
+                        );
+                      })}
+                  />
+                </Show>
               </Show>
             </Panel>
             <Disclosure title={text.key}>
