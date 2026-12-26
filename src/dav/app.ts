@@ -6,6 +6,7 @@ import type { Vault } from '#altay/contract/vault.ts';
 import type { Services } from './handler.ts';
 import { COMPLIANCE } from './http.ts';
 import { decodeSegment, parsePath, ROOT } from './paths.ts';
+import { ReadVersions } from './read-versions.ts';
 
 export type DavOptions = {
   vault: Vault;
@@ -30,7 +31,7 @@ export function isDavRequest(method: string, pathname: string): boolean {
 
 /** Answers everything that `isDavRequest` names. */
 export async function createDav(options: DavOptions): Promise<DavHandler> {
-  const services: Services = options;
+  const services: Services = { ...options, reads: new ReadVersions() };
   const app = await pathfinder({ roots: [LAYER], app: services });
   return async (request, info) => {
     const { pathname } = new URL(request.url);

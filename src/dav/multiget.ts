@@ -39,7 +39,7 @@ export async function multiget(
   const { collection } = scope;
   const request: PropRequest = readPropRequest(root) ??
     { kind: 'named', names: [el(DAV, 'getetag')] };
-  const data = dataReader(collection.type, request, dav.content);
+  const data = dataReader(dav, collection.type, request);
   const hrefs = [
     ...new Set(
       children(root, DAV, 'href').map((entry) => textOf(entry).trim()),

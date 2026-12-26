@@ -14,12 +14,15 @@ import {
 import { authenticate, challenge, MAX_SKIPPED_BYTES } from './auth.ts';
 import { COMPLIANCE, DavError, skipBody } from './http.ts';
 import { checkIf } from './if-header.ts';
+import type { ReadVersions } from './read-versions.ts';
 import { behind } from './resources.ts';
 import { parsePath, ROOT, type Target } from './paths.ts';
 
 export type Services = {
   vault: Vault;
   content: Content;
+  /** Shared by all requests. */
+  reads: ReadVersions;
   /** Only Home creates and removes collections. A Facade does not offer it to apps. */
   mayCreate: boolean;
 };

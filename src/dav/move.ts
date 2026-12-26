@@ -41,11 +41,12 @@ export async function move(dav: Dav): Promise<Response> {
     writeCondition(dav),
     overwrite,
   );
-  const { created } = succeed(result, {
+  const { created, etag } = succeed(result, {
     ...to,
     href: toHref,
     privilege: 'bind',
   });
+  dav.reads.moved(session.device, from, to, item.etag, etag);
   return new Response(null, {
     status: created ? 201 : 204,
     headers: created ? { location: toHref } : {},

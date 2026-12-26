@@ -1,6 +1,7 @@
 import { assertEquals } from '@std/assert';
-import { twoPhones } from './phones.ts';
-import { event, HomeFolder } from './setup.ts';
+import { addPerson, newCollection } from './people.ts';
+import { Phone, twoPhones } from './phones.ts';
+import { event, type Home, HomeFolder, ICS } from './setup.ts';
 
 Deno.test('a day in the life of two phones', async () => {
   await using folder = new HomeFolder();
@@ -50,4 +51,59 @@ Deno.test('after a restart phones list everything once and lose nothing', async 
     assertEquals([one.lists, two.lists], [2, 2]);
     assertEquals(await two.save(home, 'b.ics', event('b', 'Later')), 204);
   });
+});
+
+Deno.test('an event that an iPhone moves keeps the change of another device', async () => {
+  // Altay remembers what a device has read only until it stops. The write is then accepted, as by any server.
+  for (
+    const [restarts, status, title] of [
+      [false, 412, 'New place'],
+      [true, 204, 'Old place'],
+    ] as const
+  ) {
+    await using folder = new HomeFolder();
+    const work = newCollection('calendar', 'Work', ['VEVENT']);
+    const garden = newCollection('calendar', 'Garden', ['VEVENT']);
+    const [phone, mac] = await folder.prepare((store) =>
+      addPerson(store, 'anna', [work, garden], 2)
+    );
+    const [from, to] = [work, garden].map(({ path }) =>
+      `/dav/calendars/anna/${path}/`
+    );
+    const [mine, theirs] = [new Phone(phone, from), new Phone(mac, from)];
+    const change = async (home: Home) => {
+      await mine.save(home, 'a.ics', event('a', 'Old place'));
+      await theirs.refresh(home);
+      const saved = theirs.save(home, 'a.ics', event('a', 'New place'));
+      assertEquals(await saved, 204);
+    };
+    const move = async (home: Home) => {
+      const moved = await home.send('MOVE', `${from}a.ics`, {
+        person: phone,
+        headers: {
+          destination: `https://127.0.0.1:${home.ports.https}${to}a.ics`,
+        },
+      });
+      assertEquals(moved.status, 201);
+      const asked = await home.send('HEAD', `${to}a.ics`, { person: phone });
+      const written = await home.send('PUT', `${to}a.ics`, {
+        person: phone,
+        headers: { ...ICS, 'if-match': asked.headers.get('etag')! },
+        body: event('a', 'Old place'),
+      });
+      assertEquals(written.status, status);
+      const shown = new Phone(mac, to);
+      await shown.refresh(home);
+      assertEquals(shown.titles(), { 'a.ics': title });
+    };
+    if (restarts) {
+      await folder.run(change);
+      await folder.run(move);
+    } else {
+      await folder.run(async (home) => {
+        await change(home);
+        await move(home);
+      });
+    }
+  }
 });
