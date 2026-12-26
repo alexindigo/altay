@@ -11,7 +11,7 @@ export type ClientRequest = {
 };
 
 export function parseRequests(text: string): ClientRequest[] {
-  return text.split(/^### /m).slice(1).map((part) => {
+  return text.replaceAll('\r\n', '\n').split(/^### /m).slice(1).map((part) => {
     const lines = part.trimEnd().split('\n');
     const id = lines.shift()!.split(' ')[0];
     while (lines[0].startsWith('#')) lines.shift();

@@ -10,7 +10,7 @@ import type {
 } from '#altay/contract/content.ts';
 import { DavError } from './http.ts';
 import { CALDAV, CARDDAV } from './names.ts';
-import { child, children, el, type Element, textOf } from './xml.ts';
+import { child, children, el, type Element, textOf, withAttrs } from './xml.ts';
 
 function invalidFilter(): DavError {
   return new DavError(403, el(CALDAV, 'valid-filter'));
@@ -21,12 +21,14 @@ export function parseUtc(text: string): number | null {
   const match = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(text.trim());
   if (match === null) return null;
   const [year, month, day, hour, minute, second] = match.slice(1).map(Number);
-  const time = Date.UTC(year, month - 1, day, hour, minute, second);
-  const date = new Date(time);
-  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day &&
-      hour < 24 && minute < 60 && second <= 60
-    ? time
-    : null;
+  // `Date.UTC` would read the years 0 to 99 as 1900 to 1999.
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  if (
+    date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day ||
+    hour > 23 || minute > 59 || second > 60
+  ) return null;
+  return date.setUTCHours(hour, minute, second);
 }
 
 /** RFC 4791, section 9.9: one of the two may be missing. `null` when it is wrong. */
@@ -114,28 +116,39 @@ const PARENTS: Record<string, string[]> = {
   VCALENDAR: [],
 };
 
-/** Known properties whose value is a text and never a time. */
-const TEXT_PROPERTIES = new Set([
-  'SUMMARY',
-  'DESCRIPTION',
-  'LOCATION',
-  'COMMENT',
-  'CATEGORIES',
-  'CLASS',
-  'CONTACT',
-  'STATUS',
-  'UID',
-  'URL',
-  'ATTENDEE',
-  'ORGANIZER',
-  'RESOURCES',
-  'TRANSP',
-]);
+/** Components and properties that have a time (RFC 4791, section 9.9). */
+const TIMED_COMPONENTS = ['VEVENT', 'VTODO', 'VJOURNAL', 'VFREEBUSY', 'VALARM'];
+const TIMED_PROPERTIES = [
+  'DTSTART',
+  'DTEND',
+  'DUE',
+  'COMPLETED',
+  'CREATED',
+  'DTSTAMP',
+  'LAST-MODIFIED',
+  'RECURRENCE-ID',
+  'EXDATE',
+  'RDATE',
+  'TRIGGER',
+  'FREEBUSY',
+];
+
+/** Reads the time range of a filter, if its component or property can have one. */
+function readRangeOf(
+  element: Element,
+  name: string,
+  timed: string[],
+): TimeRange | null {
+  const range = readRange(element);
+  if (range === null || timed.includes(name)) return range;
+  if (!name.startsWith('X-')) throw invalidFilter();
+  const unsupported = withAttrs(el(CALDAV, element.name), { name });
+  throw new DavError(403, el(CALDAV, 'supported-filter', unsupported));
+}
 
 function readPropFilter(element: Element): CalendarPropFilter {
   const name = nameOf(element, invalidFilter);
-  const range = readRange(element);
-  if (range !== null && TEXT_PROPERTIES.has(name)) throw invalidFilter();
+  const range = readRangeOf(element, name, TIMED_PROPERTIES);
   const match = child(element, CALDAV, 'text-match');
   return {
     name,
@@ -156,7 +169,7 @@ function readCompFilter(element: Element, parent: string | null): CompFilter {
   return {
     name,
     absent: child(element, CALDAV, 'is-not-defined') !== null,
-    range: readRange(element),
+    range: readRangeOf(element, name, TIMED_COMPONENTS),
     props: children(element, CALDAV, 'prop-filter').map(readPropFilter),
     comps: children(element, CALDAV, 'comp-filter')
       .map((entry) => readCompFilter(entry, name)),

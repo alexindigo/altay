@@ -1,6 +1,6 @@
 // The requests of real apps, in the order in which the apps send them.
 import { assertEquals, assertStringIncludes } from '@std/assert';
-import { type Client, clientOf } from './client-requests.ts';
+import { type Client, clientOf, parseRequests } from './client-requests.ts';
 import {
   type Answer,
   conditionOf,
@@ -64,6 +64,14 @@ function requireNamed(part: Part, count: number): void {
   assertEquals(part.found.size + part.other.size, count);
   for (const status of part.other.values()) assertEquals(status, GONE);
 }
+
+Deno.test('request files may have either line end', () => {
+  const text =
+    '### a-1 title\n# source: x\nPUT /dav/ HTTP/1.1\nHost: h\n\nx\ny\n';
+  const [request] = parseRequests(text);
+  assertEquals([request.headers.host, request.body], ['h', 'x\ny']);
+  assertEquals(parseRequests(text.replaceAll('\n', '\r\n')), [request]);
+});
 
 Deno.test('Apple: finding the account', async () => {
   await withClient('ios-macos.http', async (send) => {

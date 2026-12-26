@@ -70,18 +70,28 @@ export function textOf(element: Element): string {
 const MAX_DEPTH = 64;
 const MAX_ATTRIBUTES = 64;
 
-/** RFC 4918, section 19: UTF-8 and UTF-16 are required. */
-export function decodeXml(bytes: Uint8Array): string {
-  const encoding = bytes[0] === 0xfe && bytes[1] === 0xff
-    ? 'utf-16be'
-    : bytes[0] === 0xff && bytes[1] === 0xfe
-    ? 'utf-16le'
-    : 'utf-8';
+/**
+ * RFC 4918, section 19: UTF-8 and UTF-16 are required. A byte order mark counts first, then
+ * the `charset` of the header (RFC 7303, section 3).
+ */
+export function decodeXml(bytes: Uint8Array, charset?: string | null): string {
   try {
-    return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    return new TextDecoder(encodingOf(bytes, charset ?? 'utf-8'), {
+      fatal: true,
+    }).decode(bytes);
   } catch {
     throw new XmlError(false);
   }
+}
+
+function encodingOf(bytes: Uint8Array, charset: string): string {
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return 'utf-8';
+  }
+  // Without a mark this means big endian (RFC 2781, section 4.3).
+  return charset === 'utf-16' ? 'utf-16be' : charset;
 }
 
 /** Throws `XmlError`. A document type declaration is always refused. */
@@ -122,16 +132,16 @@ function resolve(node: XmlElement, inherited: string): Element {
   };
 }
 
-const PREFIXES: Record<string, string> = {
-  [DAV]: 'd',
-  [CALDAV]: 'cal',
-  [CARDDAV]: 'card',
-  [CALSERVER]: 'cs',
-  [APPLE]: 'ical',
-  [ALTAY]: 'altay',
-};
+const PREFIXES = new Map([
+  [DAV, 'd'],
+  [CALDAV, 'cal'],
+  [CARDDAV, 'card'],
+  [CALSERVER, 'cs'],
+  [APPLE, 'ical'],
+  [ALTAY, 'altay'],
+]);
 
-const DECLARATIONS = Object.entries(PREFIXES)
+const DECLARATIONS = [...PREFIXES]
   .map(([ns, prefix]) => ` xmlns:${prefix}="${ns}"`).join('');
 
 /**
@@ -153,7 +163,7 @@ export function serialize(root: Element): string {
 }
 
 function write(node: Element, declarations = ''): string {
-  const prefix = PREFIXES[node.ns];
+  const prefix = PREFIXES.get(node.ns);
   const name = prefix !== undefined
     ? `${prefix}:${node.name}`
     : node.ns === ''
@@ -174,5 +184,6 @@ function write(node: Element, declarations = ''): string {
 }
 
 function escapeAttribute(value: string): string {
-  return escapeXml(value).replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
+  return escapeXml(value).replace(/"/g, '&quot;').replace(/\n/g, '&#10;')
+    .replace(/\t/g, '&#9;');
 }

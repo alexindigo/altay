@@ -88,3 +88,38 @@ Deno.test('what is written can be read again', () => {
   );
   assertEquals(parseXml(serialize(tree)), tree);
 });
+
+Deno.test('a tab in an attribute stays a tab', () => {
+  const tree = withAttrs(el(DAV, 'comp'), { name: 'a\tb c' });
+  assertEquals(serialize(tree).includes('name="a&#9;b c"'), true);
+  assertEquals(parseXml(serialize(tree)), tree);
+});
+
+Deno.test('namespaces named like members of an object', () => {
+  for (const ns of ['constructor', 'toString', '__proto__']) {
+    const tree = el(ns, 'p', 'text');
+    assertEquals(parseXml(serialize(tree)), tree);
+  }
+});
+
+Deno.test('the charset of the header counts when there is no byte order mark', () => {
+  const text = '<a>\u00fc</a>';
+  const wide = (little: boolean, mark: boolean) => {
+    const units = [...(mark ? '\ufeff' : ''), ...text];
+    const view = new DataView(new ArrayBuffer(units.length * 2));
+    units.forEach((unit, at) =>
+      view.setUint16(at * 2, unit.charCodeAt(0), little)
+    );
+    return new Uint8Array(view.buffer);
+  };
+  assertEquals(decodeXml(wide(true, false), 'utf-16le'), text);
+  assertEquals(decodeXml(wide(false, false), 'utf-16be'), text);
+  // RFC 2781, section 4.3: big endian without a mark.
+  assertEquals(decodeXml(wide(false, false), 'utf-16'), text);
+  assertEquals(decodeXml(wide(true, true), 'utf-8'), text);
+  assertEquals(
+    decodeXml(new Uint8Array([0x3c, 0xfc]), 'iso-8859-1'),
+    '<\u00fc',
+  );
+  assertThrows(() => decodeXml(wide(true, false), 'nonsense'), XmlError);
+});

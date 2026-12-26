@@ -22,6 +22,11 @@ function refusal(inner: string): [number, string | undefined] {
 
 Deno.test('UTC times', () => {
   assertEquals(parseUtc('20260105T100000Z'), Date.UTC(2026, 0, 5, 10));
+  assertEquals(
+    parseUtc('00990101T000000Z'),
+    Date.parse('0099-01-01T00:00:00Z'),
+  );
+  assertEquals(parseUtc('20161231T235960Z'), Date.UTC(2017, 0, 1));
   for (
     const text of [
       '20260105',
@@ -166,4 +171,28 @@ Deno.test('a contact filter', () => {
   });
   assertEquals(elements(root).length, 1);
   assertEquals(readContactFilter(el('', 'x')), { test: 'anyof', props: [] });
+});
+
+Deno.test('time ranges where there is no time', () => {
+  const range = '<C:time-range start="20260101T000000Z"/>';
+  const inside = (text: string) =>
+    `<C:comp-filter name="VCALENDAR">${text}</C:comp-filter>`;
+  const component = (name: string) =>
+    inside(`<C:comp-filter name="${name}">${range}</C:comp-filter>`);
+  const property = (name: string) =>
+    inside(
+      '<C:comp-filter name="VEVENT">' +
+        `<C:prop-filter name="${name}">${range}</C:prop-filter></C:comp-filter>`,
+    );
+  assertEquals(refusal(inside(range)), [403, 'valid-filter']);
+  assertEquals(refusal(component('VTIMEZONE')), [403, 'valid-filter']);
+  assertEquals(refusal(component('X-OWN')), [403, 'supported-filter']);
+  assertEquals(refusal(property('PRIORITY')), [403, 'valid-filter']);
+  assertEquals(refusal(property('X-OWN')), [403, 'supported-filter']);
+  for (const name of ['VEVENT', 'VTODO', 'VJOURNAL', 'VFREEBUSY']) {
+    assertEquals(calendarFilter(component(name)).comps[0].name, name);
+  }
+  for (const name of ['DTSTART', 'DUE', 'COMPLETED', 'LAST-MODIFIED']) {
+    assertEquals(calendarFilter(property(name)).comps[0].props[0].name, name);
+  }
 });

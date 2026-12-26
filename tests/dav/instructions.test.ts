@@ -24,6 +24,11 @@ Deno.test('time zones', () => {
     ZONE.indexOf('BEGIN:VTIME'),
     ZONE.indexOf('END:VCAL'),
   );
+  const rule = ZONE.slice(
+    ZONE.indexOf('BEGIN:STANDARD'),
+    ZONE.indexOf('END:VTIMEZONE'),
+  );
+  assertEquals(isTimezone(ZONE.replace(rule, rule + rule)), true);
   for (
     const text of [
       '',
@@ -34,6 +39,13 @@ Deno.test('time zones', () => {
       ZONE.replaceAll('VTIMEZONE', 'VEVENT'),
       ZONE.replace('END:STANDARD\r\n', ''),
       ZONE.replace('TZID:Europe/Vienna\r\n', ''),
+      ZONE.replace('DTSTART:19701025T030000\r\n', ''),
+      ZONE.replace('TZOFFSETFROM:+0200\r\n', ''),
+      ZONE.replace('TZOFFSETTO:+0100\r\n', ''),
+      // Below something that does not belong there, and inside itself.
+      ZONE.replace('BEGIN:STANDARD', 'BEGIN:VEVENT\r\nBEGIN:STANDARD')
+        .replace('END:STANDARD', 'END:STANDARD\r\nEND:VEVENT'),
+      ZONE.replace(rule, rule.replace('END:', `${rule}END:`)),
     ]
   ) assertEquals(isTimezone(text), false, text);
 });
