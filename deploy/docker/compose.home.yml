@@ -1,5 +1,5 @@
 # Home, on a machine in your own network. See docs/INSTALL.md.
-# With a certificate of your own, use this file together with compose.certificate.yml.
+# With a certificate of your own, together with compose.certificate.yml: name both in COMPOSE_FILE in the file .env.
 services:
   altay:
     build: ../..

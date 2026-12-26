@@ -50,17 +50,27 @@ It is in `dist/`, with its checksum beside it.
 The folder with the certificate must have `fullchain.pem` and `privkey.pem`,
 readable for the user with the number 1000, because Altay does not run as root.
 
+### With Compose
+
 ```sh
 cd deploy/docker
-export ALTAY_NAME=sync.example.com ALTAY_CERTIFICATES=/path/to/certificates TZ=Europe/Berlin
-docker compose -f compose.home.yml -f compose.certificate.yml up -d
-docker compose -f compose.home.yml logs
+cat > .env <<'END'
+COMPOSE_FILE=compose.home.yml:compose.certificate.yml
+ALTAY_NAME=sync.example.com
+ALTAY_CERTIFICATES=/path/to/certificates
+TZ=Europe/Berlin
+END
+docker compose up -d
+docker compose logs
 ```
 
-If a Facade will get the certificate, leave out `compose.certificate.yml` and
-`ALTAY_CERTIFICATES`.
+If a Facade will get the certificate, write `COMPOSE_FILE=compose.home.yml` and
+leave out `ALTAY_CERTIFICATES`.
 
-The same without Compose:
+Compose reads the file `.env` in this folder each time. So run every later
+command for Altay in this folder too: then it has the same settings.
+
+### Without Compose
 
 ```sh
 docker run -d --name altay --restart unless-stopped \
@@ -70,7 +80,10 @@ docker run -d --name altay --restart unless-stopped \
   -e ALTAY_HTTPS_CERTIFICATE=/certificates/fullchain.pem \
   -e ALTAY_HTTPS_KEY=/certificates/privkey.pem \
   altay
+docker logs altay
 ```
+
+### Why it is like this
 
 | # | Choice                                      | Why                                                                                                                                         |
 | - | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -144,13 +157,17 @@ with a clock that is right.
    | 3 | 8443 | Home. Only the Home that you pair can use it                                                             |
 
    Home needs no open port. It connects to the server by itself.
-3. **Start it** with Docker:
+3. **Start it** with Docker and Compose, after the build of section 2:
 
    ```sh
    cd deploy/docker
-   export ALTAY_NAME=sync.example.com TZ=Europe/Berlin
-   docker compose -f compose.facade.yml up -d
-   docker compose -f compose.facade.yml logs
+   cat > .env <<'END'
+   COMPOSE_FILE=compose.facade.yml
+   ALTAY_NAME=sync.example.com
+   TZ=Europe/Berlin
+   END
+   docker compose up -d
+   docker compose logs
    ```
 
    Or as a service, as in section 4, with `role = "facade"` and the `name` in
@@ -173,19 +190,26 @@ received are then lost.
 In the pages of Home, remove the public server. The Facade does not hear of
 that. To use it again, or before you give the server back, remove what it has:
 
-```sh
-# Docker, in the folder deploy/docker
-docker compose -f compose.facade.yml stop
-docker compose -f compose.facade.yml run --rm altay unpair --yes
-docker compose -f compose.facade.yml up -d
+With Compose, in the folder `deploy/docker`:
 
-# Service
+```sh
+docker compose stop
+docker compose run --rm altay unpair --yes
+docker compose up -d
+```
+
+As a service:
+
+```sh
 systemctl stop altay
-cd /etc/altay && runuser -u altay -- altay unpair --yes
+(cd /etc/altay && runuser -u altay -- altay unpair --yes)
 systemctl start altay
 ```
 
-It then starts as a new Facade, with a new code in its log.
+It then starts as a new Facade, with a new code in its log. Changes that Home
+had not received are gone. Altay never removes the data of a Home this way. If
+it cannot read what is there, it keeps it as `before-unpair-<time>.sqlite` and
+says so.
 
 ## 7. Where things are
 
@@ -207,37 +231,90 @@ A backup is one file, made while Altay runs. It has the keys and the calendars
 of the whole family in it, not encrypted. Keep it as safe as the machine itself.
 Do not copy `altay.sqlite` of a running Altay instead.
 
-```sh
-# Docker: into the volume, then out of it
-docker exec altay altay backup /data/backup-1.sqlite
-docker cp altay:/data/backup-1.sqlite .
+With Compose, in the folder `deploy/docker`: into the volume, then out of it.
 
-# Service: in the folder of the settings, as the user altay
-cd /etc/altay && runuser -u altay -- altay backup /var/lib/altay/backup-1.sqlite
+```sh
+docker compose exec altay altay backup /data/backup-1.sqlite
+docker compose cp altay:/data/backup-1.sqlite .
 ```
 
-An existing file is never replaced, so use a new name each time.
-
-A restore needs a stopped Altay:
+With Docker alone:
 
 ```sh
-# Docker
+docker exec altay altay backup /data/backup-1.sqlite
+docker cp altay:/data/backup-1.sqlite .
+```
+
+As a service, in the folder of the settings and as the user `altay`:
+
+```sh
+(cd /etc/altay && runuser -u altay -- altay backup /var/lib/altay/backup-1.sqlite)
+```
+
+**Then keep a copy on another machine.** What is only in the volume or in
+`/var/lib/altay` is lost together with it. An existing file is never replaced,
+so use a new name each time. A file that ends in `.unfinished` is from a backup
+that was interrupted: remove it.
+
+### Restore
+
+Altay has to be stopped. With Compose, in the folder `deploy/docker`:
+
+```sh
+docker compose stop
+docker compose run --rm altay restore /data/backup-1.sqlite
+docker compose up -d
+```
+
+With Docker alone:
+
+```sh
 docker stop altay
 docker run --rm -v altay-data:/data altay restore /data/backup-1.sqlite
 docker start altay
+```
 
-# Service
+As a service:
+
+```sh
 systemctl stop altay
-cd /etc/altay && runuser -u altay -- altay restore /var/lib/altay/backup-1.sqlite
+(cd /etc/altay && runuser -u altay -- altay restore /var/lib/altay/backup-1.sqlite)
 systemctl start altay
 ```
 
 The data from before is kept beside the database as
-`before-restore-<time>.sqlite`. Remove it when you do not need it any more.
+`before-restore-<time>.sqlite`. Remove it when you do not need it any more. If a
+restore fails or is interrupted, the data from before is still in use.
+
 **After every restore, check the list of devices and who can see what:** changes
 from after the backup are not in it, so a device that you had removed since then
 is back. With a Facade, Home gets back the calendars and contacts that crossed,
 but not edits that were listed as not applied after the backup.
+
+### Restore on another machine
+
+Install Altay there first, as in section 3 or 4. Then bring the file to the
+place where Altay can read it, and go on as above. With Compose, with the file
+in the folder `deploy/docker`:
+
+```sh
+docker compose run --rm --user 0 --entrypoint install -v "$PWD":/backup:ro altay \
+  -o 1000 -g 1000 -m 600 /backup/backup-1.sqlite /data/backup-1.sqlite
+```
+
+With Docker alone, in the folder with the file:
+
+```sh
+docker run --rm --user 0 --entrypoint install \
+  -v altay-data:/data -v "$PWD":/backup:ro altay \
+  -o 1000 -g 1000 -m 600 /backup/backup-1.sqlite /data/backup-1.sqlite
+```
+
+As a service, in the folder with the file:
+
+```sh
+install -o altay -g altay -m 600 backup-1.sqlite /var/lib/altay/backup-1.sqlite
+```
 
 ## 9. Health
 
@@ -293,12 +370,33 @@ The codes of the first setup and of the pairing are the only secrets in it.
 
 ## 12. Updating
 
-Make a backup first. Then build the new version as in section 2, and:
+Make a backup of Home first (section 8). Get the new source with `git pull`.
+
+With Compose, for Home and for a Facade, in the folder `deploy/docker`:
 
 ```sh
-docker compose -f compose.home.yml up -d --build                  # Docker with Compose
-install -m 0755 dist/altay-linux-x86_64 /usr/local/bin/altay && systemctl restart altay   # service
+docker compose up -d --build
+```
+
+With Docker alone, build the image as in section 2. Then:
+
+```sh
+docker stop altay
+docker rm altay
+```
+
+and start it again with the same `docker run` as in section 3. The data stays in
+the volume `altay-data`.
+
+As a service, build the executable as in section 2. Then:
+
+```sh
+install -m 0755 dist/altay-linux-x86_64 /usr/local/bin/altay
+systemctl restart altay
 ```
 
 The database is adapted at the first start. An older Altay cannot open it
 afterwards, so going back needs the backup.
+
+Never use `docker compose down --volumes` or `docker volume rm altay-data`: they
+remove the calendars and contacts of everybody.
