@@ -78,6 +78,11 @@ const text = {
     `Restore brings the whole ${noun} back for everyone. It's fine to do nothing. The ${noun} stays deleted.`,
   unlessRestored: (date: string) =>
     `If you don't restore the edit, Altay will permanently delete it on ${date}.`,
+  remove: 'Delete',
+  removeTitle: (what: string) => `Delete the edit at ${what}?`,
+  removeText: (noun: string) =>
+    `This edit is then gone for good. The ${noun} stays as it is.`,
+  removeDone: 'The edit was deleted.',
   noneRefused: 'There is no such edit any more',
   noneRefusedText: 'It was restored, saved again, or deleted after its time.',
   unlessChosen: (shown: string, others: string) =>
@@ -492,6 +497,24 @@ export function RefusedPage(props: { id: string }) {
   );
   const { state, restore, clear } = useRestore(props.id, item.accept);
   const [asking, setAsking] = createSignal<VersionWords | null>(null);
+  const removal = useTask();
+  const [deleting, setDeleting] = createSignal<VersionWords | null>(null);
+
+  async function remove(version: string): Promise<void> {
+    const others = refusedEdits(item.data()!).length > 1;
+    const worked = await removal.run(async () => {
+      await app.call('DELETE /items/:item/refused/:version', {
+        path: [props.id, version],
+      });
+      if (others) await item.load();
+    });
+    if (!worked) return;
+    setDeleting(null);
+    app.announce(text.removeDone);
+    if (others) keepFocus();
+    else app.navigation.open(address('conflicts'));
+  }
+
   return (
     <Ready of={item}>
       {(data) => {
@@ -566,6 +589,9 @@ export function RefusedPage(props: { id: string }) {
                       version={version()}
                       busy={state().busy}
                       onChoose={() => setAsking(version())}
+                      onDelete={version().shown
+                        ? undefined
+                        : () => setDeleting(version())}
                     />
                   )}
                 </For>
@@ -576,6 +602,22 @@ export function RefusedPage(props: { id: string }) {
                   : text.restoreBrings(noun(data()))}
               </p>
               <small>{text.unlessRestored(deletion())}</small>
+            </Show>
+            <Show when={deleting()}>
+              {(version) => (
+                <ConfirmDialog
+                  title={text.removeTitle(version().headline)}
+                  text={text.removeText(noun(data()))}
+                  action={text.remove}
+                  danger
+                  task={removal.state()}
+                  onConfirm={() => void remove(version().id)}
+                  onClose={() => {
+                    removal.clear();
+                    setDeleting(null);
+                  }}
+                />
+              )}
             </Show>
             <RestoreDialog
               asking={asking()}

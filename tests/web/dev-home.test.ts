@@ -88,3 +88,15 @@ Deno.test('a profile can be fetched again for a few minutes', () => {
   call(`DELETE /profiles/${second}`);
   assertEquals(profile(second), null);
 });
+
+Deno.test('one refused edit can be deleted, and nothing else', () => {
+  const { call, home } = start('attention');
+  const before = home.items[0].versions.length;
+  assertThrows(() => call('DELETE /items/concert/refused/concert-3'), Refused);
+  call('DELETE /items/concert/refused/concert-late');
+  assertEquals(home.items[0].versions.length, before - 1);
+  assertThrows(
+    () => call('DELETE /items/concert/refused/concert-late'),
+    Refused,
+  );
+});

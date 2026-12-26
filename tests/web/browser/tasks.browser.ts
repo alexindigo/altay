@@ -365,6 +365,23 @@ Deno.test('tasks', async (t) => {
       await page.sees('One address, at home and away');
     });
 
+    await task('an edit that was not applied is deleted', {
+      scenario: 'attention',
+      hash: '#/refused/concert',
+    }, async (page) => {
+      await page.click('Delete edit at 4:30 PM');
+      await page.sees('This edit is then gone for good.');
+      await page.sees('The event stays as it is.');
+      await page.click('Cancel');
+      await page.click('Delete edit at 4:30 PM');
+      await page.click('Delete');
+      await page.title('Conflicts and history');
+      await page.sees('Two versions');
+      assertEquals(await page.has('Edit not applied'), false);
+      await page.back();
+      await page.sees('There is no such edit any more');
+    });
+
     await task('unsaved changes are asked about', {
       hash: '#/calendars/weekends',
     }, async (page) => {
