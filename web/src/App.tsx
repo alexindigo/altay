@@ -212,7 +212,8 @@ function SignedInPages(props: {
             </Show>
             <Button
               style='plain'
-              onPress={() => void leaving.run(session.signOut)}
+              onPress={() =>
+                navigation.ask(() => void leaving.run(session.signOut))}
             >
               {text.signOut}
             </Button>
@@ -323,10 +324,7 @@ export function App(
                 cancel={text.stay}
                 danger
                 task={idle.state()}
-                onConfirm={() => {
-                  unsaved.clear();
-                  navigation.leave();
-                }}
+                onConfirm={navigation.leave}
                 onClose={navigation.stay}
               />
             )}

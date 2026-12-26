@@ -1,16 +1,21 @@
 // Where the pages are: the part of the address after `#`. Someone who has typed something is asked before it is lost,
 // also with the browser's Back button.
+//
+// A link is asked about before the browser moves. Back, Forward and an address that is typed move the browser first;
+// then the page stays as it is and the question is about wherever the browser is now, however it got there. Only the
+// answer brings the two together again: "leave" takes the page to the browser, "stay" takes the address back to the
+// page. Both happen at once. Nothing here waits for a move of the browser or counts how many entries it went past.
 import { createStore } from './state.ts';
 
 export type Browser = {
-  location: { hash: string };
+  location: { readonly hash: string };
   history: {
     readonly state: unknown;
+    pushState(state: unknown, unused: string, url: string): void;
     replaceState(state: unknown, unused: string, url?: string): void;
-    go(delta: number): void;
   };
-  /** Calls back after every change of the address. */
-  listen(changed: () => void): void;
+  /** Calls back after the browser has moved by itself. */
+  listen(moved: () => void): void;
 };
 
 /** What would be lost, in words for the question. */
@@ -20,78 +25,94 @@ export function createNavigation(browser: Browser) {
   const { location, history } = browser;
   const place = createStore(location.hash);
   const question = createStore<Guard | null>(null);
-  let index = positionOf(history.state) ?? 0;
+  /** The order of the entry that the page belongs to. Only for telling Back from Forward. */
+  let order = orderOf(history.state) ?? 0;
   let guard: (() => Guard | null) | null = null;
-  let returning = false;
-  let decided = false;
-  let wanted: { hash: string; delta: number | null } | null = null;
+  /** What to do after "leave". `null`: go where the browser is. */
+  let wanted: (() => void) | null = null;
 
-  function positionOf(state: unknown): number | null {
+  /** `null` for an entry that the browser has made, from an address that was typed. */
+  function orderOf(state: unknown): number | null {
     const at = (state as { altay?: unknown } | null)?.altay;
     return typeof at === 'number' ? at : null;
   }
 
-  function changed(): void {
-    const at = positionOf(history.state);
-    const hash = location.hash;
-    if (returning) {
-      if (at !== index) return;
-      returning = false;
-      if (decided) go();
-      return;
-    }
-    if (hash === place.get() && (at === null || at === index)) {
-      // The same link again replaces the entry.
-      if (at === null) history.replaceState({ altay: index }, '');
-      return;
-    }
-    const lost = hash === place.get() ? null : guard?.() ?? null;
-    if (lost) {
-      // The browser has moved already: go back, then ask.
-      const delta = at === null ? 1 : at - index;
-      wanted = { hash, delta: at === null ? null : delta };
-      returning = true;
-      history.go(-delta);
-      question.set(lost);
-      return;
-    }
-    if (at === null) history.replaceState({ altay: index + 1 }, '');
-    index = at ?? index + 1;
+  function arrive(at: number): void {
+    order = at;
     guard = null;
-    place.set(hash);
+    wanted = null;
+    question.set(null);
+    place.set(location.hash);
   }
 
-  function open(hash: string): void {
-    location.hash = hash;
+  /** The page goes to where the browser is. */
+  function follow(): void {
+    const at = orderOf(history.state) ?? order + 1;
+    history.replaceState({ altay: at }, '');
+    arrive(at);
+  }
+
+  /** The address goes back to the page: a new entry after an earlier one, or in the place of a later one. */
+  function restore(): void {
+    if (location.hash === place.get()) return;
+    const at = orderOf(history.state);
+    if (at !== null && at < order) {
+      order = at + 1;
+      history.pushState({ altay: order }, '', place.get() || '#');
+    } else {
+      order = Math.max(at ?? 0, order + 1);
+      history.replaceState({ altay: order }, '', place.get() || '#');
+    }
+  }
+
+  function moved(): void {
+    wanted = null;
+    if (location.hash === place.get()) {
+      // Here already, or here again.
+      order = orderOf(history.state) ?? order;
+      history.replaceState({ altay: order }, '');
+      question.set(null);
+      return;
+    }
+    const lost = guard?.() ?? null;
+    if (lost) question.set(lost);
+    else follow();
+  }
+
+  /** Does something that ends the page, after asking when that would lose something. */
+  function ask(action: () => void): void {
+    const lost = guard?.() ?? null;
+    if (!lost) return action();
+    restore();
+    wanted = action;
+    question.set(lost);
+  }
+
+  function push(hash: string): void {
+    if (hash === location.hash && hash === place.get()) return;
+    const at = (orderOf(history.state) ?? order) + 1;
+    history.pushState({ altay: at }, '', hash);
+    arrive(at);
   }
 
   /** Not a new step for Back: for a place that leads elsewhere. */
   function replace(hash: string): void {
-    history.replaceState({ altay: index }, '', hash);
-    guard = null;
-    place.set(hash);
+    history.replaceState({ altay: order }, '', hash);
+    arrive(order);
   }
 
   function leave(): void {
-    guard = null;
-    question.set(null);
-    // The browser may still be on its way back.
-    if (returning) decided = true;
-    else go();
-  }
-
-  function go(): void {
-    const target = wanted;
+    if (question.get() === null) return;
+    const action = wanted ?? follow;
     wanted = null;
-    decided = false;
-    if (!target) return;
-    if (target.delta === null) open(target.hash);
-    else history.go(target.delta);
+    question.set(null);
+    action();
   }
 
   function stay(): void {
     wanted = null;
     question.set(null);
+    restore();
   }
 
   /** Asks before the present page is left, while `check` returns something. */
@@ -99,22 +120,30 @@ export function createNavigation(browser: Browser) {
     guard = check;
   }
 
-  history.replaceState({ altay: index }, '');
-  browser.listen(changed);
+  /** There is nothing to lose any more, so there is nothing to ask either. */
+  function release(): void {
+    guard = null;
+    if (question.get() === null) return;
+    wanted = null;
+    question.set(null);
+    if (location.hash !== place.get()) follow();
+  }
+
+  history.replaceState({ altay: order }, '');
+  browser.listen(moved);
 
   return {
     place,
     question,
-    open,
+    ask,
+    open: (hash: string) => ask(() => push(hash)),
     replace,
     leave,
     stay,
     protect,
+    release,
     /** Whether closing the window would lose something. */
     guarded: () => (guard?.() ?? null) !== null,
-    release: () => {
-      guard = null;
-    },
   };
 }
 
