@@ -87,16 +87,16 @@ export function splitMarks(joined: string): Mark[] {
   return joined === '' ? [] : joined.split(',');
 }
 
-/** Stores revisions of one collection that this node now holds, and updates what apps see. */
+/** Stores revisions of one collection that this node now holds, and updates what apps see. Returns where. */
 export function holdRevisions(
   db: Database,
   collection: Id,
   added: readonly Marked[],
   shared: number | null,
-): void {
+): Set<string> {
   run(db, 'INSERT OR IGNORE INTO collections (id) VALUES (?)', collection);
   for (const one of added) insertRevision(db, one, 'held', shared);
-  updateShown(
+  return updateShown(
     db,
     collection,
     new Set(added.map(({ revision }) => revision.object)),
@@ -118,14 +118,15 @@ export function affectedBy(
 
 /**
  * The only place that decides what apps see, for writes, imports and clean-up alike. `pos` grows for
- * every object in `concerned`, and for every other one whose visible version changes.
+ * every object in `concerned`, and for every other one whose visible version changes. Returns all objects that were
+ * looked at.
  */
 export function updateShown(
   db: Database,
   collection: Id,
   concerned: ReadonlySet<string>,
   affected: Affected,
-): void {
+): Set<string> {
   const objects = new Set([...concerned, ...affected.objects]);
   for (const mark of affected.marks) {
     const at = objectOfMark(db, collection, mark);
@@ -152,6 +153,7 @@ export function updateShown(
       object,
     );
   }
+  return new Set(before.keys());
 }
 
 /** Section 7.2 for one object. Visible at first, if live. Returns the UID tag of a shown item. */
@@ -214,7 +216,8 @@ type Version = Ranked & {
   uid_tag: string | null;
 };
 
-const REPLACED = `EXISTS (SELECT 1 FROM replaces x
+/** For a revision `r`. */
+export const REPLACED = `EXISTS (SELECT 1 FROM replaces x
   WHERE x.collection = r.collection AND x.mark = r.mark AND x.rev <> r.rev)`;
 
 function candidates(db: Database, collection: Id, object: string): Version[] {

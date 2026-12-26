@@ -1,0 +1,675 @@
+// The web API from the outside: what a person does, from the first setup to a removed phone.
+import { assert, assertEquals, assertMatch } from '@std/assert';
+import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
+import { encodePairingCode } from '#altay/net/pairing-code.ts';
+import { newId } from '#altay/crypto/ids.ts';
+import { beginReview } from '#altay/store/admin/restores.ts';
+import { event } from '../store/setup.ts';
+import { openNamed } from './family.ts';
+import { DAY, household, linkUp, PASSWORD, Web } from './web.ts';
+
+const SETUP = {
+  person: { name: ' Mara Vale ', username: 'mara', password: PASSWORD },
+  calendar: { name: 'Family', color: '#108176' },
+};
+
+Deno.test('the first admin needs the code from the log, once', async () => {
+  await using web = await Web.open();
+  const browser = web.browser();
+  const code = web.home.setupCode!;
+  assertEquals(await browser.call('GET /session'), { state: 'setup' });
+  await browser.refused('POST /session', 'setup_needed', {
+    body: { username: 'mara', password: 'x' },
+  });
+  await browser.refused('POST /setup/code', 'bad_code', {
+    body: { code: 'aaaa-aaaa-aaaa-aaaa' },
+  });
+  await browser.call('POST /setup/code', { body: { code } });
+  await browser.refused('POST /setup', 'bad_code', {
+    body: { ...SETUP, code: 'x' },
+  });
+  const wrong = [
+    [{ ...SETUP.person, username: 'a b' }, SETUP.calendar, 'username'],
+    [{ ...SETUP.person, password: '' }, SETUP.calendar, 'password'],
+    [{ ...SETUP.person, name: ' ' }, SETUP.calendar, 'name'],
+    [SETUP.person, { ...SETUP.calendar, color: 'red' }, 'color'],
+  ] as const;
+  for (const [person, calendar, field] of wrong) {
+    const failure = await browser.refused('POST /setup', 'invalid', {
+      body: { code, person, calendar },
+    });
+    assertEquals(failure.field, field);
+  }
+  assertEquals(await browser.call('GET /session'), { state: 'setup' });
+
+  const body = { code: code.toUpperCase().replaceAll('-', ' '), ...SETUP };
+  // Two at once: there is one admin afterwards.
+  const both = await Promise.all([
+    browser.raw('POST /setup', { body }),
+    web.browser().raw('POST /setup', { body }),
+  ]);
+  assertEquals(both.map(({ status }) => status).sort(), [201, 409]);
+  assertEquals(web.home.setupCode, null);
+  const again = web.browser();
+  await again.refused('POST /setup', 'setup_done', { body });
+  await again.refused('POST /setup/code', 'setup_done', { body: { code } });
+  await again.signIn('mara', PASSWORD);
+  const people = await again.call('GET /people');
+  assertEquals(people.map(({ name, role }) => [name, role]), [
+    ['Mara Vale', 'admin'],
+  ]);
+  const names = (await again.call('GET /collections')).map(({ name }) => name);
+  assertEquals(names, ['Family', "Mara's contacts"]);
+});
+
+Deno.test('guessing the setup code ends in a pause', async () => {
+  await using web = await Web.open();
+  const browser = web.browser();
+  const guess = { body: { code: 'x' } };
+  for (let i = 0; i < 10; i++) {
+    await browser.refused('POST /setup/code', 'bad_code', guess);
+  }
+  const { retryAt } = await browser.refused(
+    'POST /setup/code',
+    'paused',
+    guess,
+  );
+  await browser.refused('POST /setup', 'paused', {
+    body: { ...SETUP, code: web.home.setupCode },
+  });
+  web.node.clock.time = retryAt!;
+  await browser.call('POST /setup', {
+    body: { ...SETUP, code: web.home.setupCode! },
+  });
+});
+
+Deno.test('signing in, staying signed in, and signing out', async () => {
+  const { web, mara } = await household();
+  await using _ = web;
+  const browser = web.browser('Safari/1 iPhone');
+  const signedIn = await browser.signIn(' MARA ', PASSWORD);
+  assertEquals(signedIn, {
+    state: 'signed-in',
+    person: { id: mara.id, name: 'Mara Vale', username: 'mara', role: 'admin' },
+    version: '1.2.3',
+  });
+  assertEquals(await browser.call('GET /session'), signedIn);
+  const { headers, status } = await browser.raw('GET /session');
+  assertEquals(status, 200);
+  assertMatch(
+    headers.get('set-cookie')!,
+    /^altay=[a-z2-7]{52}; Path=\/api\/v1\/; Max-Age=34560000; HttpOnly; SameSite=Strict$/,
+  );
+  const old = browser.cookie;
+  await browser.call('DELETE /session');
+  assertEquals(browser.cookie, null);
+  browser.cookie = old;
+  await browser.refused('GET /overview', 'signed_out');
+  await browser.refused('DELETE /session', 'signed_out');
+  await mara.browser.call('GET /overview');
+});
+
+Deno.test('a wrong sign-in never says what was wrong, and ends in a pause', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  await mara.browser.call('POST /people', {
+    body: { name: 'Nina', username: 'nina', password: null },
+  });
+  const texts = new Set<string>();
+  const browser = web.browser();
+  for (const username of ['jun', 'nina', 'nobody', '', 'x'.repeat(900)]) {
+    for (let i = 0; i < 10; i++) {
+      const { text } = await browser.raw('POST /session', {
+        body: { username, password: i === 0 ? '' : 'wrong' },
+      });
+      texts.add(text);
+    }
+    // Also with the right password, and in another spelling.
+    const failure = await browser.refused('POST /session', 'paused', {
+      body: { username: username.toUpperCase(), password: PASSWORD },
+    });
+    assertEquals(failure.retryAt, web.node.clock.time + 15 * 60_000);
+  }
+  assertEquals(texts.size, 1);
+  // Who is in already stays in, and the admin can help.
+  await jun.browser.call('GET /my/devices');
+  await mara.browser.call('PATCH /people/:person', {
+    path: [jun.id],
+    body: { password: 'new one' },
+  });
+  await browser.signIn('jun', 'new one');
+});
+
+Deno.test('many tries at the same moment are counted too', async () => {
+  const { web } = await household();
+  await using _ = web;
+  const browser = web.browser();
+  const all = await Promise.all(
+    Array.from({ length: 18 }, () =>
+      browser.raw('POST /session', {
+        body: { username: 'jun', password: 'wrong' },
+      })),
+  );
+  const codes = all.map(({ status }) => status).sort();
+  assertEquals(codes, [...Array(10).fill(401), ...Array(8).fill(429)]);
+});
+
+Deno.test('a person changes their own password, and other browsers are out', async () => {
+  const { web, jun } = await household();
+  await using _ = web;
+  const other = web.browser();
+  await other.signIn('jun', PASSWORD);
+  const list = await jun.browser.call('GET /my/sessions');
+  assertEquals(list.map(({ name, current }) => [name, current]), [
+    ['Safari on iPhone', true],
+    ['Firefox on Linux', false],
+  ]);
+  const body = { current: 'wrong', next: 'next one' };
+  const failure = await jun.browser.refused(
+    'PUT /my/password',
+    'bad_password',
+    {
+      body,
+    },
+  );
+  assertEquals(failure.field, 'current');
+  const empty = { current: PASSWORD, next: '' };
+  const { field } = await jun.browser.refused('PUT /my/password', 'invalid', {
+    body: empty,
+  });
+  assertEquals(field, 'next');
+  await other.call('GET /my/devices');
+  await jun.browser.call('PUT /my/password', {
+    body: { current: PASSWORD, next: 'next one' },
+  });
+  await jun.browser.call('GET /my/devices');
+  await other.refused('GET /my/devices', 'signed_out');
+  await other.refused('POST /session', 'bad_login', {
+    body: { username: 'jun', password: PASSWORD },
+  });
+  await other.signIn('jun', 'next one');
+  for (let i = 0; i < 10; i++) {
+    await jun.browser.refused('PUT /my/password', 'bad_password', { body });
+  }
+  await jun.browser.refused('PUT /my/password', 'paused', { body });
+});
+
+Deno.test('a person ends the session of a browser that they do not have any more', async () => {
+  const { web, jun } = await household();
+  await using _ = web;
+  const lost = web.browser('Chrome/1 Android');
+  await lost.signIn('jun', PASSWORD);
+  web.node.clock.tick(120_000);
+  const [current, other] = await jun.browser.call('GET /my/sessions');
+  assertEquals([current.lastUsed, other.name], [
+    web.node.clock.time,
+    'Chrome on Android',
+  ]);
+  const left = await jun.browser.call('DELETE /my/sessions/:browser', {
+    path: [other.id],
+  });
+  assertEquals(left.map(({ id }) => id), [current.id]);
+  await lost.refused('GET /my/devices', 'signed_out');
+  // Signing in again does not pile up sessions.
+  await jun.browser.signIn('jun', PASSWORD);
+  assertEquals((await jun.browser.call('GET /my/sessions')).length, 1);
+});
+
+Deno.test('the admin gives a new password to others, not to themselves', async () => {
+  const { web, mara } = await household();
+  await using _ = web;
+  const { field } = await mara.browser.refused(
+    'PATCH /people/:person',
+    'invalid',
+    { path: [mara.id], body: { password: 'x' } },
+  );
+  assertEquals(field, 'password');
+  const view = await mara.browser.call('PATCH /people/:person', {
+    path: [mara.id],
+    body: { name: 'Mara V.' },
+  });
+  assertEquals([view.name, view.hasPassword], ['Mara V.', true]);
+  const added = await mara.browser.raw('POST /people', {
+    body: { name: 'Nina', username: 'nina', password: null },
+  });
+  assertEquals(added.status, 201);
+  assertEquals(JSON.parse(added.text).hasPassword, false);
+  const twice = await mara.browser.refused('POST /people', 'username_taken', {
+    body: { name: 'N', username: 'NINA', password: null },
+  });
+  assertEquals(twice.field, 'username');
+  await mara.browser.refused('DELETE /people/:person', 'last_admin', {
+    path: [mara.id],
+    body: { handOver: [] },
+  });
+});
+
+Deno.test('an iPhone gets its profile, with a password that works', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const setup = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'iphone', name: ' ' },
+  });
+  assertEquals(setup.device, {
+    id: setup.device.id,
+    name: "Jun's iPhone",
+    kind: 'iphone',
+    lastSeen: null,
+    person: { id: jun.id, name: 'Jun Vale', username: 'jun' },
+  });
+  assertMatch(setup.password, /^([A-Z2-7]{4} ){7}[A-Z2-7]{4}$/);
+  assertEquals(setup.server, 'https://sync.vale.example/');
+  const path = setup.profile!.replace('/api/v1', '');
+  const head = await mara.browser.send('HEAD', path);
+  assertEquals(head.status, 400);
+  const profile = await mara.browser.send('GET', path);
+  assertEquals(
+    profile.headers.get('content-type'),
+    'application/x-apple-aspen-config',
+  );
+  assertMatch(profile.headers.get('content-disposition')!, /^attachment; /);
+  assertEquals(profile.headers.get('cache-control'), 'no-store');
+  const password = /<key>CalDAVPassword<\/key>\s*<string>([^<]+)/
+    .exec(profile.text)![1];
+  assertEquals(password, setup.password.replaceAll(' ', '').toLowerCase());
+  assert(await web.node.vault.unlock('jun', password) !== null);
+  // Safari may ask twice.
+  assertEquals((await mara.browser.send('GET', path)).text, profile.text);
+  web.node.clock.tick(5 * 60_000);
+  assertEquals((await mara.browser.send('GET', path)).status, 404);
+
+  // Nothing of it is on the disk.
+  const files = [...Deno.readDirSync(web.node.dir)].map(({ name }) =>
+    new TextDecoder('latin1').decode(
+      Deno.readFileSync(`${web.node.dir}/${name}`),
+    )
+  ).join('');
+  for (const secret of [password, setup.password, path.split('/').at(-1)!]) {
+    assert(!files.includes(secret));
+  }
+  assert(!files.includes(mara.browser.cookie!.split('=')[1]));
+  assert(!files.includes(PASSWORD));
+});
+
+Deno.test('Done, or removing the device, throws the profile away', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const add = async () => {
+    const { device, profile } = await mara.browser.call('POST /devices', {
+      body: { person: jun.id, kind: 'mac' },
+    });
+    return { id: device.id, ticket: profile!.split('/').at(-1)! };
+  };
+  const [first, second, third] = [await add(), await add(), await add()];
+  await mara.browser.call('DELETE /profiles/:ticket', { path: [first.ticket] });
+  await mara.browser.call('DELETE /devices/:device', { path: [second.id] });
+  await mara.browser.call('DELETE /people/:person', {
+    path: [jun.id],
+    body: { handOver: [] },
+  });
+  for (const { ticket } of [first, second, third]) {
+    const { status } = await mara.browser.send('GET', `/profiles/${ticket}`);
+    assertEquals(status, 404);
+  }
+});
+
+Deno.test('no device without a certificate that apps accept', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { now } = await mara.browser.call('GET /server');
+  const body = { person: jun.id, kind: 'davx5' };
+  const failed = { state: 'failed', reason: null } as const;
+  for (
+    const [state, ready] of [
+      [{ state: 'none' }, false],
+      [{ state: 'waiting' }, false],
+      [{ ...failed, validUntil: null }, false],
+      [{ ...failed, validUntil: now }, false],
+      [{ ...failed, validUntil: now + 1 }, true],
+      [{ state: 'ready', validUntil: now - 1, source: 'files' }, false],
+    ] as const
+  ) {
+    web.server.state = state;
+    assertEquals((await mara.browser.call('GET /devices')).ready, ready);
+    const { status } = await mara.browser.raw('POST /devices', { body });
+    assertEquals(status, ready ? 201 : 409);
+  }
+  const unknown = { ...body, person: newId() };
+  web.server.state = { state: 'ready', validUntil: now + DAY, source: 'files' };
+  const { field } = await mara.browser.refused('POST /devices', 'invalid', {
+    body: unknown,
+  });
+  assertEquals(field, 'person');
+});
+
+Deno.test('without a public name there is nothing to connect to', async () => {
+  const { web, mara, jun } = await household({ name: null });
+  await using _ = web;
+  assertEquals((await mara.browser.call('GET /overview')).publicName, null);
+  await mara.browser.refused('POST /devices', 'no_certificate', {
+    body: { person: jun.id, kind: 'davx5' },
+  });
+});
+
+Deno.test('calendars from start to end', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { browser } = mara;
+  const made = await browser.call('POST /collections', {
+    body: {
+      name: ' Errands ',
+      color: '#AC468B',
+      owner: jun.id,
+      contents: 'tasks',
+    },
+  });
+  assertEquals([made.name, made.color, made.owner.name, made.shares], [
+    'Errands',
+    '#ac468b',
+    'Jun Vale',
+    [],
+  ]);
+  const at = { path: [made.id] };
+  await browser.call('PATCH /collections/:id', {
+    ...at,
+    body: { name: 'New' },
+  });
+  const share = { path: [made.id, mara.id] };
+  const shared = await browser.call('PUT /collections/:id/shares/:person', {
+    ...share,
+    body: { access: 'read' },
+  });
+  assertEquals(shared.name, 'New');
+  assertEquals(shared.shares.map(({ access }) => access), ['read']);
+  await browser.refused('PUT /collections/:id/shares/:person', 'is_owner', {
+    path: [made.id, jun.id],
+    body: { access: 'read' },
+  });
+  await browser.call('POST /collections/:id/key', at);
+  const rest = await browser.call('DELETE /collections/:id/shares/:person', {
+    ...share,
+  });
+  assertEquals(rest.shares, []);
+  await browser.call('DELETE /collections/:id', at);
+  await browser.refused('GET /collections/:id', 'not_found', at);
+  for (const body of [{ name: '' }, { color: 'x' }]) {
+    const { field } = await browser.refused(
+      'PATCH /collections/:id',
+      'invalid',
+      {
+        path: [made.id],
+        body,
+      },
+    );
+    assertEquals(field, Object.keys(body)[0]);
+  }
+});
+
+Deno.test('requests that are no requests', async () => {
+  const { web, mara } = await household();
+  await using _ = web;
+  const headers = { origin: web.origin };
+  for (const body of ['{', '[]', '"x"', 'null', '{"name":1}', undefined]) {
+    const { status, text } = await mara.browser.send('POST', '/people', {
+      body,
+      headers,
+    });
+    assertEquals([status, JSON.parse(text).error], [400, 'bad_request']);
+  }
+  const huge = JSON.stringify({ name: 'x'.repeat(300_000) });
+  const { status } = await mara.browser.send('POST', '/people', {
+    body: huge,
+    headers,
+  });
+  assertEquals(status, 400);
+});
+
+Deno.test('pairing: every way it can fail has its own answer', async () => {
+  const { web, mara } = await household();
+  await using _ = web;
+  const { browser } = mara;
+  const secret = 'a'.repeat(32);
+  const pin = btoa('x'.repeat(32));
+  const code = encodePairingCode({
+    url: 'https://vps.example:5232',
+    pin,
+    secret,
+  });
+  await browser.refused('DELETE /server', 'not_paired');
+  await browser.refused('POST /server', 'bad_pairing_code', {
+    body: { code: code.slice(0, -8) },
+  });
+  const problems = [
+    [new LinkError('bad_secret'), 'pairing_expired'],
+    [new LinkError('paired'), 'server_taken'],
+    [new LinkError('version_unsupported'), 'server_version'],
+    [new LinkError('internal'), 'server_unreachable'],
+    [new LinkFailure('unreachable'), 'server_unreachable'],
+    [new LinkFailure('wrong_peer'), 'pairing_expired'],
+    [new LinkFailure('bad_answer'), 'server_version'],
+  ] as const;
+  for (const [problem, expected] of problems) {
+    web.server.problem = problem;
+    await browser.refused('POST /server', expected, { body: { code } });
+  }
+  web.server.problem = null;
+  const paired = await browser.call('POST /server', {
+    body: { code: `${code}\n` },
+  });
+  assertEquals(paired.link.state, 'up');
+  assertEquals(web.server.paired.map((one) => one.secret), [secret]);
+  await browser.refused('POST /server', 'already_paired', { body: { code } });
+  assertEquals((await browser.call('DELETE /server')).link, { state: 'none' });
+});
+
+Deno.test('the overview: what needs the admin, the most urgent first', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { browser } = mara;
+  const { server, node, exchange } = web;
+  const calm = await browser.call('GET /overview');
+  assertEquals([calm.attention, calm.attentionTotal, calm.people], [[], 0, 2]);
+  assertEquals([calm.link, calm.devices], [{ state: 'none' }, []]);
+  await node.pair();
+  const { device, password } = await browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'davx5' },
+  });
+  await browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'thunderbird' },
+  });
+  const phone = { id: device.id, username: 'jun', password };
+  await (await openNamed(node, phone, "Jun's calendar"))
+    .put('x', event('u', 'text'), {});
+  await node.store.write(() => Promise.resolve());
+  const seen = (await browser.call('GET /overview')).devices;
+  assertEquals(seen.map(({ lastSeen }) => lastSeen), [node.clock.time, null]);
+  await browser.call('DELETE /devices/:device', { path: [device.id] });
+
+  const { time } = node.clock;
+  server.status = {
+    ...linkUp(time),
+    problem: 'storage-full',
+    clockDifference: -120_000,
+  };
+  server.state = { state: 'failed', reason: 'no answer', validUntil: time + 1 };
+  exchange.result = { ...exchange.result, lostDevices: 1 };
+  const busy = await browser.call('GET /overview');
+  assertEquals(busy.attention.map(({ kind }) => kind), [
+    'recovery',
+    'link',
+    'certificate',
+    'removal',
+    'clocks',
+  ]);
+  assertEquals(busy.attentionTotal, 5);
+  assertEquals(busy.link.state === 'up' && busy.link.minutes.length, 30);
+  assertEquals(busy.publicName, 'sync.vale.example');
+});
+
+Deno.test('after a restore the admin sees every difference, and ends the review', async () => {
+  const { web, mara, jun, family } = await household();
+  await using _ = web;
+  const { browser } = mara;
+  const { node, exchange } = web;
+  assertEquals(await browser.call('GET /recovery'), { state: 'none' });
+  const { device } = await browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'mac' },
+  });
+  await beginReview(node.store, node.clock.time - 200 * DAY);
+  for (const { browser } of [mara, jun]) {
+    await browser.refused('GET /my/devices', 'signed_out');
+  }
+  await browser.signIn('mara', PASSWORD);
+  const lost = newId();
+  exchange.result = {
+    waiting: true,
+    unrecoverable: [lost],
+    lostDevices: 2,
+    differences: [
+      { device: device.id, collection: family, home: 'write', facade: 'read' },
+      { device: newId(), collection: family, home: 'write', facade: 'read' },
+    ],
+  };
+  const paused = await browser.call('GET /recovery');
+  assertEquals(paused, {
+    state: 'paused',
+    backupAt: node.clock.time - 200 * DAY,
+    old: true,
+    paired: false,
+    unrecoverable: [{ id: lost, name: null, contents: null }],
+  });
+  await browser.refused('POST /recovery/finish', 'not_ready');
+  for (const collections of [[], [family], [lost, family]]) {
+    await browser.refused('POST /recovery/accept-loss', 'changed', {
+      body: { collections },
+    });
+  }
+  const review = await browser.call('POST /recovery/accept-loss', {
+    body: { collections: [lost] },
+  });
+  assert(review.state === 'review');
+  assertEquals([review.waiting, review.lostDevices], [true, 2]);
+  assertEquals(review.devices.map(({ name }) => name), ["Jun's Mac"]);
+  assertEquals(
+    review.differences.map(({ backup, away, now }) => [
+      backup,
+      away,
+      now,
+    ]),
+    [['write', 'read', null]],
+  );
+  await browser.call('PUT /collections/:id/shares/:person', {
+    path: [family, jun.id],
+    body: { access: 'write' },
+  });
+  const granted = await browser.call('GET /recovery');
+  assertEquals(
+    granted.state === 'review' && granted.differences[0].now,
+    'write',
+  );
+  await browser.refused('POST /recovery/finish', 'not_ready');
+  exchange.result = { ...exchange.result, waiting: false };
+  assertEquals(await browser.call('POST /recovery/finish'), { state: 'none' });
+});
+
+Deno.test('conflicts and history over the web', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { browser } = mara;
+  const { device, password } = await browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'davx5' },
+  });
+  const phone = { id: device.id, username: 'jun', password };
+  const calendar = await openNamed(web.node, phone, "Jun's calendar");
+  await calendar.put('x', event('u', 'one'), {});
+  web.node.clock.tick();
+  await calendar.put('x', event('u', 'two'), {});
+  const { recent, conflicts, refused, unreadable } = await browser.call(
+    'GET /conflicts',
+  );
+  assertEquals(refused, []);
+  assertEquals([conflicts, unreadable, recent.items.length], [[], [], 1]);
+  const [{ id }] = (await browser.call('GET /history', { query: '' })).items;
+  await browser.refused('GET /history', 'bad_request', { query: '?cursor=x' });
+  const view = await browser.call('GET /items/:item', { path: [id] });
+  assertEquals(view.clockDifference, null);
+  const [shown, old] = view.versions;
+  const restored = await browser.call('POST /items/:item/restore', {
+    path: [id],
+    body: { version: old.id, seen: [shown.id] },
+  });
+  assertEquals(restored.versions.length, 3);
+  const [item] = await calendar.get(['x']);
+  assertEquals(item?.body, event('u', 'one').body);
+  await browser.refused('GET /unreadable/:edit', 'not_found', { path: ['x'] });
+});
+
+Deno.test('the admin sets after how many days conflicts are deleted', async () => {
+  const { web, mara } = await household();
+  await using _ = web;
+  const { browser } = mara;
+  assertEquals(await browser.call('GET /settings'), { conflictDays: 180 });
+  const body = { conflictDays: 30 };
+  assertEquals(await browser.call('PUT /settings', { body }), body);
+  assertEquals(await browser.call('GET /settings'), body);
+  const { field } = await browser.refused('PUT /settings', 'invalid', {
+    body: { conflictDays: 0 },
+  });
+  assertEquals(field, 'conflictDays');
+  await browser.refused('PUT /settings', 'bad_request', {
+    body: { conflictDays: '30' },
+  });
+});
+
+Deno.test('an error inside tells nobody anything, also not the log', async () => {
+  const { web, mara } = await household();
+  await using _ = web;
+  const lines: string[] = [];
+  const { error } = console;
+  console.error = (...all) => lines.push(all.join(' '));
+  try {
+    web.server.problem = new Error('secret at /home/mara');
+    const code = encodePairingCode({
+      url: 'https://vps.example:5232',
+      pin: btoa('x'.repeat(32)),
+      secret: 'a'.repeat(32),
+    });
+    const failure = await mara.browser.refused('POST /server', 'internal', {
+      body: { code },
+    });
+    assertEquals(failure.message, 'Something went wrong in Altay.');
+  } finally {
+    console.error = error;
+  }
+  assertEquals(lines, ['api: internal error (Error)']);
+});
+
+Deno.test('a refused edit in the overview, and deleting it at once', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { browser } = mara;
+  const { device, password } = await browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'davx5' },
+  });
+  const phone = { id: device.id, username: 'jun', password };
+  const open = () => openNamed(web.node, phone, "Jun's calendar");
+  await (await open()).put('x', event('u', 'one'), {});
+  await (await open()).keepRefused('x', event('u', 'two'));
+  const { attention, attentionTotal } = await browser.call('GET /overview');
+  assertEquals(attentionTotal, 1);
+  const [one] = attention;
+  assert(one.kind === 'refused');
+  assertEquals([one.edit.device?.id, one.edit.person?.id], [device.id, jun.id]);
+  const at = { path: [one.edit.item.id, one.edit.version] };
+  const name = 'DELETE /items/:item/refused/:version';
+  await browser.refused(name, 'not_found', { path: [one.edit.item.id, 'x'] });
+  await browser.refused(name, 'not_found', { path: ['x', one.edit.version] });
+  const { token } = await open();
+  await browser.call(name, at);
+  assertEquals((await browser.call('GET /overview')).attention, []);
+  await browser.refused(name, 'not_found', at);
+  // For apps nothing has happened.
+  const after = await open();
+  assertEquals(after.token, token);
+  assertEquals((await after.get(['x']))[0]?.body, event('u', 'one').body);
+});

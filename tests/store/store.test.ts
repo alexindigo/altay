@@ -12,6 +12,7 @@ import {
   rows,
   run,
 } from '#altay/store/database.ts';
+import { forgetDevice } from '#altay/store/access.ts';
 import { nextPos, readNode } from '#altay/store/log.ts';
 import type { Reserve } from '#altay/store/reserve.ts';
 import {
@@ -19,7 +20,7 @@ import {
   Store,
   type StoreOptions,
 } from '#altay/store/store.ts';
-import { TestNode } from './setup.ts';
+import { single, TestNode } from './setup.ts';
 import { pragma, withPath } from './temporary.ts';
 
 const home = (path: string, more: Partial<StoreOptions> = {}) =>
@@ -316,4 +317,25 @@ Deno.test('what was deleted leaves the write-ahead log once nobody reads it', as
   assertEquals(size() > 0, true, 'somebody still reads');
   close();
   assertEquals(size(), 0);
+});
+
+Deno.test('nothing of a removed device stays on the disk', async () => {
+  const { node, phone } = await single();
+  await using _ = node;
+  const { device, keyring } = phone.record;
+  const files = () =>
+    [node.path, `${node.path}-wal`].map((path) =>
+      new TextDecoder('latin1').decode(Deno.readFileSync(path))
+    ).join('');
+  assert(files().includes(keyring.slice(0, 200)));
+  const reader = node.store.openSnapshot();
+  await node.store.write((db) =>
+    Promise.resolve(node.store.commit(() => forgetDevice(db, device)))
+  );
+  node.store.truncateLog();
+  // Someone still reads the older view.
+  assert(files().includes(keyring.slice(0, 200)));
+  reader.close();
+  assert(!files().includes(keyring.slice(0, 200)));
+  assert(!files().includes(phone.record.verifier));
 });

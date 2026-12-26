@@ -417,7 +417,10 @@ Deno.test('a new hello throws away what was put aside', async () => {
 Deno.test('a full exchange tells the Facade everything that Home refused', async () => {
   await withBoth(async (both) => {
     const rev = `${newId()}.5`;
-    await both.home.sql('INSERT INTO rejected VALUES (?, 1)', rev);
+    await both.home.sql(
+      'INSERT INTO rejected (rev, reported) VALUES (?, 1)',
+      rev,
+    );
     await exchange(both.home, both.facade);
     const told = await both.facade.read((db) =>
       rows<{ rev: string }>(db, 'SELECT rev FROM rejected')
