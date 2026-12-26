@@ -6,3 +6,6 @@
 !layers
 !defaults
 !deploy/build-binary.sh
+!web
+web/dist
+web/node_modules
