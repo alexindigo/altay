@@ -123,7 +123,24 @@ Deno.test('a migration runs once, and commits only together with its receipt', a
   });
 });
 
-Deno.test('the numbers of the migrations grow', () => {
+Deno.test('every migration has a number of its own, in their order', () => {
   const ids = MIGRATIONS.map(({ id }) => id);
-  assertEquals(ids, [...new Set(ids)].sort((a, b) => a - b));
+  assertEquals([...new Set(ids)].sort((a, b) => a - b), ids);
+});
+
+Deno.test('a migration with a lower number that comes later still runs', async () => {
+  await withPath((path) => {
+    const db = openWriter(path);
+    const later = { id: 4, name: 'four', sql: 'CREATE TABLE u (a) ' };
+    migrate(db, [GOOD, later], 5);
+    const between = { id: 2, name: 'two', sql: 'CREATE TABLE v (a)' };
+    migrate(db, [GOOD, between, later], 6);
+    const done = rows(db, 'SELECT id, time FROM migrations ORDER BY id');
+    assertEquals(done, [
+      { id: 1, time: 5 },
+      { id: 2, time: 6 },
+      { id: 4, time: 5 },
+    ]);
+    db.close();
+  });
 });

@@ -103,6 +103,7 @@ export async function prepareResume(
         revision,
         mark: marks.get(revision.rev)!,
         genuine: true,
+        ends: [],
       }));
       applyImport(store, db, arrivals, now);
     }

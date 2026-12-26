@@ -191,4 +191,27 @@ CREATE TABLE lost_devices (
   time INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 `,
+}, {
+  id: 4,
+  name: 'refused edits',
+  sql: `
+-- Edits that apps lost with 412 (amendment 14). Not revisions: sections 7.2 to 7.4 never look here.
+CREATE TABLE refused (
+  rev TEXT PRIMARY KEY,          -- the position at which its node refused it
+  collection TEXT NOT NULL,
+  object TEXT NOT NULL,
+  key TEXT NOT NULL,
+  time INTEGER NOT NULL,         -- of the edit, by the clock of its node
+  uid_tag TEXT,
+  device TEXT NOT NULL,          -- can be removed by now
+  account TEXT,                  -- Home only: whose device it was. NULL: not known any more
+  learned INTEGER NOT NULL,      -- since when this node has it. On Home the days of the setting count from here
+  -- Facade only: its entry in the log. Both go together, so nothing is left once Home has confirmed it.
+  entry INTEGER UNIQUE REFERENCES log (seq) ON DELETE CASCADE,
+  sealed BLOB NOT NULL CHECK (length(sealed) > 0)
+) STRICT;
+CREATE INDEX refused_object ON refused (collection, object);
+CREATE INDEX refused_uid ON refused (collection, uid_tag) WHERE uid_tag IS NOT NULL;
+CREATE INDEX refused_learned ON refused (learned);
+`,
 }];

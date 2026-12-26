@@ -45,7 +45,7 @@ export type TakeOver = {
   rollback: { processed: Cut } | null;
 };
 
-type Verdict = Pick<Arrival, 'mark' | 'genuine'>;
+type Verdict = Omit<Arrival, 'revision'>;
 
 type NewRecord = HomeDevice & {
   /** False when the Facade's own record is the newer one of two that say the same. */
@@ -247,8 +247,8 @@ async function verify(
   const keysOf = keysFrom((collection) => known.get(collection) ?? null);
   for (const { revisions } of asidePages<AllPage>(db)) {
     const arrivals = await prepareImport(store, db, revisions, keysOf);
-    for (const { revision, mark, genuine } of arrivals) {
-      verdicts.set(revision.rev, { mark, genuine });
+    for (const { revision, ...verdict } of arrivals) {
+      verdicts.set(revision.rev, verdict);
     }
   }
   return verdicts;

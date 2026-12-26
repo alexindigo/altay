@@ -3,6 +3,7 @@ import type { Id, Position } from '#altay/contract/ids.ts';
 import type {
   CollectionRoots,
   Entry,
+  Plain,
   Revision,
 } from '#altay/contract/revision.ts';
 import { revisionData } from '#altay/crypto/associated.ts';
@@ -13,6 +14,8 @@ import { rootsOf } from './access.ts';
 import { type Database, row, run } from './database.ts';
 import { Draft } from './draft.ts';
 import { appendEntries } from './log.ts';
+import { endedBy } from './refuse.ts';
+import { deleteRefused } from './refused.ts';
 import {
   affectedBy,
   holdRevisions,
@@ -23,8 +26,12 @@ import {
 } from './revisions.ts';
 import type { Store } from './store.ts';
 
-/** `genuine`: Home opened it and it is what it says. A Facade cannot check and trusts Home. */
-export type Arrival = Marked & { genuine: boolean };
+export type Arrival = Marked & {
+  /** Home opened it and it is what it says. A Facade cannot check and trusts Home. */
+  genuine: boolean;
+  /** Home: the refused edits that say the same, and end with it. */
+  ends: Position[];
+};
 
 export async function importRevisions(
   store: Store,
@@ -68,23 +75,27 @@ export async function prepareImport(
     if (fromBase64(revision.sealed).length === 0) {
       throw new TypeError('malformed revision');
     }
-    const genuine = store.role === 'facade' ||
-      await opens(await keysOf(revision.collection), revision);
-    arrivals.push({ ...await withMark(revision), genuine });
+    const marked = await withMark(revision);
+    if (store.role === 'facade') {
+      arrivals.push({ ...marked, genuine: true, ends: [] });
+      continue;
+    }
+    const keys = await keysOf(revision.collection);
+    const plain = keys && await opened(keys, revision);
+    const ends = keys && plain ? await endedBy(db, keys, revision, plain) : [];
+    arrivals.push({ ...marked, genuine: plain !== null, ends });
   }
   return arrivals;
 }
 
-async function opens(
-  keys: CollectionKeys | null,
+async function opened(
+  keys: CollectionKeys,
   revision: Revision,
-): Promise<boolean> {
-  if (keys === null) return false;
+): Promise<Plain | null> {
   try {
-    await openRevision(keys, revision);
-    return true;
+    return await openRevision(keys, revision);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -107,6 +118,7 @@ export function applyImport(
       refused.push(arrival);
     } else if (!isRemoved(db, collection)) {
       held.set(collection, [...held.get(collection) ?? [], arrival]);
+      for (const one of arrival.ends) deleteRefused(db, one);
     } else if (store.role === 'home') {
       insertRevision(db, arrival, 'removed', now);
     }

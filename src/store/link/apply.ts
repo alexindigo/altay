@@ -31,6 +31,7 @@ export function applyEntries(
       waiting.push(byRev.get(entry.revision.rev)!);
       continue;
     }
+    if (entry.type === 'refused') continue;
     importWaiting();
     // Home decides everything else (P8), whatever a Facade sends.
     if (store.role === 'facade') applyOther(db, entry, entry.at);
