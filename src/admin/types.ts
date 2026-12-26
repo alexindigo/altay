@@ -48,6 +48,8 @@
 // | 42 | GET    /recovery                   | Admin   |                  | Recovery      |                                             |
 // | 43 | POST   /recovery/accept-loss       | Admin   | AcceptLoss       | Recovery      | changed                                     |
 // | 44 | POST   /recovery/finish            | Admin   |                  | Recovery      | not_ready                                   |
+// | 45 | GET    /settings                   | Admin   |                  | Settings      |                                             |
+// | 46 | PUT    /settings                   | Admin   | Settings         | Settings      |                                             |
 //
 // Rules for all routes:
 //
@@ -84,6 +86,7 @@ export type Failure = {
 export type FieldName =
   | 'code'
   | 'color'
+  | 'conflictDays'
   | 'contents'
   | 'current'
   | 'handOver'
@@ -365,7 +368,7 @@ export type Overview = {
 };
 
 export type Attention =
-  | { kind: 'conflict'; item: ItemRef; clockDifference: number | null }
+  | { kind: 'conflict'; item: ConflictItem; clockDifference: number | null }
   | { kind: 'unreadable'; edit: UnreadableEdit }
   | { kind: 'removal'; removal: Removal }
   | { kind: 'certificate'; certificate: Certificate & { state: 'failed' } }
@@ -454,14 +457,26 @@ export type ItemRef = {
 export type ItemCollection = CollectionRef & { removed: boolean };
 
 export type Conflicts = {
-  /** Items with more than one competing version. */
-  conflicts: (ItemRef & { versions: number })[];
+  /** Items with a competing version, a refused edit, or both. */
+  conflicts: ConflictItem[];
   unreadable: UnreadableEdit[];
   /** The first page of route 34. */
   recent: HistoryPage;
 };
 
-/** Items with more than one kept version, the latest change first. */
+export type ConflictItem = ItemRef & {
+  /** How many versions compete with the one that is shown. */
+  competing: number;
+  /** How many edits were refused. At least one of the two numbers is not 0. */
+  refused: number;
+  /** The earliest `deletedAt` of all of them. */
+  deletedAt: Timestamp;
+};
+
+/**
+ * Items with more than one version that is `shown`, `competing` or `replaced`, the latest change first. What was
+ * deleted with a conflict is not there any more.
+ */
 export type HistoryPage = { items: ItemRef[]; next: string | null };
 
 /**
@@ -477,26 +492,43 @@ export type UnreadableEdit = {
 
 /** For the comparison and for the history. */
 export type ItemView = ItemRef & {
-  /** The latest first. The one that is `shown`, if any, and the `competing` ones come before the `replaced` ones. */
+  /** First the one that is `shown`, if any, then `competing`, `refused` and `replaced`, each with the latest first. */
   versions: Version[];
-  /** Two competing versions also differ in something that `content` does not have. */
+  /** Two of the versions that are not `replaced` also differ in something that `content` does not have. */
   otherDifferences: boolean;
   /** As in `Link`. Only useful when versions of both servers compete. */
   clockDifference: number | null;
 };
 
-export type Version = {
-  id: string;
-  /**
-   * `shown`: what apps have now. `competing`: another edit that nobody has decided about, also one that was filed
-   * under another name. `replaced`: history. A shown deletion has `content` `null`.
-   */
-  state: 'shown' | 'competing' | 'replaced';
-  recordedBy: 'home' | 'away';
-  recordedAt: Timestamp;
-  /** `null` for a deletion. */
-  content: ItemContent | null;
-};
+export type Version =
+  & {
+    id: string;
+    recordedBy: 'home' | 'away';
+    /** For a refused edit: when it was refused. */
+    recordedAt: Timestamp;
+  }
+  & (
+    /** What apps have now, or history. `content` is `null` for a deletion. */
+    | { state: 'shown' | 'replaced'; content: ItemContent | null }
+    /** Another edit that nobody has decided about, also one that was filed under another name. */
+    | { state: 'competing'; content: ItemContent; deletedAt: Timestamp }
+    /**
+     * An edit that was refused, because it was made on an old copy (412). It never was a version for apps, and does
+     * not compete with one. It ends when its content is restored, or when someone saves the same again.
+     */
+    | {
+      state: 'refused';
+      content: ItemContent;
+      deletedAt: Timestamp;
+      /** `null` when they were removed since. */
+      person: PersonRef | null;
+      /** `null` when it is not known, or was removed since. */
+      device: { id: Id; name: string } | null;
+    }
+  );
+
+// `deletedAt` is when Home learned of the version plus the days in `Settings`. The next clean-up after that deletes it
+// for good, on both servers: it is then in no list and in no history.
 
 export type ItemContent = {
   title: string | null;
@@ -535,10 +567,23 @@ export type DetailName =
   | 'organization';
 
 /**
- * Saves `version` as a new whole version for everyone, also to keep the one that is shown. It replaces all competing
- * ones. `seen` has the IDs of all versions that were `shown` or `competing`: if that is no longer so, `changed`.
+ * Saves `version`, which must have `content`, as a new whole version for everyone, also to keep the one that is shown. It replaces all competing
+ * ones. Refused edits with other content stay as they are. `seen` has the IDs of all versions that were `shown` or
+ * `competing`: if that is no longer so, `changed`.
  */
 export type RestoreVersion = { version: string; seen: string[] };
+
+// Settings
+
+export type Settings = {
+  /**
+   * After how many days a competing version or a refused edit is deleted: a whole number, at least 1. A change counts at
+   * once, also for those that are there already. The ordinary history does not follow it.
+   */
+  conflictDays: number;
+};
+
+export const DEFAULT_CONFLICT_DAYS = 180;
 
 // After a restore
 
@@ -645,4 +690,6 @@ export type Routes = {
   'GET /recovery': { request: null; answer: Recovery };
   'POST /recovery/accept-loss': { request: AcceptLoss; answer: Recovery };
   'POST /recovery/finish': { request: null; answer: Recovery };
+  'GET /settings': { request: null; answer: Settings };
+  'PUT /settings': { request: Settings; answer: Settings };
 };
