@@ -67,6 +67,7 @@ export type Watch = {
   /** What somebody who controls the Facade makes of its answer to `hello`, and of the pages of `all`. */
   lieInHello(answer: HelloResponse): HelloResponse;
   lieInAll(page: AllPage, isFirst: boolean): void;
+  lieInChanges(page: ChangesResponse): void;
   note(text: string): void;
 };
 
@@ -238,6 +239,7 @@ export class SimNetwork {
       for (const entry of (value as ChangesResponse).entries) {
         if ('revision' in entry) this.#spoil(entry.revision);
       }
+      this.#watch.lieInChanges(value as ChangesResponse);
     }
     if (name === 'all') {
       const { revisions, refused } = value as AllPage;

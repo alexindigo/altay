@@ -25,6 +25,8 @@ export class FacadeLink {
   /** The highest `ask` that Home got in this session. */
   #askSent = 0;
   #session = false;
+  /** The run of this node when the session began. */
+  #run = '';
   #open = 0;
   #lastCall = 0;
 
@@ -36,7 +38,9 @@ export class FacadeLink {
     this.handlers = {
       hello: this.#call(async (state, _call, guard) => {
         this.#session = false;
+        this.#run = store.run;
         const answer = await store.greet(state, guard);
+        this.#run = store.run;
         this.#session = true;
         this.#askSent = this.#needs.isWaiting ? 0 : this.#needs.last;
         return answer;
@@ -82,7 +86,8 @@ export class FacadeLink {
     return async (request, call) => {
       this.#open++;
       const guard = () => {
-        if (!call.current()) throw new LinkError('hello_needed');
+        const isOver = !call.current() || this.#store.run !== this.#run;
+        if (isOver) throw new LinkError('hello_needed');
       };
       try {
         return await work(request, call, guard);

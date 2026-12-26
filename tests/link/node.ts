@@ -21,7 +21,7 @@ import {
   type Greeting,
   UnexpectedRollback,
 } from '#altay/store/link/exchange.ts';
-import { LinkStore } from '#altay/store/link/link-store.ts';
+import { FalsePositionError, LinkStore } from '#altay/store/link/link-store.ts';
 import type { FalseRemovals } from '#altay/store/link/take-over.ts';
 import { markRestored } from '#altay/store/admin/restores.ts';
 import type { AllPage } from '#altay/net/link-calls.ts';
@@ -94,6 +94,8 @@ export interface Names {
   committed(node: SimNode, before: Picture): void;
   /** Home has accepted the answer to `hello`. `told`: it was rolled back, by what both nodes said. */
   greeted(greeting: Greeting, told: boolean): void;
+  /** A page came from the Facade with these positions, and Home has applied it, put it aside or refused it. */
+  tookPage(positions: readonly Position[], isRefused: boolean): void;
   /** Home asks the admin whether it was restored, because of this answer. */
   asked(theirs: State): void;
   /** Home has imported everything of the Facade, which said this. It says that `wrong` is not its own. */
@@ -269,7 +271,28 @@ export class SimNode {
   }
 
   #watchExchange(link: LinkStore): void {
-    const { takeOver, greeted, putAside } = link;
+    const { takeOver, greeted, putAside, apply } = link;
+    const watched = async (
+      positions: readonly Position[],
+      work: Promise<void>,
+    ): Promise<void> => {
+      const told = (isRefused: boolean) => {
+        if (this.link !== link || this.role !== 'home') return;
+        this.#setup.names.tookPage(positions, isRefused);
+      };
+      try {
+        await work;
+      } catch (error) {
+        if (error instanceof FalsePositionError) told(true);
+        throw error;
+      }
+      told(false);
+    };
+    link.apply = (page, after, guard) =>
+      watched(
+        page.entries.map(({ at }) => at),
+        apply.call(link, page, after, guard),
+      );
     const nothing = () => ({
       devices: [] as Id[],
       collections: [] as Id[],
@@ -291,7 +314,13 @@ export class SimNode {
       }
     };
     link.putAside = async (page, guard) => {
-      await putAside.call(link, page, guard);
+      const positions = 'refused' in page
+        ? [...page.revisions, ...page.refused.map(({ revision }) => revision)]
+        : [];
+      await watched(
+        positions.map(({ rev }) => rev),
+        putAside.call(link, page, guard),
+      );
       if (!('removed' in page)) return;
       said.devices.push(...page.removed.devices);
       said.collections.push(...page.removed.collections);

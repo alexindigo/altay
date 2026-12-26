@@ -11,6 +11,7 @@ export type Database = DatabaseSync;
 type Param = SQLInputValue;
 
 const SQLITE_CORRUPT = 11;
+const SQLITE_CONSTRAINT = 19;
 const SQLITE_FULL = 13;
 const SQLITE_NOTADB = 26;
 const SQLITE_IOERR_SHMSIZE = 4874;
@@ -60,6 +61,12 @@ export function transaction<T>(db: Database, work: () => T): T {
 export function isFull(error: unknown): boolean {
   const code = (error as { errcode?: unknown } | null)?.errcode;
   return code === SQLITE_FULL || code === SQLITE_IOERR_SHMSIZE;
+}
+
+/** For example, a key that is taken already. */
+export function isConstraint(error: unknown): boolean {
+  const code = (error as { errcode?: unknown } | null)?.errcode;
+  return typeof code === 'number' && (code & 0xff) === SQLITE_CONSTRAINT;
 }
 
 /** The file is not a database, or not a whole one. */

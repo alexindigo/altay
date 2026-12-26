@@ -2,14 +2,23 @@
 // the nodes the world remembers what really happened, so that the checks can judge what apps are shown.
 import { idle, seedRandom } from './idle.ts';
 import type { Id, Mark, Position } from '#altay/contract/ids.ts';
-import type { ClearedMark, State } from '#altay/contract/revision.ts';
+import type {
+  ClearedMark,
+  RefusedEntry,
+  Revision,
+  State,
+} from '#altay/contract/revision.ts';
 import type {
   Collection,
   NewItem,
   Result,
   Session,
 } from '#altay/contract/vault.ts';
-import type { AllPage, HelloResponse } from '#altay/net/link-calls.ts';
+import type {
+  AllPage,
+  ChangesResponse,
+  HelloResponse,
+} from '#altay/net/link-calls.ts';
 import { clean } from '#altay/store/clean.ts';
 import { clearConflictsBefore } from '#altay/store/cleared.ts';
 import { rows } from '#altay/store/database.ts';
@@ -21,7 +30,7 @@ import {
 } from '#altay/store/link/exchange.ts';
 import type { FalseRemovals } from '#altay/store/link/take-over.ts';
 import { confirmRestore } from '#altay/store/admin/restores.ts';
-import type { Role } from '#altay/store/log.ts';
+import { readNode, type Role } from '#altay/store/log.ts';
 import { AccessLostError } from '#altay/store/place.ts';
 import { splitMarks } from '#altay/store/revisions.ts';
 import { NotFilledError } from '#altay/store/vault.ts';
@@ -67,6 +76,7 @@ export type Attack = {
   hello?: (answer: HelloResponse) => HelloResponse;
   /** The first page. */
   all?: (page: AllPage) => void;
+  changes?: (page: ChangesResponse) => void;
 };
 
 export type Failure = { code: string; detail: string };
@@ -188,6 +198,18 @@ const START = Date.UTC(2026, 11, 26);
 
 export const revOf = (etag: string) => etag.slice(1, etag.indexOf('~'));
 
+const refusedAt = (revision: Revision): RefusedEntry => ({
+  type: 'refused',
+  device: newId(),
+  revision,
+});
+
+/** The last entry of a page of the log. */
+export function addAhead(page: ChangesResponse, revision: Revision): void {
+  page.entries.push({ at: revision.rev, type: 'revision', revision });
+  page.through = page.head = revision.rev;
+}
+
 export class World implements Names {
   readonly time = new SimTime(START);
   readonly network: SimNetwork;
@@ -236,6 +258,9 @@ export class World implements Names {
   #isPutBack = false;
   /** How often the Facade still says that Home was rolled back when it was not. */
   #lies = 0;
+  /** How many more pages of the Facade have a version at a position that Home will use itself. */
+  #falsePositions = 0;
+  readonly #claimed = new Set<Position>();
   readonly #lied = new WeakSet<State>();
   /** The last question of Home comes from such a lie. */
   #wasLiedTo = false;
@@ -274,6 +299,16 @@ export class World implements Names {
         if (!isFirst) return;
         if (this.attack?.all) this.attack.all(page);
         else if (!this.#believes) this.#lieInAll(page);
+        if (this.#takesFalsePosition()) {
+          page.revisions.push(this.revisionAhead(1));
+          if (this.clock % 2) {
+            page.refused.push(refusedAt(page.revisions.pop()!));
+          }
+        }
+      },
+      lieInChanges: (page) => {
+        this.attack?.changes?.(page);
+        if (this.#takesFalsePosition()) addAhead(page, this.revisionAhead(1));
       },
       note: (text) => this.note(text),
     });
@@ -635,6 +670,46 @@ export class World implements Names {
       { device: stranger, ...nonsense },
     ];
     this.count('false removals sent');
+  }
+
+  #takesFalsePosition(): boolean {
+    if (this.#falsePositions === 0) return false;
+    this.#falsePositions--;
+    this.count('false position sent');
+    return true;
+  }
+
+  /** A version, as somebody without any key can make it, at a position that Home uses soon. */
+  revisionAhead(by: number): Revision {
+    const { store, picture } = this.home;
+    const [collection] = picture.paths.values();
+    const { seq } = this.home.look(readNode);
+    const rev = `${store.run}.${seq + by}`;
+    this.#claimed.add(rev);
+    return {
+      collection: collection ?? newId(),
+      object: newId(),
+      rev,
+      key: newId(),
+      replaces: [],
+      kind: 'item',
+      time: this.clock,
+      uidTag: null,
+      sealed: 'AAAA',
+    };
+  }
+
+  tookPage(positions: readonly Position[], isRefused: boolean): void {
+    if (this.attack !== null) return;
+    if (isRefused) this.count('page with a false position refused');
+    const wrong = positions.filter((at) => this.#claimed.has(at));
+    if (isRefused && wrong.length === 0) {
+      this.fail('9-refuses', 'Home refuses an honest page');
+    }
+    const { quarantined } = this.home.picture;
+    if (wrong.some((at) => quarantined.has(at))) {
+      this.fail('9-position', 'Home has something at a position of its own');
+    }
   }
 
   asked(theirs: State): void {
@@ -1944,7 +2019,8 @@ export class World implements Names {
         await this.exchangeAll();
         break;
       case 'lie':
-        this.#lies = 1 + b % 4;
+        this.#lies = b % 4;
+        this.#falsePositions = c % 3;
         await this.abandon();
         break;
       case 'answer':
@@ -2008,7 +2084,7 @@ export class World implements Names {
 
   async settle(): Promise<void> {
     this.note('--- settle');
-    this.#lies = 0;
+    this.#lies = this.#falsePositions = 0;
     if (!this.paired) {
       if (this.#config.seed % 2) await this.replaceFacade();
       else {

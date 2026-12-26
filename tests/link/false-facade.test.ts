@@ -6,7 +6,7 @@ import type { AllPage, HelloResponse } from '#altay/net/link-calls.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { rows } from '#altay/store/database.ts';
 import { readExchange } from '#altay/store/link/exchange.ts';
-import { World } from './world.ts';
+import { addAhead, type Attack, World } from './world.ts';
 
 const P = 'p0';
 
@@ -309,3 +309,65 @@ Deno.test('the admin hears of each thing that Home never removed', async () => {
     }
   });
 });
+
+/** A phone at Home saves so often that it needs every position that was claimed. */
+async function saveMuch(w: World, id: Id): Promise<void> {
+  const [phone] = w.phones;
+  const names = ['a', 'b', 'c', 'd', 'e', 'f'];
+  for (const name of names) {
+    w.edit(phone, P, name);
+    await w.sync(phone, P, { read: false });
+  }
+  const { visible } = w.home.view(id);
+  assertEquals(names.filter((name) => !visible.has(name)), []);
+}
+
+for (const by of [1, 3]) {
+  Deno.test(`a version at a position that Home will use is refused, ${by} ahead`, async () => {
+    await withWorld(async (w) => {
+      const id = await fill(w);
+      const mine = { ...w.revisionAhead(by) };
+      const attacks: [string, Attack][] = [
+        ['changes', { changes: (page) => addAhead(page, mine) }],
+        ['an entry without a version', {
+          changes: (page) => {
+            page.entries.push({ at: mine.rev, type: 'started' });
+            page.through = page.head = mine.rev;
+          },
+        }],
+        ['through', { changes: (page) => void (page.through = mine.rev) }],
+        ['all', {
+          hello: claimEmpty,
+          all: ({ revisions }) => void revisions.push(mine),
+        }],
+        ['refused in all', {
+          hello: claimEmpty,
+          all: ({ refused }) =>
+            void refused.push({
+              type: 'refused',
+              device: w.phones[0].device,
+              revision: mine,
+            }),
+        }],
+      ];
+      const { processed } = w.home.cuts;
+      for (const [name, attack] of attacks) {
+        w.attack = attack;
+        await again(w);
+        const { inSync, problem } = w.home.home!.status;
+        assertEquals([inSync, problem], [false, 'false-marks'], name);
+        assertEquals(w.home.cuts.processed, processed, name);
+        assertEquals(w.home.picture.quarantined.size, 0, name);
+      }
+      await w.setLink(false);
+      await saveMuch(w, id);
+      // Both have everything again, and the admin still hears of it.
+      w.attack = null;
+      await w.setLink(true);
+      await w.calm();
+      const { up, inSync, problem } = w.home.home!.status;
+      assertEquals([up, inSync, problem], [true, true, 'false-marks']);
+      assertEquals(w.facade.view(id).visible.size, 8);
+    });
+  });
+}

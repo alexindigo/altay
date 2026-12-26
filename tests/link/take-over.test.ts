@@ -11,9 +11,11 @@ import { newId } from '#altay/crypto/ids.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
 import { allCleared, clearConflictsBefore } from '#altay/store/cleared.ts';
 import { rows, run } from '#altay/store/database.ts';
+import { readNode } from '#altay/store/log.ts';
 import { listRefused } from '#altay/store/refused.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
+import { type Cuts, readCuts } from '#altay/store/link/peer.ts';
 import type { FalseRemovals } from '#altay/store/link/take-over.ts';
 import { beginReview } from '#altay/store/admin/restores.ts';
 import { share, stopSharing } from '#altay/store/admin/collections.ts';
@@ -754,6 +756,80 @@ Deno.test('Home takes no deleted conflict from the log of a Facade', async () =>
     assertEquals(await revsAt(both.home, id), held);
   });
 });
+
+type Memory = Cuts & { seq: number };
+
+/** The machine of this node goes on from a snapshot with its memory: the same run, from an earlier position. */
+async function forget(
+  node: TestNode,
+  { seq, processed, confirmed, pruned }: Memory,
+): Promise<void> {
+  await node.sql('DELETE FROM log WHERE seq > ?', seq);
+  await node.sql(
+    `DELETE FROM objects WHERE shown IN
+       (SELECT rev FROM revisions WHERE CAST(substr(rev, 28) AS INTEGER) > ?
+          AND substr(rev, 1, 26) = ?)`,
+    seq,
+    node.store.run,
+  );
+  await node.sql(
+    `DELETE FROM revisions WHERE CAST(substr(rev, 28) AS INTEGER) > ?
+       AND substr(rev, 1, 26) = ?`,
+    seq,
+    node.store.run,
+  );
+  await node.sql('UPDATE runs SET last = ? WHERE run = ?', seq, node.store.run);
+  await node.sql(
+    `UPDATE node SET seq = ?, pruned = ?, processed = nullif(?, ''),
+       confirmed = nullif(?, '')`,
+    seq,
+    pruned,
+    processed ?? '',
+    confirmed ?? '',
+  );
+}
+
+for (const role of ['home', 'facade'] as const) {
+  Deno.test(`a snapshot with the memory of ${role} goes on with a new run`, async () => {
+    await withBoth(async (both) => {
+      const entry = newEntry('work');
+      const phone = await newPhone([entry]);
+      await addToHome(both.home, [entry], [phone]);
+      await exchange(both.home, both.facade);
+      const node = both[role];
+      const { run } = node.store;
+      const then = await node.read((db) =>
+        Promise.resolve({ ...readCuts(db), seq: readNode(db).seq })
+      );
+      for (const name of ['a', 'b', 'c']) {
+        await (await open(node, phone, 'work')).put(name, event(name), {});
+      }
+      await exchange(both.home, both.facade);
+      await forget(node, then);
+      if (role === 'home') {
+        await beginReview(node.store, null);
+        // Home has told its positions already, so it has to begin again.
+        const [h, f] = [both.home, both.facade]
+          .map(({ store }) => new LinkStore(store, LIMITS));
+        const theirs = await f.greet(h.state(), go);
+        await h.greeted(theirs, true, go);
+      }
+      assertEquals((await exchange(both.home, both.facade)).lost, null);
+      assert(node.store.run !== run);
+      const names = ['a', 'b', 'c', 'd', 'e', 'f'];
+      for (const name of names.slice(3)) {
+        await (await open(node, phone, 'work')).put(name, event(name), {});
+      }
+      await exchange(both.home, both.facade);
+      for (const one of [both.home, both.facade]) {
+        assertEquals(
+          Object.keys(await shownIn(await open(one, phone, 'work'))).sort(),
+          names,
+        );
+      }
+    });
+  });
+}
 
 Deno.test('pages can only be read after a take-over', async () => {
   await using home = new TestNode();

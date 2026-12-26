@@ -50,6 +50,7 @@ async function withHome(
     isInvalid: () => false,
     lieInHello: (answer) => answer,
     lieInAll: () => {},
+    lieInChanges: () => {},
     note: () => {},
   });
   network.connectFacade(other.handlers);
