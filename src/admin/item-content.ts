@@ -111,7 +111,8 @@ function calendarContent(main: Component, root: Component): ItemContent {
 function contactContent(card: Component): ItemContent {
   const parts = (name: string) => propertiesOf(card, name).map(partsText);
   const [organization] = parts('org');
-  const title = valueOf(card, 'fn') ?? parts('n').find(Boolean) ??
+  const name = nameAsTitle(card);
+  const title = valueOf(card, 'fn') ?? (name && partsText(name)) ??
     organization ?? valueOf(card, 'email');
   return {
     ...EMPTY,
@@ -126,6 +127,12 @@ function contactContent(card: Component): ItemContent {
       ...texts(card, 'notes', 'note'),
     ],
   };
+}
+
+/** The parts of a name, if they are the title: apps have to write `FN`, but not all do. */
+function nameAsTitle(card: Component): Property | null {
+  if (valueOf(card, 'fn') !== null) return null;
+  return propertiesOf(card, 'n').find((name) => partsText(name) !== '') ?? null;
 }
 
 /** The parts are separated by semicolons. A backslash belongs to the character after it. */
@@ -315,8 +322,34 @@ const SHOWN: Record<string, Words> = {
 function wordsOf(owner: Component, property: Property): string | null {
   const { name } = property;
   const isFirst = propertyOf(owner, name) === property;
+  if (name === 'n' && nameAsTitle(owner) === property) {
+    return partsText(property);
+  }
   const words = SHOWN[name] ?? (isFirst ? SHOWN_ONCE[name] : undefined);
   return words?.(property) || null;
+}
+
+/** What `changedDates` can say of a changed day besides its date. */
+const SHOWN_OF_DAY = ['dtstart', 'summary'];
+
+/**
+ * The same for a property of a changed day, which has only one line. The empty text: the line leaves it out, because it
+ * is as in the series.
+ */
+function wordsOfDay(
+  day: Component,
+  main: Component,
+  property: Property,
+): string | null {
+  const original = momentText(writtenOf(propertyOf(day, 'recurrence-id')));
+  const { name } = property;
+  if (original === null || propertyOf(day, name) !== property) return null;
+  if (name === 'recurrence-id') return original;
+  if (!SHOWN_OF_DAY.includes(name)) return null;
+  const isStart = name === 'dtstart';
+  const words = isStart ? moment(property) : filled(property);
+  const usual = isStart ? original : valueOf(main, name);
+  return words === usual ? '' : words;
 }
 
 /**
@@ -341,7 +374,7 @@ export function hasOtherDifferences(bodies: readonly string[]): boolean {
 function hiddenIn(body: string): Map<string, string> {
   const found = new Map<string, string[]>([['', []]]);
   const add = (words: string | null, name: string, text: string) => {
-    const key = words === null ? '' : `${name} ${words}`;
+    const key = words === null ? '' : `${name}: ${words}`;
     found.set(key, [...found.get(key) ?? [], text]);
   };
   const isReadable = readable(() => {
@@ -349,9 +382,25 @@ function hiddenIn(body: string): Map<string, string> {
     const main = root.name === 'vcard' ? root : mainOf(root);
     for (const { path, component } of partsOf(root, main)) {
       const isMain = component === main;
-      for (const line of linesOf(component, path)) {
-        const words = isMain ? wordsOf(component, line.property) : null;
-        add(words, line.property.name, line.text);
+      const isDay = main !== null && !isMain &&
+        itemsOf(root).includes(component);
+      for (const { property, text } of linesOf(component, path)) {
+        const { name } = property;
+        const words = isMain
+          ? wordsOf(component, property)
+          : isDay
+          ? wordsOfDay(component, main, property)
+          : null;
+        // The title of the series is compared there.
+        const isUsual = isDay && words === '' && name === 'summary';
+        add(words, `${path} ${name}`, isUsual ? 'as in the series' : text);
+      }
+      if (!isDay) continue;
+      // Its line reads as if this were as in the series.
+      for (const name of SHOWN_OF_DAY) {
+        if (propertyOf(component, name) === null) {
+          add('', `${path} ${name}`, 'missing');
+        }
       }
     }
     for (const alarm of main?.components ?? []) {
@@ -381,7 +430,9 @@ function partsOf(
   main: Component | null = null,
   path = '',
 ): Part[] {
-  const at = `${path}/${component.name}`;
+  const at = `${path}/${component.name}${
+    component === main ? '' : dateOf(component)
+  }`;
   const inner = component.components.filter(({ name }) =>
     name !== 'vtimezone' && !(name === 'valarm' && component === main)
   );
@@ -389,6 +440,13 @@ function partsOf(
     { path: at, component },
     ...inner.flatMap((one) => partsOf(one, main, at)),
   ];
+}
+
+/** Tells the changed days of a series apart, in whatever order they are. */
+function dateOf(component: Component): string {
+  const date = propertyOf(component, 'recurrence-id');
+  if (date === null) return '';
+  return `@${momentText(writtenOf(date)) ?? date.value}`;
 }
 
 function linesOf(component: Component, path: string) {
