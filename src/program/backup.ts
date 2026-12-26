@@ -1,4 +1,5 @@
 // Backup and restore of Home, as one file. A backup has the keys of the whole family in it.
+import { backup } from 'node:sqlite';
 import { dirname, join } from '@std/path';
 import {
   createFile,
@@ -15,7 +16,11 @@ import { databaseIn, DataFolder } from './data-folder.ts';
 import { StartError } from './start-error.ts';
 
 /** Copies the database while Home may be running. The file appears only when it is complete. */
-export function backUp(data: string, file: string, now = Date.now()): void {
+export async function backUp(
+  data: string,
+  file: string,
+  now = Date.now(),
+): Promise<void> {
   const database = databaseIn(data);
   if (!exists(database)) {
     throw new StartError('no-database', 'There is no Altay data to back up.');
@@ -29,7 +34,7 @@ export function backUp(data: string, file: string, now = Date.now()): void {
     createFile(unfinished);
   }, 'The backup file cannot be written there.');
   try {
-    copy(database, unfinished);
+    await copy(database, unfinished);
     prepare(unfinished, now);
     flush(unfinished);
     Deno.renameSync(unfinished, file);
@@ -41,11 +46,17 @@ export function backUp(data: string, file: string, now = Date.now()): void {
   }
 }
 
-/** One consistent state, whatever is written meanwhile. */
-function copy(database: string, file: string): void {
+/** More pages than a database can have. */
+const ALL = 2 ** 31 - 1;
+
+/**
+ * One consistent state, whatever is written meanwhile: all pages are read in one step. `VACUUM INTO` would do
+ * the same, but Deno allows it only to programs with every permission.
+ */
+async function copy(database: string, file: string): Promise<void> {
   using source = closing(openReader(database));
   requireHome(source.db);
-  run(source.db, 'VACUUM INTO ?', file);
+  await backup(source.db, file, { rate: ALL });
 }
 
 /**

@@ -6,10 +6,16 @@ import { StoreVault } from '#altay/store/vault.ts';
 import { CertificateFiles } from './certificate-files.ts';
 import { kindOf, type Log } from './log.ts';
 import { startPlainServer } from './plain-server.ts';
-import { encrypted, logged, placeholder, unencrypted } from './routing.ts';
+import {
+  encrypted,
+  logged,
+  placeholder,
+  unencrypted,
+  withHealth,
+} from './routing.ts';
 import type { Settings } from './settings.ts';
 import { listening } from './start-error.ts';
-import { openStore } from './store.ts';
+import { openStore, readable } from './store.ts';
 
 export type Running = AsyncDisposable & {
   ports: { https: number; http: number };
@@ -49,7 +55,10 @@ export async function startHome(
     await startPlainServer({
       hostname: http.bind,
       port: http.port,
-      handler: logged(unencrypted(placeholder), log),
+      handler: logged(
+        withHealth(() => readable(store), unencrypted(placeholder), report),
+        log,
+      ),
       report,
     }),
   );

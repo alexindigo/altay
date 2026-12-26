@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertThrows } from '@std/assert';
+import { assert, assertEquals, assertRejects, assertThrows } from '@std/assert';
 import { backUp, restore } from '#altay/program/backup.ts';
 import { databaseIn } from '#altay/program/data-folder.ts';
 import { StartError } from '#altay/program/start-error.ts';
@@ -11,6 +11,10 @@ const MADE = Date.UTC(2026, 11, 26, 5);
 
 function eventOf(work: () => unknown): string {
   return assertThrows(work, StartError).event;
+}
+
+async function laterEventOf(work: () => Promise<unknown>): Promise<string> {
+  return (await assertRejects(work, StartError)).event;
 }
 
 /** Without the two files that SQLite makes beside every open database. */
@@ -26,7 +30,7 @@ Deno.test('a backup made while Home runs brings that state back', async () => {
   await folder.run(async (home) => {
     await one.save(home, 'a.ics', event('a', 'Before'));
     await one.save(home, 'b.ics', event('b', 'Stays'));
-    backUp(folder.data, file, MADE);
+    await backUp(folder.data, file, MADE);
     assertEquals(Deno.statSync(file).mode! & 0o777, 0o600);
     // Home goes on as before.
     assertEquals(await one.save(home, 'a.ics', event('a', 'After')), 204);
@@ -56,7 +60,7 @@ Deno.test('a restored Home knows when the backup was made', async () => {
   await using folder = new HomeFolder();
   await folder.addPerson();
   const file = `${folder.dir}/backup.sqlite`;
-  backUp(folder.data, file, MADE);
+  await backUp(folder.data, file, MADE);
   const restores = () =>
     folder.prepare((store) =>
       store.read((db) => Promise.resolve(rows(db, 'SELECT * FROM restores')))
@@ -72,7 +76,7 @@ Deno.test('a restore into an empty folder makes a whole Home', async () => {
   await using folder = new HomeFolder();
   const person = await folder.addPerson();
   const file = `${folder.dir}/backup.sqlite`;
-  backUp(folder.data, file);
+  await backUp(folder.data, file);
   Deno.removeSync(folder.data, { recursive: true });
   assertEquals(restore(folder.data, file), null);
   await folder.run(async ({ send }) => {
@@ -84,13 +88,19 @@ Deno.test('a restore into an empty folder makes a whole Home', async () => {
 Deno.test('a backup never replaces a file, and leaves nothing half-made', async () => {
   await using folder = new HomeFolder();
   const file = `${folder.dir}/backup.sqlite`;
-  assertEquals(eventOf(() => backUp(folder.data, file)), 'no-database');
+  assertEquals(
+    await laterEventOf(() => backUp(folder.data, file)),
+    'no-database',
+  );
   await folder.addPerson();
   Deno.writeTextFileSync(file, 'mine');
-  assertEquals(eventOf(() => backUp(folder.data, file)), 'file-exists');
+  assertEquals(
+    await laterEventOf(() => backUp(folder.data, file)),
+    'file-exists',
+  );
   assertEquals(Deno.readTextFileSync(file), 'mine');
   const nowhere = `${folder.dir}/none/backup.sqlite`;
-  assertEquals(eventOf(() => backUp(folder.data, nowhere)), 'file');
+  assertEquals(await laterEventOf(() => backUp(folder.data, nowhere)), 'file');
   assert(!filesIn(folder.dir).some((name) => name.includes('unfinished')));
 });
 
@@ -111,7 +121,7 @@ Deno.test('what is not a backup changes nothing', async () => {
   assertEquals(refused(), 'no-backup');
   Deno.removeSync(file);
 
-  backUp(folder.data, file);
+  await backUp(folder.data, file);
   const whole = Deno.readFileSync(file);
   Deno.writeFileSync(file, whole.subarray(0, whole.length / 2));
   assert(['damaged', 'no-backup'].includes(refused()));
@@ -121,7 +131,7 @@ Deno.test('what is not a backup changes nothing', async () => {
   Deno.mkdirSync(facade);
   const store = new Store({ path: databaseIn(facade), role: 'facade' });
   await store.close();
-  assertEquals(eventOf(() => backUp(facade, file)), 'not-home');
+  assertEquals(await laterEventOf(() => backUp(facade, file)), 'not-home');
   Deno.copyFileSync(databaseIn(facade), file);
   assertEquals(refused(), 'not-home');
 
@@ -171,7 +181,7 @@ Deno.test('nothing is restored under a running Home', async () => {
   await using folder = new HomeFolder();
   await folder.addPerson();
   const file = `${folder.dir}/backup.sqlite`;
-  backUp(folder.data, file);
+  await backUp(folder.data, file);
   await folder.run(() => {
     const event = eventOf(() => restore(folder.data, file));
     assertEquals(event, 'data-folder-busy');
@@ -183,7 +193,7 @@ Deno.test('a damaged database does not stop a restore, and is kept', async () =>
   await using folder = new HomeFolder();
   await folder.addPerson();
   const file = `${folder.dir}/backup.sqlite`;
-  backUp(folder.data, file);
+  await backUp(folder.data, file);
   const database = databaseIn(folder.data);
   Deno.writeTextFileSync(database, 'broken');
   Deno.writeTextFileSync(`${database}-wal`, 'broken too');

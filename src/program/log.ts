@@ -11,9 +11,12 @@ export interface Log {
   debug(event: string, details?: Details): void;
 }
 
+/** Kept from the start, because `divertConsole` changes `console`. */
+const print = console.log;
+
 export function createLog(
   level: LogLevel,
-  write: (line: string) => void = console.log,
+  write: (line: string) => void = print,
   now: () => Date = () => new Date(),
 ): Log {
   const at = (own: LogLevel) =>
@@ -68,4 +71,24 @@ export function kindOf(error: unknown): Details {
     error: error.name,
     ...(typeof code === 'string' && /^\w+$/.test(code) ? { code } : {}),
   };
+}
+
+/**
+ * Libraries write to the console in their own words, sometimes with a whole error and its paths. Of a failure
+ * only the kind goes to the log, and everything else is dropped.
+ */
+export function divertConsole(log: Log, target: Console = console): void {
+  target.log = target.info = target.debug = () => {};
+  target.warn = (...parts) => log.warning('internal', kindOfMessage(parts));
+  target.error = (...parts) => log.error('internal', kindOfMessage(parts));
+}
+
+/** The name of the library or part, and the kind of error, if it is one of the words or in brackets at the end. */
+export function kindOfMessage(parts: unknown[]): Details {
+  const text = typeof parts[0] === 'string' ? parts[0] : '';
+  const from = /^\[?([a-z]+)[\]:]/.exec(text)?.[1] ?? 'unknown';
+  const error = parts.find((part) => part instanceof Error);
+  if (error !== undefined) return { from, ...kindOf(error) };
+  const named = /\((\w+)\)$/.exec(text)?.[1];
+  return named === undefined ? { from } : { from, error: named };
 }

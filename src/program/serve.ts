@@ -1,6 +1,6 @@
 // Runs one node from its settings until the system asks it to stop.
 import { type Running, startHome } from './home.ts';
-import { createLog, kindOf, type Log } from './log.ts';
+import { createLog, divertConsole, kindOf, type Log } from './log.ts';
 import { loadSettings, SettingsError } from './settings.ts';
 import { StartError } from './start-error.ts';
 
@@ -12,6 +12,7 @@ export async function serve(): Promise<number> {
   try {
     const settings = await loadSettings();
     log = createLog(settings.log.level);
+    divertConsole(log);
     const stop = stopRequested();
     if (settings.role === 'facade') {
       throw new StartError('not-built', 'The role facade does not run yet.');

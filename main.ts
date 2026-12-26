@@ -1,6 +1,10 @@
 // Altay is one program with two roles, Home and Facade.
 import metadata from './deno.json' with { type: 'json' };
-import { isFileCommand, runFileCommand } from './src/program/commands.ts';
+import {
+  isFileCommand,
+  runFileCommand,
+  runHealth,
+} from './src/program/commands.ts';
 import { serve } from './src/program/serve.ts';
 
 const USAGE = `Usage: altay [command]
@@ -8,6 +12,7 @@ const USAGE = `Usage: altay [command]
   serve            Run the server (default)
   backup <file>    Copy the data of Home into a new file, also while it runs
   restore <file>   Put a backup in place of the data of a stopped Home
+  health           Ask the Altay on this machine whether it works
   --version        Show the version
   --help           Show this text
 
@@ -25,6 +30,8 @@ async function main(args: string[]): Promise<number> {
   switch (command) {
     case 'serve':
       return await serve();
+    case 'health':
+      return await runHealth();
     case '--version':
       console.log(`altay ${metadata.version}`);
       return 0;

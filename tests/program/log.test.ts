@@ -1,6 +1,7 @@
 import { assertEquals } from '@std/assert';
 import {
   createLog,
+  divertConsole,
   formatLine,
   kindOf,
   localTime,
@@ -38,4 +39,20 @@ Deno.test('of an error only its kind and code are told', () => {
   const error = Object.assign(new TypeError('/home/someone'), { code: 'EIO' });
   assertEquals(kindOf(error), { error: 'TypeError', code: 'EIO' });
   assertEquals(kindOf('a secret'), { error: 'unknown' });
+});
+
+Deno.test('what libraries print says only what kind of failure it is', () => {
+  const lines: string[] = [];
+  const log = createLog('debug', (line) => lines.push(line), () => noon);
+  const target = { ...console };
+  divertConsole(log, target);
+  target.log('[router] 22 routes');
+  target.error('[router] 500:', new RangeError('/home/someone/calendar'));
+  target.error('dav: internal error (TypeError)');
+  target.warn('something about Anna');
+  assertEquals(lines.map((line) => line.split(' ').slice(1).join(' ')), [
+    'error internal from=router error=RangeError',
+    'error internal from=dav error=TypeError',
+    'warning internal from=unknown',
+  ]);
 });

@@ -1,9 +1,8 @@
 // Which part of Altay answers a request.
 import { type DavHandler, isDavRequest } from '#altay/dav/app.ts';
 import type { PublicHandler } from '#altay/net/public-server.ts';
+import { HEALTH } from './health.ts';
 import type { Log } from './log.ts';
-
-export const HEALTH = '/health';
 
 export function encrypted(dav: DavHandler, web: PublicHandler): PublicHandler {
   return (request, info) =>
@@ -33,19 +32,31 @@ function refusal(): Response {
   );
 }
 
-/** Until there are web pages. `HEALTH` only says that requests are answered. */
+/** 200 only if the database can be read too. What is wrong stays in the log. */
+export function withHealth(
+  check: () => Promise<unknown>,
+  others: PublicHandler,
+  report: (error: unknown) => void,
+): PublicHandler {
+  return async (request, info) => {
+    if (new URL(request.url).pathname !== HEALTH) return others(request, info);
+    try {
+      await check();
+      return new Response('ok\n', { headers: { 'cache-control': 'no-store' } });
+    } catch (error) {
+      report(error);
+      return new Response(null, { status: 503 });
+    }
+  };
+}
+
+/** Until there are web pages. */
 export function placeholder(request: Request): Response {
   const { pathname } = new URL(request.url);
-  const isRead = request.method === 'GET' || request.method === 'HEAD';
-  const text = !isRead
-    ? null
-    : pathname === HEALTH
-    ? 'ok\n'
-    : pathname === '/'
-    ? 'Altay is running.\n'
-    : null;
-  if (text === null) return new Response(null, { status: 404 });
-  return new Response(request.method === 'HEAD' ? null : text, {
+  if (request.method !== 'GET' || pathname !== '/') {
+    return new Response(null, { status: 404 });
+  }
+  return new Response('Altay is running.\n', {
     headers: {
       'content-type': 'text/plain; charset=utf-8',
       'cache-control': 'no-store',

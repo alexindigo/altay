@@ -1,0 +1,22 @@
+# Home, on a machine in your own network. See docs/INSTALL.md.
+services:
+  altay:
+    build: ../..
+    image: altay
+    restart: unless-stopped
+    environment:
+      ALTAY_ROLE: home
+      ALTAY_NAME: ${ALTAY_NAME:?the name that apps use, such as sync.example.com}
+      ALTAY_HTTPS_CERTIFICATE: /certificates/fullchain.pem
+      ALTAY_HTTPS_KEY: /certificates/privkey.pem
+      TZ: ${TZ:-UTC}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - altay-data:/data
+      # The folder and both files must be readable for the user with the number 1000.
+      - ${ALTAY_CERTIFICATES:?the folder with fullchain.pem and privkey.pem}:/certificates:ro
+
+volumes:
+  altay-data:

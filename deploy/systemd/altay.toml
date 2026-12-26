@@ -1,0 +1,13 @@
+# Settings of Altay as a service: /etc/altay/altay.toml. Everything that can be set is explained in
+# https://github.com/alexindigo/altay/blob/master/defaults/altay.toml
+
+# "home" on the machine you own, "facade" on the small public server.
+role = "home"
+data = "/var/lib/altay"
+# The name that apps use, such as "sync.example.com".
+name = ""
+
+[https]
+# Home without a Facade: your own certificate. The user altay must be able to read both files.
+certificate = ""
+key = ""

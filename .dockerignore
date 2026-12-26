@@ -1,0 +1,8 @@
+*
+!main.ts
+!deno.json
+!deno.lock
+!src
+!layers
+!defaults
+!deploy/build-binary.sh
