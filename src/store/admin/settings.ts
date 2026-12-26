@@ -2,6 +2,7 @@
 import { invalid } from '#altay/admin/refusal.ts';
 import { DEFAULT_CONFLICT_DAYS, type Settings } from '#altay/admin/types.ts';
 import { type Database, row, run } from '../database.ts';
+import { deleteRefusedBefore } from '../refused.ts';
 import type { Store } from '../store.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -33,4 +34,10 @@ export async function changeSettings(
 /** `since`: when Home learned of it. */
 export function deletedAt(since: number, { conflictDays }: Settings): number {
   return since + conflictDays * DAY_MS;
+}
+
+/** Part of the usual clean-up, on Home. What is deleted here is in no list and in no history. */
+export function deleteOldConflicts(db: Database, now: number): void {
+  const { conflictDays } = readSettings(db);
+  deleteRefusedBefore(db, now - conflictDays * DAY_MS);
 }

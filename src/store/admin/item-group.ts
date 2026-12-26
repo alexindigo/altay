@@ -5,6 +5,7 @@ import type { Version as VersionView } from '#altay/admin/types.ts';
 import { isId } from '#altay/crypto/ids.ts';
 import { type Database, row, rows } from '../database.ts';
 import { isRemoved } from '../import.ts';
+import { listRefused, type RefusedEdit } from '../refused.ts';
 import {
   type ObjectRow,
   objectRow,
@@ -33,9 +34,10 @@ export type Stated = VersionRow & { state: State };
 export type Group = ItemKey & {
   /** Its calendar was removed. */
   removed: boolean;
-  /** In the order in which they are shown. */
+  /** In the order in which they are shown. Empty when only a refused edit is left of the item. */
   versions: Stated[];
-  changedAt: number;
+  /** Edits that apps have lost with 412. No version depends on them (amendment 14). */
+  refused: RefusedEdit[];
 };
 
 export function formatItem({ collection, object }: ItemKey): string {
@@ -57,15 +59,52 @@ const VERSION = `SELECT r.rev, r.object, r.kind, r.time, r.mark, r.replaces,
     (SELECT since FROM conflicts WHERE conflicts.rev = r.rev) AS since
   FROM revisions r`;
 
-/** `null` when there is no such item. A hidden one is a part of the visible one with its UID (7.3). */
-export function groupOf(db: Database, key: ItemKey): Group | null {
+/** The object that stands for the item: a hidden one is a part of the visible one with its UID (7.3). */
+function mainObject(
+  db: Database,
+  collection: Id,
+  object: string,
+): ObjectRow | undefined {
+  const found = objectRow(db, collection, object);
+  const isHidden = found?.visible === 0 && found.uid_tag !== null;
+  if (!isHidden) return found;
+  const main = visibleWith(db, collection, found.uid_tag);
+  if (main === undefined) throw new Error('nothing is shown for this UID');
+  return main;
+}
+
+/** The item that a refused edit belongs to now: the one with its UID, or else with its name. */
+function itemOfRefused(
+  db: Database,
+  { collection, object, uidTag }: RefusedEdit,
+): string {
+  return (visibleWith(db, collection, uidTag) ??
+    mainObject(db, collection, object))?.object ?? object;
+}
+
+type RefusedByItem = ReadonlyMap<string, RefusedEdit[]>;
+
+/** Of one collection or of all, each list with the latest first. */
+function refusedByItem(db: Database, collection?: Id): RefusedByItem {
+  const edits = listRefused(db, collection)
+    .sort((a, b) => b.time - a.time || (a.rev < b.rev ? 1 : -1));
+  return Map.groupBy(edits, (edit) =>
+    formatItem({
+      collection: edit.collection,
+      object: itemOfRefused(db, edit),
+    }));
+}
+
+/** `null` when there is no such item. */
+export function groupOf(
+  db: Database,
+  key: ItemKey,
+  byItem: RefusedByItem = refusedByItem(db, key.collection),
+): Group | null {
   const { collection } = key;
   if (isRemoved(db, collection)) return removedGroup(db, key);
-  const asked = objectRow(db, collection, key.object);
-  if (asked === undefined) return null;
-  const isHidden = asked.visible === 0 && asked.uid_tag !== null;
-  const main = isHidden ? visibleWith(db, collection, asked.uid_tag) : asked;
-  if (main === undefined) throw new Error('nothing is shown for this UID');
+  const main = mainObject(db, collection, key.object);
+  if (main === undefined) return refusedGroup(key, byItem);
   const objects = [
     main.object,
     ...hiddenWith(db, collection, visibleRev(main) && main.uid_tag),
@@ -90,7 +129,7 @@ export function groupOf(db: Database, key: ItemKey): Group | null {
     );
     if (older !== undefined) all.set(older.rev, older);
   }
-  if (own.length === 0) return null;
+  if (own.length === 0) return refusedGroup(key, byItem);
   const versions = [...all.values()].map((one): Stated => {
     const state = one.rev === main.shown
       ? 'shown'
@@ -99,7 +138,17 @@ export function groupOf(db: Database, key: ItemKey): Group | null {
       : 'replaced';
     return { ...one, state };
   });
-  return toGroup({ collection, object: main.object }, false, versions);
+  const item = { collection, object: main.object };
+  const refused = byItem.get(formatItem(item)) ?? [];
+  return { ...item, removed: false, versions: inOrder(versions), refused };
+}
+
+/** The clean-up has removed the item, but not yet the edit that was refused. */
+function refusedGroup(key: ItemKey, byItem: RefusedByItem): Group | null {
+  const refused = byItem.get(formatItem(key));
+  return refused === undefined
+    ? null
+    : { ...key, removed: false, versions: [], refused };
 }
 
 /** Nothing is shown there any more. */
@@ -111,18 +160,24 @@ function removedGroup(db: Database, key: ItemKey): Group | null {
     key.collection,
     key.object,
   ).map((one): Stated => ({ ...one, state: 'replaced' }));
-  return versions.length === 0 ? null : toGroup(key, true, versions);
+  return versions.length === 0
+    ? null
+    : { ...key, removed: true, versions: inOrder(versions), refused: [] };
 }
 
 const STATES: State[] = ['shown', 'competing', 'replaced'];
 
-function toGroup(key: ItemKey, removed: boolean, versions: Stated[]): Group {
-  versions.sort((a, b) =>
+function inOrder(versions: Stated[]): Stated[] {
+  return versions.sort((a, b) =>
     STATES.indexOf(a.state) - STATES.indexOf(b.state) || b.time - a.time ||
     (a.rev < b.rev ? 1 : -1)
   );
-  const changedAt = Math.max(...versions.map(({ time }) => time));
-  return { ...key, removed, versions, changedAt };
+}
+
+/** The latest version, or the latest refused edit when nothing else is left. */
+export function changedAt({ versions, refused }: Group): number {
+  const all = versions.length > 0 ? versions : refused;
+  return Math.max(...all.map(({ time }) => time));
 }
 
 function visibleWith(db: Database, collection: Id, tag: string | null) {
@@ -149,19 +204,24 @@ function hiddenWith(
   ).map(({ object }) => object);
 }
 
-/** Items with competing versions, the latest change first. Opens nothing. */
+/** Items with a competing version or a refused edit, the latest change or edit first. Opens nothing. */
 export function conflictGroups(db: Database): Group[] {
   const found = rows<ItemKey>(
     db,
     `SELECT DISTINCT r.collection, r.object FROM conflicts c
      JOIN revisions r ON r.rev = c.rev`,
   );
+  const byItem = refusedByItem(db);
+  for (const item of byItem.keys()) found.push(parseItem(item)!);
   const groups = new Map<string, Group>();
   for (const key of found) {
-    const group = groupOf(db, key);
+    if (groups.has(formatItem(key))) continue;
+    const group = groupOf(db, key, byItem);
     if (group !== null) groups.set(formatItem(group), group);
   }
-  return [...groups.values()].sort((a, b) => b.changedAt - a.changedAt);
+  const latest = ({ versions, refused }: Group) =>
+    Math.max(...[...versions, ...refused].map(({ time }) => time));
+  return [...groups.values()].sort((a, b) => latest(b) - latest(a));
 }
 
 export type Place = { changed: number } & ItemKey;
@@ -173,12 +233,13 @@ export function historyGroups(
   most: number,
 ): { groups: Group[]; next: Place | null } {
   const groups: Group[] = [];
+  const byItem = refusedByItem(db);
   let last = after;
   while (true) {
     const found = historyRows(db, last, most);
     for (const place of found) {
       last = place;
-      const group = groupOf(db, place);
+      const group = groupOf(db, place, byItem);
       if (group === null || group.versions.length < 2) continue;
       if (livesElsewhere(db, group)) continue;
       groups.push(group);
