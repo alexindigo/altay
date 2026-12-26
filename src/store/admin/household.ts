@@ -72,7 +72,7 @@ export function saveGrants(db: Database, grants: readonly Grant[]): void {
   }
 }
 
-/** Gives access, or changes it. The owner stays the owner. */
+/** Gives access to someone who is not the owner, or changes it. Callers refuse the owner before. */
 export function withGrant(
   grants: readonly Grant[],
   grant: Omit<Grant, 'owner'>,

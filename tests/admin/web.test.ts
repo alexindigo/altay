@@ -66,7 +66,7 @@ Deno.test('guessing the setup code ends in a pause', async () => {
   await using web = await Web.open();
   const browser = web.browser();
   const guess = { body: { code: 'x' } };
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 9; i++) {
     await browser.refused('POST /setup/code', 'bad_code', guess);
   }
   const { retryAt } = await browser.refused(
@@ -118,12 +118,16 @@ Deno.test('a wrong sign-in never says what was wrong, and ends in a pause', asyn
   const texts = new Set<string>();
   const browser = web.browser();
   for (const username of ['jun', 'nina', 'nobody', '', 'x'.repeat(900)]) {
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 9; i++) {
       const { text } = await browser.raw('POST /session', {
         body: { username, password: i === 0 ? '' : 'wrong' },
       });
       texts.add(text);
     }
+    // The 10th wrong one says so at once.
+    await browser.refused('POST /session', 'paused', {
+      body: { username, password: 'wrong' },
+    });
     // Also with the right password, and in another spelling.
     const failure = await browser.refused('POST /session', 'paused', {
       body: { username: username.toUpperCase(), password: PASSWORD },
@@ -150,8 +154,31 @@ Deno.test('many tries at the same moment are counted too', async () => {
         body: { username: 'jun', password: 'wrong' },
       })),
   );
-  const codes = all.map(({ status }) => status).sort();
-  assertEquals(codes, [...Array(10).fill(401), ...Array(8).fill(429)]);
+  // Only those can say more that were answered before the 10th began.
+  const wrong = all.filter(({ status }) => status === 401);
+  assert(wrong.length < 10);
+  assertEquals(
+    all.filter(({ status }) => status === 429).length,
+    18 - wrong.length,
+  );
+  await browser.refused('POST /session', 'paused', {
+    body: { username: 'jun', password: PASSWORD },
+  });
+});
+
+Deno.test('a try that was not checked is not counted', async () => {
+  const { web } = await household({ rounds: 200_000 });
+  await using _ = web;
+  const client = { userAgent: null, secret: null };
+  const wrong = (username: string) =>
+    web.home.signIn({ username, password: 'wrong' }, client)
+      .catch((error) => error.code);
+  // More than can wait, so that nothing of Jun is checked.
+  const others = Array.from({ length: 30 }, (_, i) => wrong(`name ${i}`));
+  const own = Array.from({ length: 12 }, () => wrong('jun'));
+  assertEquals(new Set(await Promise.all(own)), new Set(['paused']));
+  await Promise.all(others);
+  await web.browser().signIn('jun', PASSWORD);
 });
 
 Deno.test('a person changes their own password, and other browsers are out', async () => {
@@ -188,7 +215,7 @@ Deno.test('a person changes their own password, and other browsers are out', asy
     body: { username: 'jun', password: PASSWORD },
   });
   await other.signIn('jun', 'next one');
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 9; i++) {
     await jun.browser.refused('PUT /my/password', 'bad_password', { body });
   }
   await jun.browser.refused('PUT /my/password', 'paused', { body });
@@ -300,17 +327,20 @@ Deno.test('Done, or removing the device, throws the profile away', async () => {
     });
     return { id: device.id, ticket: profile!.split('/').at(-1)! };
   };
+  const requireGone = async ({ ticket }: { ticket: string }) => {
+    const { status } = await mara.browser.send('GET', `/profiles/${ticket}`);
+    assertEquals(status, 404);
+  };
   const [first, second, third] = [await add(), await add(), await add()];
   await mara.browser.call('DELETE /profiles/:ticket', { path: [first.ticket] });
+  await requireGone(first);
   await mara.browser.call('DELETE /devices/:device', { path: [second.id] });
+  await requireGone(second);
   await mara.browser.call('DELETE /people/:person', {
     path: [jun.id],
     body: { handOver: [] },
   });
-  for (const { ticket } of [first, second, third]) {
-    const { status } = await mara.browser.send('GET', `/profiles/${ticket}`);
-    assertEquals(status, 404);
-  }
+  await requireGone(third);
 });
 
 Deno.test('no device without a certificate that apps accept', async () => {

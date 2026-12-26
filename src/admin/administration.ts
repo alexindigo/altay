@@ -38,6 +38,8 @@ import { isSetupCode, newSetupCode } from './setup-code.ts';
 import { Tries } from './tries.ts';
 import type {
   DeviceSetup,
+  ErrorCode,
+  FieldName,
   NewDevice,
   NewPassword,
   NewPerson,
@@ -142,7 +144,7 @@ export class Administration {
     if (code === null || await this.isSetUp()) throw new Refusal('setup_done');
     this.#requireNoPause(this.#others, SETUP);
     if (!await isSetupCode(typed, code)) {
-      throw new Refusal('bad_code', { field: 'code' });
+      throw this.#wrong(this.#others, SETUP, 'bad_code', 'code');
     }
     this.#others.forget(SETUP);
   }
@@ -180,13 +182,14 @@ export class Administration {
   ): Promise<Entrance> {
     if (!await this.isSetUp()) throw new Refusal('setup_needed');
     const name = nameToTry(username);
-    this.#requireNoPause(this.#signIns, name);
     const person = await this.store.read((db) =>
       Promise.resolve(personByUsername(db, name))
     );
     const stored = person?.password ?? null;
-    const isRight = await this.#verify(password, stored);
-    if (!isRight || person === undefined) throw new Refusal('bad_login');
+    const isRight = await this.#check(this.#signIns, name, password, stored);
+    if (!isRight || person === undefined) {
+      throw this.#wrong(this.#signIns, name, 'bad_login');
+    }
     this.#signIns.forget(name);
     return await this.#enter(person.id, stored!, client);
   }
@@ -258,11 +261,11 @@ export class Administration {
     { current, next }: NewPassword,
   ): Promise<void> {
     const clean = cleanPassword(next, 'next');
-    this.#requireNoPause(this.#others, person.id);
-    if (!await this.#verify(current, person.password)) {
-      throw new Refusal('bad_password', { field: 'current' });
+    const { id, password: stored } = person;
+    if (!await this.#check(this.#others, id, current, stored)) {
+      throw this.#wrong(this.#others, id, 'bad_password', 'current');
     }
-    this.#others.forget(person.id);
+    this.#others.forget(id);
     const password = await this.#hash(clean);
     const proof = { password: person.password, session };
     await changePerson(this.store, person.id, { password }, proof);
@@ -313,6 +316,21 @@ export class Administration {
     return await this.#passwords.hash(password).catch(this.#busy);
   }
 
+  /** Counts the try. One that would not be checked does not count, or it would cost a stranger nothing. */
+  async #check(
+    tries: Tries,
+    name: string,
+    password: string,
+    stored: string | null,
+  ): Promise<boolean> {
+    // Nothing waits between these and the hashing, so what counts is also checked.
+    if (tries.pausedUntil(name) === null && this.#passwords.isBusy) {
+      throw this.#tooBusy();
+    }
+    this.#requireNoPause(tries, name);
+    return await this.#verify(password, stored);
+  }
+
   async #verify(password: string, stored: string | null): Promise<boolean> {
     // Never too long to hash, and never an error that tells what was sent.
     let clean: string;
@@ -326,13 +344,29 @@ export class Administration {
   }
 
   readonly #busy = (error: unknown): never => {
-    if (!(error instanceof BusyError)) throw error;
-    throw new Refusal('paused', { retryAt: this.now + BUSY_MS });
+    throw error instanceof BusyError ? this.#tooBusy() : error;
   };
+
+  #tooBusy(): Refusal {
+    return new Refusal('paused', { retryAt: this.now + BUSY_MS });
+  }
 
   #requireNoPause(tries: Tries, name: string): void {
     const retryAt = tries.begin(name);
     if (retryAt !== null) throw new Refusal('paused', { retryAt });
+  }
+
+  /** The last wrong try before a pause says so at once. */
+  #wrong(
+    tries: Tries,
+    name: string,
+    code: ErrorCode,
+    field?: FieldName,
+  ): Refusal {
+    const retryAt = tries.pausedUntil(name);
+    return retryAt === null
+      ? new Refusal(code, { field })
+      : new Refusal('paused', { retryAt });
   }
 
   // Devices
@@ -380,8 +414,6 @@ export function serverUrl({ name, port }: Address): string {
   return `https://${name}${port === 443 ? '' : `:${port}`}/`;
 }
 
-/** The names are counted in memory. Nobody has one that is this long, so all of these are the same. */
 export function nameToTry(typed: string): string {
-  const name = foldUsername(typed.trim());
-  return name.length > 1000 ? '' : name;
+  return foldUsername(typed.trim());
 }

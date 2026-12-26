@@ -40,7 +40,10 @@ export type Found = {
 
 export interface Exchange {
   found(db: Database): Found;
-  /** The exchange goes on without them. */
+  /**
+   * The exchange goes on without them. What can be opened by now must not be lost: that can only be checked inside
+   * the write that removes them.
+   */
   acceptLoss(collections: Id[]): Promise<void>;
   /** Part of a transaction. The admin has seen everything. */
   forget(db: Database): void;

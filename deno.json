@@ -11,7 +11,9 @@
     "test": "deno test --allow-read --allow-write --allow-net --allow-env",
     "test:pages": "deno test -A tests/program/browser/pages.browser.ts",
     "test:whole": "deno test -A tests/program/browser/two-programs.browser.ts",
-    "test:crash": "deno test --allow-read --allow-write --allow-env --allow-run tests/store/crash.test.ts"
+    "test:crash": "deno test --allow-read --allow-write --allow-env --allow-run tests/store/crash.test.ts",
+    "model": "deno run model/run.ts --runs 2000 --steps 80 --seed 1 --clears",
+    "model:rules": "deno test model/mutations.ts"
   },
   "imports": {
     "#altay/": "./src/",
@@ -22,7 +24,7 @@
     "@std/xml": "jsr:@std/xml@0.2.0",
     "ical.js": "npm:ical.js@2.2.1"
   },
-  "fmt": { "singleQuote": true, "exclude": ["model", "tests/fixtures"] },
-  "lint": { "exclude": ["model", "tests/fixtures"] },
-  "exclude": ["model", "web"]
+  "fmt": { "singleQuote": true, "exclude": ["tests/fixtures"] },
+  "lint": { "exclude": ["tests/fixtures"] },
+  "exclude": ["web"]
 }

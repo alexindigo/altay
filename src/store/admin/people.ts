@@ -187,6 +187,7 @@ export async function removePerson(
       ),
       removedCollections,
       removedDevices,
+      urgent: true,
       also: () => {
         run(db, 'DELETE FROM people WHERE id = ?', id);
         run(db, 'DELETE FROM accounts WHERE id = ?', id);

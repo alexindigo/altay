@@ -200,7 +200,9 @@ export class Web implements AsyncDisposable {
   static async open(
     { rounds = 1, name = 'sync.vale.example', reserve }: WebOptions = {},
   ): Promise<Web> {
-    const node = new TestNode({ reserve });
+    // Until everything is there, nobody else can close what is open.
+    await using parts = new AsyncDisposableStack();
+    const node = parts.use(new TestNode({ reserve }));
     const server = new FakeServer(node);
     const exchange = new FakeExchange();
     const home = await Administration.open({
@@ -211,7 +213,10 @@ export class Web implements AsyncDisposable {
       version: '1.2.3',
       rounds,
     });
-    return new Web(node, home, server, exchange, await createApi(home));
+    parts.defer(() => home.close());
+    const web = new Web(node, home, server, exchange, await createApi(home));
+    parts.move();
+    return web;
   }
 
   get origin(): string {
@@ -241,7 +246,8 @@ export const PASSWORD = 'correct horse';
 
 /** Mara is the admin and Jun a member. Both are signed in. */
 export async function household(options: WebOptions = {}): Promise<Household> {
-  const web = await Web.open(options);
+  await using parts = new AsyncDisposableStack();
+  const web = parts.use(await Web.open(options));
   const mara = web.browser();
   const { person } = await mara.call('POST /setup', {
     body: {
@@ -256,6 +262,7 @@ export async function household(options: WebOptions = {}): Promise<Household> {
   const jun = web.browser('Safari/1 iPhone');
   await jun.signIn('jun', PASSWORD);
   const all = await mara.call('GET /collections');
+  parts.move();
   return {
     web,
     mara: { browser: mara, id: person.id },

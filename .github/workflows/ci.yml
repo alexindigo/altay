@@ -24,6 +24,8 @@ jobs:
         with:
           deno-version: 2.9.10
       - run: deno task check
+      - run: deno task model
+      - run: deno task model:rules
       - name: Check the crypto vectors with a second implementation
         run: |
           python3 -m pip install --quiet --break-system-packages cryptography
@@ -32,7 +34,7 @@ jobs:
   test:
     name: test (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -60,7 +62,7 @@ jobs:
 
   web:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
