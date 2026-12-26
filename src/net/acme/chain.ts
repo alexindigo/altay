@@ -65,7 +65,7 @@ export function readChain(text: string): X509Certificate[] {
 export function lifetime(chain: string): { from: number; to: number } {
   const certificates = readChain(chain);
   return {
-    from: Date.parse(certificates[0].validFrom),
+    from: Math.max(...certificates.map((one) => Date.parse(one.validFrom))),
     to: Math.min(...certificates.map((one) => Date.parse(one.validTo))),
   };
 }
@@ -85,8 +85,9 @@ export function checkChain(
     const issuer = certificates[i + 1];
     return !issuer || one.checkIssued(issuer) && one.verify(issuer.publicKey);
   });
+  const { from, to } = lifetime(chain);
   if (
     pinOf(own.publicKey) !== pinOfPrivateKey(keyPem) ||
-    own.checkHost(name) === undefined || !linked || lifetime(chain).to <= now
+    own.checkHost(name) === undefined || !linked || now < from || now >= to
   ) throw new AcmeProblem('invalidChain');
 }

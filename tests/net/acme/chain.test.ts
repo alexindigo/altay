@@ -10,9 +10,11 @@ import { AcmeProblem } from '#altay/net/acme/wire.ts';
 import {
   createPrivateKeyPem,
   pinOfPrivateKey,
+  readPrivateKey,
+  spkiOf,
 } from '#altay/net/certificate.ts';
 import { homeCredential } from '#altay/net/home-certificate.ts';
-import { createAuthority, DAY, readRequest } from './fake-ca.ts';
+import { createAuthority, DAY, issue, readRequest } from './fake-ca.ts';
 
 const NAME = 'dav.example.org';
 const NOW = Date.UTC(2026, 0, 1);
@@ -53,6 +55,60 @@ Deno.test('checkChain refuses another key, name, time or issuer', async () => {
   invalid(() => checkChain(chain, NAME, key, NOW + 3650 * DAY));
   invalid(() => checkChain(cert + other.root, NAME, key, NOW));
   invalid(() => checkChain(authority.root + cert, NAME, key, NOW));
+});
+
+/** Root, intermediate and leaf, which begin on different days. */
+async function threeLevels(days: { leaf: number; middle: number }) {
+  const [rootKey, middleKey, key] = [
+    await createPrivateKeyPem(),
+    await createPrivateKeyPem(),
+    await createPrivateKeyPem(),
+  ];
+  const to = NOW + 90 * DAY;
+  const spki = (pem: string) => spkiOf(readPrivateKey(pem)!);
+  const leaf = await issue({
+    subject: NAME,
+    dns: NAME,
+    spki: spki(key),
+    issuer: 'middle',
+    issuerKey: middleKey,
+    from: NOW + days.leaf * DAY,
+    to,
+  });
+  const middle = await issue({
+    subject: 'middle',
+    ca: true,
+    spki: spki(middleKey),
+    issuer: 'root',
+    issuerKey: rootKey,
+    from: NOW + days.middle * DAY,
+    to: to + DAY,
+  });
+  return { key, chain: leaf + middle };
+}
+
+Deno.test('checkChain refuses a chain of which any part is not valid yet', async () => {
+  for (const days of [{ leaf: 1, middle: -9 }, { leaf: -1, middle: 1 }]) {
+    const { chain, key } = await threeLevels(days);
+    invalid(() => checkChain(chain, NAME, key, NOW));
+    invalid(() => checkChain(chain, NAME, key, NOW + DAY - 1));
+    checkChain(chain, NAME, key, NOW + DAY);
+  }
+});
+
+Deno.test('lifetime is the time in which all parts are valid', async () => {
+  for (
+    const [days, from] of [
+      [{ leaf: -1, middle: -9 }, -1],
+      [{ leaf: -9, middle: -2 }, -2],
+    ] as const
+  ) {
+    const { chain } = await threeLevels(days);
+    assertEquals(lifetime(chain), {
+      from: NOW + from * DAY,
+      to: NOW + 90 * DAY,
+    });
+  }
 });
 
 Deno.test('readChain takes certificates and nothing else', async () => {

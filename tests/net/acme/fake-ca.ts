@@ -168,7 +168,7 @@ export async function startFakeCa(options: {
   /** Fetches the answer on port 80 as the real authority would. Throws to say that it failed. */
   probe: (name: string, path: string) => Promise<string>;
 }) {
-  const authority = await createAuthority();
+  const authority = await createAuthority(options.now());
   const accounts = new Map<string, JsonWebKey>();
   const orders: Order[] = [];
   const nonces = new Set<string>();
