@@ -38,8 +38,20 @@ export interface Collection {
   all(): Promise<AsyncIterable<Item> | Behind>;
   put(name: string, item: NewItem, when: Condition): Promise<Result>;
   remove(name: string, when: Condition): Promise<Result>;
+  /**
+   * For a PUT of valid content that gets 412: keeps what the app loses, for the web pages of Home. Apps see no
+   * difference. Never throws, and the answer stays 412 whatever comes back.
+   */
+  keepRefused(name: string, item: NewItem): Promise<Keeping>;
   changes(token: string): Promise<Changes>;
 }
+
+export type Keeping =
+  | { kind: 'kept' }
+  /** Nothing is lost: a version here says the same, or it is kept already. Or the device may not write there. */
+  | { kind: 'not-kept' }
+  /** `reason` is for the log of the program. It says nothing about the content. */
+  | { kind: 'failed'; reason: string };
 
 export type Listing = { kind: 'ok'; token: string; items: Listed[] };
 

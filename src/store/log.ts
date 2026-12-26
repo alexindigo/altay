@@ -62,15 +62,22 @@ export function appendEntries(
     if (entry.at !== formatPosition(run, ++seq)) {
       throw new Error('a gap in the log');
     }
-    if (node.paired) insertEntry(db, run, seq, entry);
+    if (isLogged(node, entry)) insertEntry(db, run, seq, entry);
   }
   change(db, 'UPDATE node SET seq = ?', seq);
   change(db, 'UPDATE runs SET last = ? WHERE run = ?', seq, run);
 }
 
+/** Without a peer nothing is logged. Home keeps its own refused edits: they only take up a position. */
+function isLogged({ paired, role }: NodeRow, { type }: Entry): boolean {
+  return paired === 1 && !(type === 'refused' && role === 'home');
+}
+
 function insertEntry(db: Database, run: Id, seq: number, entry: Entry): void {
   const { at: _, type, ...data } = entry;
   const rev = entry.type === 'revision' ? entry.revision.rev : null;
+  // The content of a refused edit is in its own table.
+  const text = entry.type === 'refused' ? '{}' : JSON.stringify(data);
   change(
     db,
     'INSERT INTO log (seq, run, type, rev, data) VALUES (?, ?, ?, ?, ?)',
@@ -78,7 +85,7 @@ function insertEntry(db: Database, run: Id, seq: number, entry: Entry): void {
     run,
     type,
     rev,
-    rev === null ? JSON.stringify(data) : null,
+    rev === null ? text : null,
   );
 }
 

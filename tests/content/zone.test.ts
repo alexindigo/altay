@@ -114,3 +114,16 @@ Deno.test('days follow the clock on the wall, hours do not', () => {
   assertEquals(addDuration(start, { days: 0, time: DAY }, berlin) - start, DAY);
   assertEquals(addDuration(0, { days: 1, time: HOUR }, UTC), DAY + HOUR);
 });
+
+Deno.test('the next change of the clock, in both kinds of zones', () => {
+  const summer = at('20270328T010000');
+  const winter = at('20271031T010000');
+  for (const berlin of [zone(BERLIN), namedZone('Europe/Berlin')!]) {
+    const from = at('20270101T000000');
+    assertEquals(berlin.nextChange(from, winter), summer);
+    assertEquals(berlin.nextChange(from, summer), summer);
+    assertEquals(berlin.nextChange(from, summer - 1), null);
+    assertEquals(berlin.nextChange(summer, winter), winter);
+  }
+  assertEquals(UTC.nextChange(0, Infinity), null);
+});
