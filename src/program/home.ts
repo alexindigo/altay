@@ -11,14 +11,15 @@ import { kindOf, type Log } from './log.ts';
 import { startPlainServer } from './plain-server.ts';
 import {
   encrypted,
+  forBrowsers,
   logged,
-  pages,
   unencrypted,
   withHealth,
 } from './routing.ts';
 import type { Settings } from './settings.ts';
 import { listening } from './start-error.ts';
 import { noExchange, withoutFacade } from './standalone.ts';
+import { openPages } from './web-pages.ts';
 import { openStore, readable } from './store.ts';
 
 export type Running = AsyncDisposable & {
@@ -52,7 +53,7 @@ export async function startHome(
     }),
     (one) => one.close(),
   );
-  const web = pages(await createApi(home));
+  const web = forBrowsers(await createApi(home), await openPages());
   const report = (error: unknown) => log.error('request-failed', kindOf(error));
   const apps = parts.adopt(
     await listening('https.port', https.port, () =>

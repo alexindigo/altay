@@ -52,14 +52,17 @@ export function withHealth(
 }
 
 /** What a browser asks for: the web API and the pages. */
-export function pages(api: ApiHandler): PublicHandler {
+export function forBrowsers(
+  api: ApiHandler,
+  pages: PublicHandler | null,
+): PublicHandler {
   return (request, info) =>
     isApiRequest(new URL(request.url).pathname)
       ? api(request, info)
-      : placeholder(request);
+      : (pages ?? placeholder)(request, info);
 }
 
-/** Until there are web pages. */
+/** When the pages were not built. */
 function placeholder(request: Request): Response {
   const { pathname } = new URL(request.url);
   if (request.method !== 'GET' || pathname !== '/') {
