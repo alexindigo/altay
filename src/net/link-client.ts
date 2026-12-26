@@ -186,7 +186,10 @@ function send(
           : {}),
       },
     }, resolve);
-    request.on('error', () => reject(new LinkFailure('unreachable')));
+    const broken = () => reject(new LinkFailure('unreachable'));
+    request.on('error', broken);
+    // Some answers, such as 101, give neither a response nor an error.
+    socket.once('close', broken);
     request.end(bytes ?? undefined);
   });
 }

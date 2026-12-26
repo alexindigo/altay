@@ -451,6 +451,33 @@ Deno.test('a refusal from an ended session does not count either', async () => {
   });
 });
 
+Deno.test('an answer that is none does not leave the call waiting', async () => {
+  const facade = await createLinkCredential();
+  const server = createServer({ ...facade, minVersion: 'TLSv1.3' });
+  server.on('request', (request) =>
+    request.socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n' +
+        'Upgrade: websocket\r\n\r\n',
+    ));
+  await new Promise<void>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve())
+  );
+  const { port } = server.address() as AddressInfo;
+  const client = new LinkClient({
+    url: `https://127.0.0.1:${port}`,
+    pin: pinOfCertificate(facade.cert),
+  }, await createLinkCredential());
+  const stop = new AbortController();
+  const call = refused(client.hello(emptyState(), stop.signal));
+  setTimeout(() => stop.abort(), 500);
+  try {
+    assertEquals(await happens('the end of the call', call), 'unreachable');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
 for (const ending of ['hello', 'unpair'] as const) {
   Deno.test(`a handler that fails after ${ending} is not heard`, async () => {
     const entered = Promise.withResolvers<void>();
