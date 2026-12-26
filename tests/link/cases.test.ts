@@ -1,5 +1,5 @@
-// The 46 fixed cases of section 13 of the Home-Facade API, with two real stores. Each states what the design
-// promises. Moved from the model of the protocol.
+// The fixed cases of section 13 of the Home-Facade API and of the model of the protocol, with two real stores. Each
+// states what the design promises. The numbers are those of the model.
 import type { Position } from '#altay/contract/ids.ts';
 import type { Role } from '#altay/store/log.ts';
 import type { Held } from './node.ts';
@@ -1295,4 +1295,48 @@ test('46 the answer to resume is lost', async (open) => {
       await settled(w);
     }
   }
+});
+
+test('62 a `resume` request arrives twice, the second after a push', async (open) => {
+  const { w, h } = await apart(open);
+  await w.replaceFacade();
+  await w.setLink(true);
+  await until(w, 'resume');
+  const again = w.network.queue.find(({ name }) => name === 'resume')!;
+  await w.calm();
+  const last = await put(w, h, 'x');
+  await w.calm();
+  const { processed } = w.facade.cuts;
+  const n = w.network.fullExchanges;
+  w.network.queue.push(again);
+  await w.calm();
+  check(w.facade.cuts.processed === processed, 'the Facade went back', w);
+  await w.setLink(false);
+  await w.setLink(true);
+  await w.calm();
+  check(w.network.fullExchanges === n, 'a needless full exchange', w);
+  bothShow(w, 'x', last);
+  await settled(w);
+});
+
+test('63 a new Facade, then a phone crossing with the link down', async (open) => {
+  const { w, h, f } = await apart(open);
+  await put(w, f, 'x');
+  await w.setLink(true);
+  await w.calm();
+  await w.replaceFacade();
+  await w.calm();
+  await w.sync(h, P);
+  await w.calm();
+  await w.setLink(false);
+  // The Facade notices it by the silence after its last long poll.
+  for (const ms of [30_000, 35_000]) {
+    w.time.advance(ms);
+    await w.after();
+  }
+  at(w, 0, 'facade');
+  const { answers } = h;
+  await w.sync(h, P);
+  check(h.answers === answers + 1, 'the Facade answers 503', w);
+  await settled(w);
 });

@@ -1,5 +1,5 @@
 // What Home sends in a full exchange, and how a Facade takes it. See the Home-Facade API, 8.5 steps 4 and 5.
-import type { Cut, Id, Mark, Position, Run } from '#altay/contract/ids.ts';
+import type { Id, Mark, Position, Run } from '#altay/contract/ids.ts';
 import type { OtherEntry } from '#altay/contract/revision.ts';
 import type { MergePage } from '#altay/net/link-calls.ts';
 import { type Database, rows } from '../database.ts';
@@ -85,7 +85,7 @@ export function* mergePages(
 export async function prepareResume(
   store: Store,
   db: Database,
-  home: Cut,
+  home: Position,
   table: readonly Run[],
 ): Promise<() => boolean> {
   const marks = new Map<Position, Mark>();

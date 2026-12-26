@@ -14,7 +14,7 @@ import type { CatchUp } from '../catch-up.ts';
 import { type Database, rows, run } from '../database.ts';
 import { Draft } from '../draft.ts';
 import { prepareImport } from '../import.ts';
-import { contains, readNode, type Role } from '../log.ts';
+import { contains, hasProcessed, readNode, type Role } from '../log.ts';
 import { prepareRefused } from '../refuse.ts';
 import type { Store } from '../store.ts';
 import { applyEntries, dropCollection, reject } from './apply.ts';
@@ -292,10 +292,21 @@ export class LinkStore {
     this.#merging = null;
   }
 
-  /** Facade, step 5: everything put aside takes effect at once. */
-  async resume(home: Cut, runs: readonly Run[], guard: Guard): Promise<void> {
+  /**
+   * Facade, step 5: everything put aside takes effect at once. `merged` is new in every exchange, so a request that
+   * names one that is processed arrives again. It changes nothing, and must not set `processed` back.
+   */
+  async resume(
+    home: Position,
+    runs: readonly Run[],
+    guard: Guard,
+  ): Promise<void> {
     const store = this.#store;
     const newView = await store.write(async (db) => {
+      if (hasProcessed(db, home)) {
+        guard();
+        return false;
+      }
       const apply = await prepareResume(store, db, home, runs);
       return store.commit(() => {
         guard();
