@@ -65,7 +65,7 @@ export function event(uid: string | null, text = ''): NewItem {
   const line = uid === null ? '' : `UID:${uid}\n`;
   return {
     contentType: 'text/calendar; charset=utf-8',
-    body: `BEGIN:X\n${line}SUMMARY:${text}\nEND:X\n`,
+    body: `BEGIN:VEVENT\n${line}SUMMARY:${text}\nEND:VEVENT\n`,
   };
 }
 

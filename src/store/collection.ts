@@ -12,6 +12,7 @@ import {
   type Collection,
   type Condition,
   type Item,
+  type Keeping,
   type Listed,
   type Listing,
   MAX_ITEM_BYTES,
@@ -26,6 +27,7 @@ import {
   changeProps,
   etagOf,
   isSealable,
+  type ItemContent,
   putItem,
   removeItem,
 } from './edit.ts';
@@ -36,6 +38,7 @@ import {
   type Open,
   openContent,
 } from './place.ts';
+import { keepRefused } from './refuse.ts';
 import { objectRow, visibleRev } from './revisions.ts';
 import type { Store } from './store.ts';
 import {
@@ -136,7 +139,22 @@ class StoredCollection implements Collection {
 
   async put(name: string, item: NewItem, when: Condition): Promise<Result> {
     if (this.access !== 'write') return { kind: 'read-only' };
-    const { contentType, body } = item;
+    const content = this.#read(name, item);
+    if ('kind' in content) return content;
+    const at = { path: this.path, name };
+    return await putItem(this.#store, this.#device, at, content, when);
+  }
+
+  async keepRefused(name: string, item: NewItem): Promise<Keeping> {
+    if (this.access !== 'write') return { kind: 'not-kept' };
+    const content = this.#read(name, item);
+    if ('kind' in content) return { kind: 'not-kept' };
+    const at = { path: this.path, name };
+    return await keepRefused(this.#store, this.#device, at, content);
+  }
+
+  /** What an app sent, or why it cannot be stored. */
+  #read(name: string, { contentType, body }: NewItem): ItemContent | Result {
     if (!isItemName(name) || !body.isWellFormed()) {
       return { kind: 'invalid-data' };
     }
@@ -149,11 +167,9 @@ class StoredCollection implements Collection {
     }
     const content = { contentType, uid: found.uid, body };
     // The size is checked later, so an empty body is enough here.
-    if (!isSealable({ kind: 'item', name, ...content, body: '' })) {
-      return { kind: 'invalid-data' };
-    }
-    const at = { path: this.path, name };
-    return await putItem(this.#store, this.#device, at, content, when);
+    return isSealable({ kind: 'item', name, ...content, body: '' })
+      ? content
+      : { kind: 'invalid-data' };
   }
 
   async remove(name: string, when: Condition): Promise<Result> {
