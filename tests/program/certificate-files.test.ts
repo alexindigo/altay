@@ -1,0 +1,62 @@
+import { assertEquals, assertThrows } from '@std/assert';
+import {
+  CertificateFiles,
+  type CertificatePaths,
+} from '#altay/program/certificate-files.ts';
+import { createLog } from '#altay/program/log.ts';
+import { StartError } from '#altay/program/start-error.ts';
+import { authority, pair } from './setup.ts';
+
+function withFiles(
+  work: (paths: CertificatePaths, lines: string[]) => void,
+): void {
+  const dir = Deno.makeTempDirSync();
+  const paths = { certificate: `${dir}/chain.pem`, key: `${dir}/key.pem` };
+  Deno.writeTextFileSync(paths.certificate, pair.cert);
+  Deno.writeTextFileSync(paths.key, pair.key);
+  try {
+    work(paths, []);
+  } finally {
+    Deno.removeSync(dir, { recursive: true });
+  }
+}
+
+const events = (lines: string[]) => lines.map((line) => line.split(' ')[2]);
+
+Deno.test('a renewed certificate is used once both files are there', async () => {
+  const next = await authority.server({ ip: [127, 0, 0, 1] });
+  withFiles((paths, lines) => {
+    const log = createLog('info', (line) => lines.push(line));
+    using files = new CertificateFiles(paths, log);
+    assertEquals(files.credential, pair);
+    assertEquals(files.reread(), null);
+    Deno.writeTextFileSync(paths.certificate, next.cert);
+    assertEquals(files.reread(), null);
+    assertEquals(files.credential, pair);
+    Deno.writeTextFileSync(paths.key, next.key);
+    assertEquals(files.reread(), { cert: next.cert, key: next.key });
+    assertEquals(files.credential.cert, next.cert);
+    assertEquals(events(lines), ['certificate-files-not-used']);
+  });
+});
+
+Deno.test('files that cannot be used stop the start', () => {
+  withFiles((paths, lines) => {
+    const log = createLog('info', (line) => lines.push(line));
+    const open = () => new CertificateFiles(paths, log);
+    Deno.writeTextFileSync(paths.key, pair.cert);
+    assertThrows(open, StartError, 'PEM');
+    Deno.removeSync(paths.key);
+    assertThrows(open, StartError, 'cannot be read');
+  });
+});
+
+Deno.test('an expired certificate is still served, with a warning', () => {
+  withFiles((paths, lines) => {
+    const log = createLog('info', (line) => lines.push(line));
+    const later = Date.UTC(2200, 0, 1);
+    using files = new CertificateFiles(paths, log, () => later);
+    assertEquals(files.credential, pair);
+    assertEquals(events(lines), ['certificate-expired']);
+  });
+});
