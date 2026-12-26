@@ -1,0 +1,409 @@
+# Using Altay
+
+For the person who runs Altay for a family. How to install, update and back up
+is in [INSTALL.md](INSTALL.md).
+
+Altay is not released yet. [What has been tried](#what-has-been-tried) says
+which parts of this guide were not tested on real devices.
+
+**Words:** Home is Altay on your own machine. The Facade is the optional Altay
+on a public server. The web pages call it the "public server", and what happens
+there "Away".
+
+1. [The web pages](#the-web-pages)
+2. [People](#people)
+3. [Devices](#devices)
+4. [Calendars and address books](#calendars-and-address-books)
+5. [Conflicts and edits that were not applied](#conflicts-and-edits-that-were-not-applied)
+6. [History](#history)
+7. [The public server](#the-public-server)
+8. [When something goes wrong](#when-something-goes-wrong)
+9. [Backup and restore](#backup-and-restore)
+10. [What you may notice, and why](#what-you-may-notice-and-why)
+11. [What has been tried](#what-has-been-tried)
+
+## The web pages
+
+Open `https://` and your name, such as `https://sync.example.com`, in your home
+network. The pages exist only at Home, never on the public server.
+
+They are for managing. Events, tasks and contacts are made and changed in the
+apps.
+
+**Overview** shows what needs you: conflicts, a full disk, a problem with the
+certificate or the public server, a removal that is not finished. Altay sends no
+messages, so look there now and then.
+
+The menu under your name has **Public server** and **Settings**.
+
+## People
+
+The first person is the admin. There is only one admin, and this cannot be
+handed over.
+
+Under **People**, add the others. Everybody starts with a calendar and an
+address book that only they can see.
+
+- The **username** cannot be changed later. It cannot have spaces or `@`, `:`
+  and `/`.
+- A **web password** is optional. With it, a member can sign in and see their
+  own devices and calendars, and change that password. They cannot change
+  anything else there. Apps never use the web password.
+- If a member forgets the web password, set a new one on the page of that
+  person.
+- **If the admin forgets theirs, there is no way to reset it.** Keep it in a
+  safe place.
+
+After 10 wrong web passwords for one username, signing in with that name is
+paused for 15 minutes.
+
+**Removing a person** also removes their devices and everything they own. For
+each calendar or address book that others use too, the page asks whether
+somebody else gets it. What you do not give away is removed for everybody.
+
+## Devices
+
+Every phone and computer gets its own password. So you can remove one without
+touching the others, and you see when each was last at home.
+
+Under **Devices**, choose **Add a device**, then the person and the app. The
+password is shown only once, and nobody has to remember it. If it is lost,
+remove the device and add it again. Capital letters, spaces and hyphens in it do
+not matter.
+
+A device can be added only when Altay has a name and a valid certificate.
+
+A device sees everything that its person can see. If you share a calendar later,
+it appears on all their devices.
+
+### iPhone
+
+The profile sets up calendars and contacts together:
+
+1. On the iPhone, open the pages in Safari and sign in as admin.
+2. Add the device there, and choose **Get iPhone profile**. Allow the download.
+3. Open **Settings**, then **Profile Downloaded**, and install it.
+4. Sign out of the pages again if it is not your phone.
+
+The profile has the password in it. Altay forgets it after some minutes; do not
+keep a copy.
+
+By hand: in **Settings**, **Apps**, **Calendar**, open the accounts, add an
+account of the type **CalDAV**, and enter the server, the username and the
+device password. Do the same under **Contacts** with the type **CardDAV**. For
+the server the name alone is enough, such as `sync.example.com`.
+
+If **Reminders** is switched on for the account and there is no task list, the
+iPhone makes one. It is then under **Calendars** as "Reminders".
+
+### Mac
+
+Open the pages on the Mac, add the device, download the profile and open it.
+Then search for **Device Management** in **System Settings** and install it
+there.
+
+Users of other servers report that the Contacts app of the Mac shows only one
+address book of an account. An iPhone shows all of them.
+
+### Android with DAVx5
+
+1. In [DAVx5](https://www.davx5.com), add an account with **Login with URL and
+   user name**.
+2. Enter the address, the username and the password from the page.
+3. Select the calendars and address books.
+
+DAVx5 normally syncs only events from the last 90 days on, and that is a setting
+in DAVx5. Older events are still in Altay.
+
+### Thunderbird
+
+1. In the calendar, choose **New Calendar**, then **On the Network**. Enter the
+   username and the address, and then the password.
+2. In the address book, add a **CardDAV** address book with the same details.
+
+Thunderbird saves a contact without checking whether somebody else has changed
+it. The last one who saves wins. The version before is in the history.
+
+### Other apps
+
+Add the device as **Thunderbird** and give it a name of your own. The choice
+only decides which steps the page shows. Then enter the address, the username
+and the device password in the app.
+
+- **GNOME** (Calendar, Contacts, Evolution): the name of the server is enough.
+- **KDE** (Merkuro, KOrganizer, KAddressBook): enter the address with `/dav/` at
+  the end, such as `https://sync.example.com/dav/`. From the code of KDE PIM
+  26.12 it looks as if a calendar can stop updating after a restart of Altay,
+  until the account is added again. We have not tried it.
+
+## Calendars and address books
+
+A calendar has either events or tasks, because some apps cannot show both
+together. For tasks, make a calendar of its own.
+
+Everything has one owner. Under **Calendars**, **Manage**, the admin shares it
+with others, to **view** or to **view and change**. This is for all devices of
+that person, after their next refresh.
+
+The name and the color are the same for everybody. Whoever may change a calendar
+may also change these.
+
+### Somebody deletes a shared calendar
+
+| # | Who deletes it in an app   | What happens                                                                                                      |
+| - | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 1 | Somebody it is shared with | It disappears from all devices of this person. Nobody else loses anything. The admin can share it with them again |
+| 2 | The owner                  | **It is removed for everybody**, as with **Remove calendar** in the pages                                         |
+| 3 | Anybody, away from home    | Altay refuses it. Calendars can only be made and removed at home. How each app shows the refusal was not tried    |
+
+A calendar that was removed for everybody does not come back, also not when you
+make one with the same name. Its history can still be read, but nothing can be
+restored into it. The only way back is a [backup](#backup-and-restore). With a
+public server that needs an extra step, which is described there.
+
+## Conflicts and edits that were not applied
+
+Both are under **Conflicts**. You never have to do anything there: the event
+stays as everybody sees it now.
+
+**A conflict** appears when an event was changed at home and away before the two
+servers could compare. The version that was saved later is shown. The other one
+is listed beside it, and you can choose it instead. If the clocks of the two
+servers are more than a minute apart, the page warns you, because then the later
+time may be wrong.
+
+**An edit that was not applied** comes from an app that had an old copy. Mara
+changes an event, and Jun changes it too, on a phone that has not refreshed yet.
+Altay refuses the change of Jun, as the standard says. Apps react in different
+ways:
+
+- An iPhone drops the change, shows the version of Mara, and says nothing.
+- DAVx5 also drops it.
+- Thunderbird asks which version to keep.
+
+Altay keeps what was refused and says whose device it came from. **Restore**
+saves it again for everybody.
+
+A choice or a restore always saves the **whole** event. Altay never combines the
+place from one version with the time from another.
+
+### How long they are kept
+
+In **Settings**, **Conflicts**, you set after how many days they are deleted. It
+is 180 days unless you change it.
+
+- **Deleted means really deleted**, also from the history. The event itself
+  stays as it is. An older backup still has the version.
+- The days count from when Home first received the conflict, not from the date
+  of the event.
+- If you make the time shorter, older ones are deleted with the next clean-up,
+  within about six hours. The page asks first.
+- A version that the public server has not received yet waits until it has.
+
+When the name or color of a calendar is changed at home and away at the same
+time, the later change wins; the other one is not listed as a conflict, and
+Altay deletes it after the same number of days.
+
+**Unreadable edits** are different. Home received something from the public
+server that it could not open or check. It put it aside and changed nothing. Ask
+the person who made the change to enter it again. This should not happen in
+normal use; if it does so often, see
+[broken into](#the-public-server-was-broken-into).
+
+## History
+
+Under **Conflicts**, below what needs attention, is everything that was changed
+or deleted, the latest first. Open an event, a task or a contact to see its
+versions and to restore one, also after it was deleted.
+
+An older version is kept for at least 180 days after it was replaced. This does
+not follow the setting for conflicts. An event that was made and never changed
+or deleted has no history, so it is not in the list.
+
+The history says when each version was saved, and at home or away. It does not
+say by whom.
+
+## The public server
+
+You need it only if phones should sync away from home. Without it, a phone keeps
+its copy while it is away, and syncs when it is back.
+
+How to start and pair it is in [INSTALL.md](INSTALL.md#6-add-a-facade). In
+short: start Altay there, copy the code from its log, and enter it in the pages
+under **Public server**. The code works once, for 15 minutes.
+
+It carries all calendars and address books. There is no setting yet to keep one
+of them at home only.
+
+### While the connection is down
+
+Both servers go on alone. Nothing is lost, and Home tries again by itself.
+
+| # | What                                                    | While it is down                                                                                        |
+| - | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 1 | Reading and changing what is there                      | Works at home and away                                                                                  |
+| 2 | Changes from the other side                             | Arrive when the connection is back                                                                      |
+| 3 | New calendars, new devices, sharing                     | Work at home at once. Away, after the connection is back                                                |
+| 4 | **Removing a device or taking access away**             | Works at home at once. **Away, the device can still connect** until the connection is back              |
+| 5 | A phone that has already seen something newer elsewhere | Its refresh waits, so that nothing goes backwards. It can still send changes. Not every app can do this |
+
+If Home is off, phones away go on with the public server. Phones at home have to
+wait, because at home the name leads to Home.
+
+## When something goes wrong
+
+### A phone is lost
+
+1. Under **Devices**, open it and choose **Remove device**. At home its password
+   stops working at once.
+2. With a public server, look whether the page says **Removal pending**. Then
+   the phone can still sync there until the connection is back.
+3. What is already on the phone stays on it. Altay cannot erase it. Use Find My
+   on an iPhone or Find Hub on Android.
+4. Look at the history for changes and deletions that nobody of you made, and
+   restore what was lost.
+
+If the phone is found, add it as a new device. A removal cannot be undone.
+
+### Somebody copied the disk of the public server
+
+This can be a stolen disk, or a snapshot at the provider. Events, contacts and
+names in it are encrypted, and the passwords of the devices are not in it. But
+it has the key of your certificate: see the limit below.
+
+### The public server was broken into
+
+Somebody who controls the running server can see what your devices sync, learn
+the passwords of these devices, and change or delete events and contacts. They
+cannot add people or devices or give access: Home does not take that from the
+public server. Assume that everything which synced there has been read.
+
+1. Turn the server off.
+2. In the pages, under **Public server**, choose **Remove server**. Changes that
+   had not reached Home are lost.
+3. Remove every device that may have synced away from home, and add it again
+   with a new password. The pages only show when a device was last at home, so
+   if you are not sure, do this for all of them.
+4. For every calendar and address book, under **Manage**, choose **Replace the
+   encryption key**. The old key then opens nothing that is saved later.
+5. Look through the conflicts and the history for changes that nobody of you
+   made.
+6. Set up a new server from nothing, and pair it.
+
+**A limit that you should know:** Altay cannot replace the key of the
+certificate yet, and cannot revoke the certificate. A new pairing uses the same
+key again. Somebody who has copied it and can also redirect the traffic of your
+phones, for example in a Wi-Fi network, could pretend to be your server and
+learn the new passwords.
+
+### The public server is lost
+
+Set up a new one and pair it, after you have removed the old one in the pages.
+Home sends everything again. Changes made away that had not reached Home are
+gone, also from the phones after their next refresh.
+
+Meanwhile Home goes on with the last certificate until it ends. After that, apps
+cannot connect at home either, until there is a new public server or a
+[certificate of your own](INSTALL.md#1-before-you-start).
+
+### The disk is full
+
+New changes are refused, and the overview says so. Deleting still works. Make
+room, and the notice goes away by itself. If the disk of the public server is
+full, make room there; nothing that waits is lost.
+
+## Backup and restore
+
+Altay does not make backups by itself. Run the
+[command](INSTALL.md#8-backup-and-restore) regularly, for example every night
+with cron or a systemd timer, and keep a copy on another machine. A backup is
+not encrypted: whoever has it can read everything.
+
+**The public server is not a backup.** Only Home has the keys. If Home is gone
+and there is no backup, a new Home cannot open what is on the public server.
+
+### What a restore brings back
+
+| # | Without a public server                           | With a public server that is still paired                                                                       |
+| - | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| 1 | Everything is as it was at the time of the backup | The public server then sends back all changes that it had received. **This includes deletions**                 |
+| 2 | Later changes are gone, also from the phones      | Only what had not reached the public server is gone. That includes edits listed as not applied after the backup |
+
+So with a public server, a normal restore repairs a broken Home, but does
+**not** bring back a calendar that somebody deleted. For that:
+
+1. Stop Altay on the public server.
+2. Restore the backup at Home and start it.
+3. In the pages, remove the public server.
+4. [End the pairing](INSTALL.md#end-the-pairing) on the public server, start it,
+   and pair it again.
+
+Everything is then as it was in the backup. **All later changes of the whole
+family are lost.** For a single event, use the history instead.
+
+### What Altay asks afterwards
+
+Everybody has to sign in to the pages again. The overview shows **Home was
+restored**, with a page to check:
+
+| # | What to look at                  | Why                                                                                                                                                                  |
+| - | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | Every device                     | One that you removed after the backup can be back, if the public server had not heard of it. Remove it again                                                         |
+| 2 | Devices to add again             | They were added after the backup. Home does not know their passwords or names, only how many the public server had. Without a public server the page cannot tell you |
+| 3 | Differences in access            | When the backup and the public server disagree about who may use a calendar, Altay takes the lower access and lists it. You can give it again with one button        |
+| 4 | A calendar that cannot be opened | It was made after the backup, and its key is lost. Altay stops and asks. Try a newer backup first. If you go on, its contents are lost                               |
+
+**Finish review** works when everything from the public server has arrived.
+Until then some events can be missing.
+
+After a restore from a backup that is more than 180 days old, events that were
+deleted since then can come back.
+
+## What you may notice, and why
+
+**On ordinary days**
+
+| # | You notice                                                               | Why                                                                                                                                                                                 |
+| - | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | An event that you just saved changes back                                | Somebody else had changed it before your phone refreshed. Your version is under **Conflicts**                                                                                       |
+| 2 | An event that you deleted is still there                                 | Somebody changed it at the same time on the other server. A change wins over a deletion there                                                                                       |
+| 3 | An event is gone although somebody had just changed it                   | An iPhone deletes without asking whether there is a newer version. Both versions are in the history                                                                                 |
+| 4 | An invitation appears twice for a moment                                 | Two phones accepted it, one at home and one away. Then one is left, and the other is listed as a conflict                                                                           |
+| 5 | You changed and moved an event in one go, and only the move is there     | Somebody else had changed the event, and your phone had not seen that. Your change is under **Conflicts**. This can also happen once on a phone that has just come home             |
+| 6 | You moved an event on an iPhone, and a change by somebody else is undone | The iPhone writes its own older copy after a move. Altay usually notices, but not if the change came before its last restart or from the other server. The change is in the history |
+| 7 | After a restart or an update, every app looks through all calendars once | Altay no longer knows what each app had seen. Unchanged events are not downloaded again                                                                                             |
+
+**While the connection between Home and the public server is down**
+
+| #  | You notice                                             | Why                                                                                                                                    |
+| -- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 8  | You saved an event at home, left, and it disappears    | The phone had not refreshed before you left, and the public server does not know the event yet. It comes back when the connection does |
+| 9  | A calendar does not refresh                            | The phone has seen something newer on the other server. Altay lets it wait instead of showing it an older state                        |
+| 10 | On Android, events disappear and come back             | With its normal settings DAVx5 does not tell Altay what it has already seen, so Altay cannot let it wait                               |
+| 11 | A new calendar is missing away from home               | The public server does not know it yet                                                                                                 |
+| 12 | An event changes once more when the connection is back | It was changed on both sides, and the later change is shown everywhere now                                                             |
+
+**After a restore, a new public server, or a removed calendar**
+
+| #  | You notice                                        | Why                                                                                              |
+| -- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 13 | Events are missing for a short time               | They are still on their way back from the public server                                          |
+| 14 | A change is gone after a restore                  | It was made after the backup and had not reached the public server                               |
+| 15 | A change is gone after the public server was lost | It was made away and had not reached Home                                                        |
+| 16 | A change to a removed calendar is not shown       | It arrived after the removal. Home keeps it, but nothing can be restored into a removed calendar |
+
+## What has been tried
+
+Nothing has been tried on a real phone or with a real family yet.
+
+| # | What                              | How it was tried                                                                                                                                                                                                                                                        |
+| - | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | iPhone                            | Calendar, Contacts and Reminders of iOS 27.2 in the simulator of Apple, with accounts that were entered by hand. The simulator leaves out the switch for calendars, so a script set it. Also changing between Home and the public server, and an interrupted connection |
+| 2 | The profile for iPhone            | Safari in the simulator loads it, and it appears in Settings. The simulator makes no accounts from a profile, so **whether it sets up the accounts is not known**                                                                                                       |
+| 3 | Mac                               | Only with requests that were recorded from Apple apps and published by others, some of them years old. The profile was not tried on a Mac                                                                                                                               |
+| 4 | DAVx5, Thunderbird, GNOME and KDE | Only with requests as the source code of these apps makes them. The apps themselves were not started. What this guide says about their behavior is also from their code                                                                                                 |
+| 5 | Home and public server together   | As two programs on one machine, with interruptions, a restore and a new pairing. Not yet on a rented server and over the internet                                                                                                                                       |
+| 6 | The certificate                   | With a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                |
+
+If you try one of these, a report in the
+[issues](https://github.com/alexindigo/altay/issues) helps, also when it works.
