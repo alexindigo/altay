@@ -1,4 +1,4 @@
-// The 46 fixed cases of section 13 of version 1, one test each, and 47 to 63 for
+// The 46 fixed cases of section 13 of version 1, one test each, and 47 to 72 for
 // later changes: cleared conflicts (7.5), refused edits, 8.5. Each test states what
 // the design promises, so a red test is a mistake in the design.
 
@@ -1200,12 +1200,26 @@ function heldRevs(w: World, role: Role, name: string): Position[] {
   return w.node(role).revisions(id, name).map((r) => r.rev);
 }
 
-function isGone(w: World, name: string, ...revs: Position[]): void {
+/** It is deleted, and nothing that it had replaced is a conflict now. */
+function isGone(w: World, name: string, rev: Position): void {
   for (const role of ['home', 'facade'] as Role[]) {
-    const left = heldRevs(w, role, name).filter((r) => revs.includes(r));
-    check(left.length === 0, `${role} still holds ${left}`, w);
+    const held = heldRevs(w, role, name).includes(rev);
+    check(!held, `${role} still holds ${rev}`, w);
     const n = conflicts(w, role, name).length;
     check(n === 0, `${role} has ${n} conflicts`, w);
+  }
+}
+
+/** Both nodes have these in the history of that name. */
+function keeps(w: World, name: string, ...revs: Position[]): void {
+  for (const role of ['home', 'facade'] as Role[]) {
+    const held = heldRevs(w, role, name);
+    const { candidates } = w.node(role).choice(w.home.s.paths.get(P)!, name);
+    for (const rev of revs) {
+      check(held.includes(rev), `${role} has lost ${rev}`, w);
+      const shows = candidates.some((r) => r.rev === rev);
+      check(!shows, `${rev} is not history at ${role}`, w);
+    }
   }
 }
 
@@ -1241,7 +1255,8 @@ Deno.test('47 a conflict is cleared after its days, on both nodes', () => {
     w.clear(30);
     w.calm();
     bothShow(w, 'x', winner);
-    isGone(w, 'x', ...lost);
+    isGone(w, 'x', lost.at(-1)!);
+    keeps(w, 'x', lost[0]);
     check(tokens() === before, 'a sync token has changed', w);
     const lists = w.phones.map((p) => p.fullLists).join();
     syncAll(w);
@@ -1257,13 +1272,12 @@ Deno.test('48 Home without a Facade, then a new one', () => {
   w.unpair();
   w.clear(0);
   check(shown(w, 'home', 'x')?.rev === winner, 'another version', w);
-  const left = heldRevs(w, 'home', 'x').filter((r) => lost.includes(r));
-  check(left.length === 0, `Home still holds ${left}`, w);
+  check(!heldRevs(w, 'home', 'x').includes(lost[1]), 'Home still has it', w);
   w.phones[1].at = 'home';
   w.replaceFacade();
   w.setLink(true);
   w.calm();
-  isGone(w, 'x', ...lost);
+  isGone(w, 'x', lost.at(-1)!);
   settled(w);
 });
 
@@ -1284,7 +1298,7 @@ Deno.test('49 cleared during an outage', () => {
   w.calm();
   check(winner !== later, 'no later edit', w);
   bothShow(w, 'x', later);
-  isGone(w, 'x', ...lost);
+  isGone(w, 'x', lost.at(-1)!);
   settled(w);
 });
 
@@ -1420,8 +1434,8 @@ Deno.test('55 Home restored from before the clearing', () => {
       w.setLink(true);
       w.calm();
       bothShow(w, 'x', last);
-      w.cleanUp('home'); // the first one was not shared again until now
-      isGone(w, 'x', first, lost);
+      isGone(w, 'x', lost);
+      keeps(w, 'x', first);
       settled(w);
     }
   }
@@ -1443,7 +1457,7 @@ Deno.test('56 restored, and the clearing had not reached the Facade', () => {
   }
   w.clear(0);
   w.calm();
-  isGone(w, 'x', ...lost);
+  isGone(w, 'x', lost.at(-1)!);
   settled(w);
 });
 
@@ -1470,7 +1484,7 @@ Deno.test('57 a full exchange that stops at each step, with a clearing', () => {
         w.clear(0);
         w.calm();
         bothShow(w, 'x', winner);
-        isGone(w, 'x', ...lost);
+        isGone(w, 'x', lost.at(-1)!);
         settled(w);
       }
     }
@@ -1489,14 +1503,18 @@ Deno.test('58 more than 100 edits in a row lose and are cleared', () => {
     w.clear(0);
     w.calm();
     bothShow(w, 'x', winner);
-    isGone(w, 'x', ...lost);
+    isGone(w, 'x', lost.at(-1)!);
     for (const days of [100, 100]) {
       w.jump(days);
       w.cleanUp('home');
       w.cleanUp('facade');
       w.calm();
       bothShow(w, 'x', winner);
-      isGone(w, 'x', ...lost);
+      isGone(w, 'x', lost.at(-1)!);
+    }
+    for (const role of ['home', 'facade'] as Role[]) {
+      const left = heldRevs(w, role, 'x').filter((r) => lost.includes(r));
+      check(left.length === 0, `${role} still holds ${left}`, w);
     }
     settled(w);
   }
@@ -1517,7 +1535,7 @@ Deno.test('59 a cleared version under an edit that is rejected', () => {
   w.setLink(true);
   w.calm();
   bothShow(w, 'x', winner);
-  isGone(w, 'x', ...lost);
+  isGone(w, 'x', lost.at(-1)!);
   settled(w);
 });
 
@@ -1560,7 +1578,7 @@ Deno.test('61 false marks in a full exchange without a rollback', () => {
   check(w.counts.has('true mark sent with a false list'), 'none known', w);
   bothShow(w, 'x', winner);
   bothShow(w, 'y', other);
-  isGone(w, 'x', ...lost);
+  isGone(w, 'x', lost.at(-1)!);
   settled(w);
 });
 
@@ -1600,4 +1618,274 @@ Deno.test('63 a new Facade, then a phone crossing with the link down', () => {
   w.sync(h, P);
   check(h.answers === answers + 1, 'the Facade answers 503', w);
   settled(w);
+});
+
+// --- What a cleared version had replaced stays in the history (7.4, row 3) --
+
+/** Clean-up on both nodes, with what it asks for. */
+function cleanBoth(w: World): void {
+  for (const role of ['home', 'facade'] as Role[]) w.cleanUp(role);
+  w.calm();
+}
+
+/** Nothing of these is left at either node. */
+function nowhere(w: World, name: string, ...revs: Position[]): void {
+  for (const role of ['home', 'facade'] as Role[]) {
+    const left = heldRevs(w, role, name).filter((r) => revs.includes(r));
+    check(left.length === 0, `${role} still holds ${left}`, w);
+  }
+}
+
+const GOOD = ['b', 'c', 'd', 'e'];
+
+/**
+ * Somebody who took over the Facade forges a version of `a` over four good
+ * events, and it loses.
+ */
+function attack() {
+  const w = new World({ seed: 1, plain: true, clears: true });
+  w.trace = [];
+  const h = at(w, 0, 'home');
+  const f = at(w, 1, 'facade');
+  for (const name of ['a', ...GOOD]) put(w, h, name);
+  syncAll(w);
+  const revs = GOOD.map((name) => shown(w, 'home', name)!.rev);
+  w.forge(f, P, 0);
+  syncAll(w);
+  for (const name of GOOD) bothShow(w, name, undefined); // only in the history
+  const [forged] = conflicts(w, 'home', 'a');
+  check(forged !== undefined, 'no conflict', w);
+  return {
+    w,
+    forged,
+    keepsAll: () => GOOD.forEach((name, i) => keeps(w, name, revs[i])),
+    allGone: () => GOOD.forEach((name, i) => nowhere(w, name, revs[i])),
+  };
+}
+
+Deno.test('64 a forged version over good ones does not shorten the history', () => {
+  const { w, forged, keepsAll, allGone } = attack();
+  const id = w.home.s.paths.get(P)!;
+  w.jump(1);
+  w.clear(1);
+  w.calm();
+  isGone(w, 'a', forged);
+  for (const days of [0, 100, 78]) { // 179 in all
+    w.jump(days);
+    cleanBoth(w);
+    keepsAll();
+  }
+  // The history page can restore one.
+  const [old] = w.home.revisions(id, 'c');
+  const now = w.home.restoreRevision(old, 'other');
+  w.calm();
+  bothShow(w, 'c', now);
+  w.jump(1);
+  cleanBoth(w);
+  allGone();
+  bothShow(w, 'c', now);
+  settled(w);
+});
+
+Deno.test('65 Home is restored to before or after it cleared a version', () => {
+  for (const when of ['before', 'after']) {
+    const { w, forged, keepsAll, allGone } = attack();
+    w.jump(1);
+    if (when === 'before') w.backup();
+    w.clear(1);
+    w.calm();
+    if (when === 'after') w.backup();
+    w.jump(170);
+    w.setLink(false);
+    w.restore();
+    w.setLink(true);
+    w.calm();
+    cleanBoth(w);
+    isGone(w, 'a', forged);
+    keepsAll();
+    // The restored Home still knows that it has had the forged one since then.
+    w.jump(10);
+    cleanBoth(w);
+    allGone();
+    settled(w);
+  }
+});
+
+Deno.test('66 two cleared versions had replaced the same: the first counts', () => {
+  const { w, h, f, x } = apartClearing();
+  const y = put(w, h, 'y');
+  const first = put(w, f, 'x');
+  put(w, h, 'x');
+  w.setLink(true);
+  syncAll(w);
+  w.clear(0);
+  w.jump(50);
+  syncAll(w);
+  w.forge(f, P, 1); // of `y`, over `x` and what that had replaced
+  syncAll(w);
+  const [second] = conflicts(w, 'home', 'y');
+  w.clear(0);
+  w.calm();
+  isGone(w, 'x', first);
+  keeps(w, 'x', x);
+  isGone(w, 'y', second);
+  bothShow(w, 'y', y);
+  w.jump(129);
+  cleanBoth(w);
+  keeps(w, 'x', x);
+  w.jump(1);
+  cleanBoth(w);
+  nowhere(w, 'x', x);
+  settled(w);
+});
+
+Deno.test('67 a new Facade gets this history too', () => {
+  const { w, forged, keepsAll, allGone } = attack();
+  w.jump(1);
+  w.clear(1);
+  w.calm();
+  w.jump(100);
+  w.replaceFacade(); // everything is shared again from today
+  w.calm();
+  isGone(w, 'a', forged);
+  for (const days of [0, 100, 79]) {
+    w.jump(days);
+    w.calm();
+    cleanBoth(w);
+    keepsAll();
+  }
+  w.jump(1);
+  w.calm();
+  cleanBoth(w);
+  allGone();
+  settled(w);
+});
+
+Deno.test('68 no full list when the last one of a name goes', () => {
+  const { w, h, f } = apartClearing();
+  const lost = [put(w, f, 'two', 'same'), put(w, f, 'two')];
+  const winner = put(w, h, 'one', 'same');
+  w.setLink(true);
+  syncAll(w);
+  w.clear(0);
+  w.calm();
+  isGone(w, 'two', lost[1]);
+  keeps(w, 'two', lost[0]);
+  const lists = () => w.phones.map((p) => p.fullLists).join();
+  const before = lists();
+  w.jump(181);
+  w.calm();
+  cleanBoth(w);
+  nowhere(w, 'two', ...lost);
+  syncAll(w);
+  check(lists() === before, 'a full list', w);
+  bothShow(w, 'one', winner);
+  settled(w);
+});
+
+Deno.test('69 an old backup, after what was replaced has gone', () => {
+  const { w, h, f } = apartClearing();
+  w.setLink(true);
+  w.calm();
+  w.backup(); // 0: nothing of `z`
+  for (let i = 0; i < 20; i++) put(w, f, 'z');
+  w.calm();
+  w.backup(); // 1: the beginning of the row
+  w.setLink(false);
+  let lost = '';
+  for (let i = 0; i < 230; i++) lost = put(w, f, 'z');
+  w.restore(0);
+  const winner = put(w, h, 'z'); // it names nothing of the row
+  w.setLink(true);
+  w.calm();
+  check(conflicts(w, 'home', 'z').join() === lost, 'no conflict', w);
+  w.clear(0);
+  w.calm();
+  w.jump(181);
+  w.calm();
+  cleanBoth(w);
+  w.setLink(false);
+  w.restore(1);
+  w.setLink(true);
+  w.calm();
+  bothShow(w, 'z', winner);
+  isGone(w, 'z', lost);
+  settled(w);
+});
+
+Deno.test('70 a Facade without space shortens this history too', () => {
+  const { w, keepsAll } = attack();
+  const id = w.home.s.paths.get(P)!;
+  w.jump(1);
+  w.clear(1);
+  w.calm();
+  w.cleanUp('facade', true);
+  check(w.facade.revisions(id, 'c').length === 0, 'still at the Facade', w);
+  check(w.home.revisions(id, 'c').length === 1, 'not at Home', w);
+  w.exchange(); // Home sends them again
+  w.calm();
+  keepsAll();
+  settled(w);
+});
+
+Deno.test('71 an old deletion under an event that was replaced just now', () => {
+  const { w, h, f, x } = apartClearing();
+  // A deletion that loses at once is no conflict, and nobody sees it.
+  const now = put(w, h, 'x');
+  erase(w, f, 'x');
+  put(w, h, 'y');
+  w.setLink(true);
+  syncAll(w);
+  bothShow(w, 'x', now);
+  w.jump(181);
+  w.calm();
+  cleanBoth(w);
+  nowhere(w, 'x', x);
+  w.forge(f, P, 1); // of `y`, over `x`: now the deletion is what `x` shows
+  syncAll(w);
+  for (const days of [1, 100, 78]) {
+    w.jump(days);
+    w.calm();
+    w.clear(1);
+    w.calm();
+    cleanBoth(w);
+    keeps(w, 'x', now);
+  }
+  w.jump(1);
+  w.calm();
+  cleanBoth(w);
+  nowhere(w, 'x', now);
+  settled(w);
+});
+
+Deno.test('72 a forged version names what Home writes much later', () => {
+  const { w, h, f } = apartClearing();
+  w.setLink(true);
+  const old = put(w, h, 'y');
+  syncAll(w);
+  const { run, s } = w.home;
+  const next = Array.from({ length: 9 }, (_, i) => `${run}.${s.seq + 1 + i}`);
+  w.facade.forge(f.device, P, 'x', [], next);
+  w.calm();
+  w.clear(0);
+  w.jump(181);
+  w.calm();
+  // The edit is not shown, but the admin finds it for its 180 days, and also
+  // the version before it, which was good until now.
+  const now = w.home.restoreRevision(shown(w, 'home', 'y')!, 'other');
+  check(next.includes(now), 'another position', w);
+  w.calm();
+  for (const days of [0, 100, 79]) {
+    w.jump(days);
+    w.calm();
+    cleanBoth(w);
+    keeps(w, 'y', old, now);
+  }
+  w.jump(1);
+  w.calm();
+  cleanBoth(w);
+  nowhere(w, 'y', old, now);
+  // The forged one took `y` away from the phones, which is known.
+  const list = w.failures.map((f) => `${f.code}: ${f.detail}`).join('; ');
+  check(list === '', list, w);
 });

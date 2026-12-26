@@ -18,6 +18,7 @@ import { describe, Link, type Need } from './link.ts';
 import {
   checkCleared,
   checkClearing,
+  checkNotTooEarly,
   checkRemovedDevices,
   checkSettled,
   judgeListing,
@@ -61,6 +62,7 @@ export interface Truth {
   acked: boolean;
   atHome: boolean; // Home has had it, as far as Home itself can know
   atFacade: boolean; // the present Facade has had it
+  met: number | null; // world clock: since when both nodes have had it
   lost: string | null; // an allowed exception
   missing: number | null; // clock of the last restored backup that lacked it
   wasLost: boolean; // a restored Home lacked it, perhaps only for a while
@@ -199,6 +201,7 @@ const CLEARS: readonly [string, number][] = [
   ['clear', 10],
   ['clash', 10],
   ['exchange', 4],
+  ['forge', 4],
 ];
 export const OPS = [...OFTEN, ...RARE, ...LOSS, ...CLEARS].map(([op]) => op);
 
@@ -274,6 +277,7 @@ export class World implements Hooks {
   private pairing = 1;
   private serial = 0;
   private refusals = 0;
+  private shortening = false; // the Facade runs out of space
   private readonly forged = new Set<Position>();
   private offsets: Record<Role, number> = { home: 0, facade: 0 };
 
@@ -386,6 +390,7 @@ export class World implements Hooks {
       acked: false,
       atHome: node.role === 'home',
       atFacade: node.role === 'facade',
+      met: !this.paired ? this.clock : null,
       lost: null,
       missing: null,
       wasLost: false,
@@ -487,6 +492,7 @@ export class World implements Hooks {
   }
 
   removed(node: Node, rev: Position): void {
+    if (!this.shortening) checkNotTooEarly(this, node, rev);
     if (node.role !== 'facade') return;
     const t = this.truth.get(rev)!;
     t.cleaned = t.expired = true;
@@ -507,6 +513,7 @@ export class World implements Hooks {
       t.atHome = true;
       t.missing = null;
     }
+    t.met ??= this.clock;
     t.lost = null;
     t.cleaned = false;
   }
@@ -1032,7 +1039,8 @@ export class World implements Hooks {
     if (!this.paired) return;
     this.loseFacade();
     this.pairing++;
-    this.home.unpair();
+    this.home.unpair(); // without a peer everything counts as shared
+    for (const t of this.truth.values()) if (t.atHome) t.met ??= this.clock;
     this.link.replaceFacade(this.facade);
     this.note('Facade unpaired and gone');
   }
@@ -1168,10 +1176,30 @@ export class World implements Hooks {
     }
   }
 
+  /**
+   * Somebody who took over the Facade writes a version that claims to replace
+   * other events, at most all of that calendar, and loses at once.
+   */
+  forge(phone: Phone, path: string, index: number, most = Infinity): void {
+    if (!this.paired) return;
+    const id = this.facade.access(phone.device, path);
+    if (typeof id === 'number' || id === 'not in keyring') return;
+    const names = [...this.facade.view(id).visible.keys()].sort();
+    const [name] = names.splice(index % Math.max(1, names.length), 1);
+    if (names.length === 0) return;
+    const others = names.slice(0, most);
+    this.note(`forged at the Facade: ${path}/${name} over ${others}`);
+    if (this.facade.forge(phone.device, path, name, others)) {
+      this.count('forged version that replaces other events');
+    }
+  }
+
   cleanUp(role: Role, early = false): void {
     if (role === 'facade' && !this.paired) return;
     const node = this.node(role);
+    this.shortening = early;
     node.cleanUp(early);
+    this.shortening = false;
     this.note(`${early ? 'early ' : ''}clean-up at ${role}`);
   }
 
@@ -1340,6 +1368,9 @@ export class World implements Hooks {
         break;
       case 'clash':
         this.clash(a, b, c);
+        break;
+      case 'forge':
+        this.forge(phone, path, b, c % 3 ? Infinity : 1);
         break;
       case 'cleanup':
         this.cleanUp(a % 2 ? 'home' : 'facade');
