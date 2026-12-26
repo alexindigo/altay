@@ -8,7 +8,9 @@
   "lock": { "path": "./deno.lock", "frozen": true },
   "tasks": {
     "check": "deno fmt --check && deno lint && deno check",
-    "test": "deno test --allow-read --allow-write --allow-net --allow-env"
+    "test": "deno test --allow-read --allow-write --allow-net --allow-env",
+    "model": "deno run model/run.ts --runs 2000 --steps 80 --seed 1 --clears",
+    "model:rules": "deno test model/mutations.ts"
   },
   "imports": {
     "#altay/": "./src/",
@@ -19,7 +21,6 @@
     "@std/xml": "jsr:@std/xml@0.2.0",
     "ical.js": "npm:ical.js@2.2.1"
   },
-  "fmt": { "singleQuote": true, "exclude": ["model", "tests/fixtures"] },
-  "lint": { "exclude": ["model", "tests/fixtures"] },
-  "exclude": ["model"]
+  "fmt": { "singleQuote": true, "exclude": ["tests/fixtures"] },
+  "lint": { "exclude": ["tests/fixtures"] }
 }
