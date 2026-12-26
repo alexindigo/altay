@@ -1,7 +1,7 @@
 // With a disk that is really full. `ALTAY_SMALL_DISK` names an empty folder on a small file system, such as
 //   unshare -Urm bash -c 'mount -t tmpfs -o size=40m none DIR && ALTAY_SMALL_DISK=DIR deno task test'
 import { assert, assertEquals } from '@std/assert';
-import { ReserveFile } from '#altay/store/reserve.ts';
+import { RESERVE_BYTES, ReserveFile } from '#altay/store/reserve.ts';
 import {
   addToHome,
   event,
@@ -19,7 +19,8 @@ Deno.test({
   name: 'a disk that is really full refuses edits, not deletions or a restart',
   ignore: dir === undefined,
   fn: async () => {
-    const reserve = new ReserveFile(`${dir}/altay.sqlite-reserve`);
+    const kept = `${dir}/altay.sqlite-reserve`;
+    const reserve = new ReserveFile(kept);
     const node = new TestNode({ dir, reserve, durable: true });
     const other = `${dir}/other`;
     try {
@@ -27,6 +28,13 @@ Deno.test({
       const phone = await newPhone([entry]);
       await addToHome(node, [entry], [phone]);
       let calendar = await open(node, phone, 'work');
+      // It is full for a while, and then it is not.
+      fill(other);
+      const early = await calendar.put('early', event('early'), {});
+      assertEquals(early.kind, 'storage-full');
+      assertEquals(node.store.isFull(), true);
+      remove(other);
+      assertEquals(node.store.isFull(), false);
       let stored = 0;
       for (let i = 0; i < 1000; i++) {
         const text = 'a'.repeat(i < 300 ? 100000 : 500);
@@ -41,6 +49,7 @@ Deno.test({
         (await calendar.put('x', event('x'), {})).kind,
         'storage-full',
       );
+      assertEquals(node.store.isFull(), true);
       await node.restart();
       calendar = await open(node, phone, 'work');
       const names = Object.keys(await shownIn(calendar));
@@ -49,10 +58,11 @@ Deno.test({
         assertEquals((await calendar.remove(name, {})).kind, 'ok');
       }
       assertEquals(await shownIn(calendar), {});
-      assertEquals(
-        (await calendar.put('x', event('x'), {})).kind,
-        'storage-full',
-      );
+      // The deletions may have given so much back that there is room again, but only beside the whole reserve.
+      const last = await calendar.put('x', event('x'), {});
+      if (last.kind === 'ok') {
+        assertEquals(Deno.statSync(kept).size, RESERVE_BYTES);
+      } else assertEquals(last.kind, 'storage-full');
       remove(other);
       await requireConsistent(node);
       console.log(`${stored} items stored and deleted`);

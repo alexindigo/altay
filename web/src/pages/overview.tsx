@@ -13,7 +13,7 @@ import { Roster } from '../components/Roster.tsx';
 import { Row } from '../components/Row.tsx';
 import { Status } from '../components/Status.tsx';
 import { NoDevices, rosterOf } from './devices.tsx';
-import { failedWords, useStatus } from './server.tsx';
+import { failedTitle, failedWords, useStatus } from './server.tsx';
 import {
   type Application,
   Ready,
@@ -74,6 +74,9 @@ const text = {
   checkRemoval: 'Check removal',
   certificate: 'The certificate could not be renewed',
   server: 'Public server',
+  full: 'Home has no room left',
+  fullText:
+    'New changes from phones are refused until there is room again. Deletions still work. Make space on the home machine, and this notice goes away by itself.',
   clocks: 'The server clocks differ',
   clocksText: (difference: number) =>
     `They are ${
@@ -87,16 +90,21 @@ const text = {
   pausedLink: 'Decide',
 };
 
-type Words = { title: string; text: string; to: string; link: string };
+type Words = {
+  title: string;
+  text: string;
+  /** `null` when no page can help. */
+  action: { to: string; label: string } | null;
+};
 
 /** What each kind of attention says, and where it leads. */
 export function attentionWords(
   attention: Attention,
   formats: Application['formats'],
-  /** Without a public server. */
-  local: boolean,
 ): Words {
   switch (attention.kind) {
+    case 'home-full':
+      return { title: text.full, text: text.fullText, action: null };
     case 'conflict': {
       const difference = attention.clockDifference ?? 0;
       return {
@@ -104,8 +112,10 @@ export function attentionWords(
         text: Math.abs(difference) > 60_000
           ? text.conflictClocks(difference)
           : text.conflictText,
-        to: address('conflict', attention.item.id),
-        link: text.compare,
+        action: {
+          to: address('conflict', attention.item.id),
+          label: text.compare,
+        },
       };
     }
     case 'refused': {
@@ -117,57 +127,54 @@ export function attentionWords(
           itemTitle(item),
           device?.name ?? person?.name ?? text.someone,
         ),
-        to: address('refused', item.id),
-        link: text.viewEdit,
+        action: { to: address('refused', item.id), label: text.viewEdit },
       };
     }
     case 'unreadable':
       return {
         title: text.unreadable,
         text: text.unreadableText,
-        to: address('unreadable', attention.edit.id),
-        link: text.details,
+        action: {
+          to: address('unreadable', attention.edit.id),
+          label: text.details,
+        },
       };
     case 'removal':
       return {
         title: text.removal(attention.removal.name),
         text: text.removalText,
-        to: address('devices'),
-        link: text.checkRemoval,
+        action: { to: address('devices'), label: text.checkRemoval },
       };
     case 'certificate':
       return {
-        title: text.certificate,
-        text: failedWords(attention.certificate, formats.date, local),
-        to: address('server'),
-        link: text.server,
+        title: attention.certificate.source === 'files'
+          ? failedTitle(attention.certificate)
+          : text.certificate,
+        text: failedWords(attention.certificate, formats.date),
+        action: { to: address('server'), label: text.server },
       };
     case 'link':
       return {
         ...problemWords[attention.problem],
-        to: address('server'),
-        link: text.server,
+        action: { to: address('server'), label: text.server },
       };
     case 'clocks':
       return {
         title: text.clocks,
         text: text.clocksText(attention.clockDifference),
-        to: address('server'),
-        link: text.server,
+        action: { to: address('server'), label: text.server },
       };
     case 'recovery':
       return attention.state === 'review'
         ? {
           title: text.review,
           text: text.reviewText,
-          to: address('recovery'),
-          link: text.reviewLink,
+          action: { to: address('recovery'), label: text.reviewLink },
         }
         : {
           title: text.paused,
           text: text.pausedText,
-          to: address('recovery'),
-          link: text.pausedLink,
+          action: { to: address('recovery'), label: text.pausedLink },
         };
   }
 }
@@ -259,18 +266,16 @@ function Needs(props: { overview: Overview }) {
     >
       <For each={props.overview.attention}>
         {(attention) => {
-          const words = attentionWords(
-            attention,
-            formats,
-            props.overview.link.state === 'none',
-          );
+          const words = attentionWords(attention, formats);
           return (
             <Notice
               // Nothing has to be done about an edit that was not applied.
               tone={attention.kind === 'refused' ? 'info' : 'warn'}
               title={words.title}
               text={words.text}
-              action={<Link to={words.to}>{words.link}</Link>}
+              action={words.action && (
+                <Link to={words.action.to}>{words.action.label}</Link>
+              )}
             />
           );
         }}

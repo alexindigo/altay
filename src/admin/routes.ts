@@ -183,7 +183,13 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
     ({ home }) =>
       look(
         home,
-        (db) => viewOverview(db, serverOf(home), home.exchange.found(db)),
+        (db) =>
+          viewOverview(
+            db,
+            serverOf(home),
+            home.exchange.found(db),
+            home.store.isFull(),
+          ),
       ),
   ),
 

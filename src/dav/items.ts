@@ -1,9 +1,11 @@
 // GET, HEAD, PUT and DELETE.
 import type { CollectionType } from '#altay/contract/revision.ts';
 import {
+  type Collection,
   type Condition,
   MAX_ITEM_BYTES,
   type NewItem,
+  type Result,
 } from '#altay/contract/vault.ts';
 import type { Content } from '#altay/contract/content.ts';
 import { methodNotAllowed } from './options.ts';
@@ -55,7 +57,13 @@ export async function get(dav: Dav): Promise<Response> {
   headers.set('content-type', CONTENT_TYPE[collection.type]);
   headers.set('content-length', String(body.byteLength));
   headers.set('x-content-type-options', 'nosniff');
-  return new Response(dav.request.method === 'HEAD' ? null : body, { headers });
+  if (dav.request.method === 'HEAD') return new Response(null, { headers });
+  dav.reads.note(
+    dav.session.device,
+    { path: collection.path, name: item.name },
+    item.etag,
+  );
+  return new Response(body, { headers });
 }
 
 const MEDIA_TYPES: Record<CollectionType, string[]> = {
@@ -106,6 +114,17 @@ export function requireFitting(
   }
 }
 
+/** Many apps drop an edit that is refused with 412. The web pages of Home can still show and restore it. */
+async function keep(
+  collection: Collection,
+  name: string,
+  item: NewItem,
+): Promise<void> {
+  const kept = await collection.keepRefused(name, item);
+  if (kept.kind !== 'failed') return;
+  console.warn(`dav: a refused edit was not kept (${kept.reason})`);
+}
+
 export async function put(dav: Dav): Promise<Response> {
   const { target, request, session } = dav;
   requireOwnUser(session, target);
@@ -125,13 +144,21 @@ export async function put(dav: Dav): Promise<Response> {
     target.type,
     collection.props.components,
   );
-  const result = await collection.put(target.name, item, writeCondition(dav));
+  const place = { path: collection.path, name: target.name };
+  const result: Result =
+    !dav.ifHolds || dav.reads.refuses(session.device, place)
+      ? { kind: 'precondition-failed' }
+      : await collection.put(target.name, item, writeCondition(dav));
+  if (result.kind === 'precondition-failed' || result.kind === 'exists') {
+    await keep(collection, target.name, item);
+  }
   if (result.kind === 'not-found') throw new DavError(409);
   const { created, etag } = succeed(result, {
     ...target,
     href,
     privilege: 'write-content',
   });
+  if (etag !== null) dav.reads.wrote(session.device, place, etag);
   return new Response(null, {
     status: created ? 201 : 204,
     headers: etag === null ? {} : { etag },

@@ -63,8 +63,15 @@ export async function viewOverview(
   db: Database,
   { now, publicName, link, certificate }: Server,
   found: Found,
+  isFull: boolean,
 ): Promise<Overview> {
-  const { first, total } = await attentionOf(db, link, certificate, found);
+  const { first, total } = await attentionOf(
+    db,
+    link,
+    certificate,
+    found,
+    isFull,
+  );
   const seen = listDevices(db).filter(({ lastSeen }) => lastSeen !== null);
   const unseen = listDevices(db).filter(({ lastSeen }) => lastSeen === null);
   return {
@@ -84,8 +91,10 @@ async function attentionOf(
   link: Link,
   certificate: Certificate,
   found: Found,
+  isFull: boolean,
 ): Promise<{ first: Attention[]; total: number }> {
   const all: (() => Attention | Promise<Attention>)[] = [];
+  if (isFull) all.push(() => ({ kind: 'home-full' }));
   const recovery = recoveryState(db, found);
   if (recovery !== 'none') {
     all.push(() => ({ kind: 'recovery', state: recovery }));

@@ -215,6 +215,7 @@ Deno.test('rule 5: when it fails nothing is thrown, and the reserve stays', asyn
   let whole = true;
   const reserve: Reserve = {
     refill: () => whole,
+    hasRoom: () => whole,
     release: () => ++released > 0,
   };
   const { node, work } = await single({ reserve });

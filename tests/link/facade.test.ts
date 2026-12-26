@@ -202,6 +202,7 @@ Deno.test('a full disk takes no new records, but still learns of removals', asyn
   const reserve = {
     isWhole: true,
     refill: () => reserve.isWhole,
+    hasRoom: () => reserve.isWhole,
     release: () => false,
   };
   await withFacade(async ({ node, link, call }) => {

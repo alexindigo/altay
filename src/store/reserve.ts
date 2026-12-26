@@ -3,21 +3,19 @@
 
 export const RESERVE_BYTES = 16 * 1024 * 1024;
 const STEP = 1024 * 1024;
+/** What has to be free beside the reserve before there is room again: enough for the largest item. */
+export const ROOM_BYTES = 8 * 1024 * 1024;
 
 export interface Reserve {
   /** True when the whole reserve is there. Takes the space back if some was given up. */
   refill(): boolean;
   /** Gives some space back to the disk. False when nothing is left. */
   release(): boolean;
+  /** True when the whole reserve is there, and beside it room for ordinary writes. Asks the disk. */
+  hasRoom(): boolean;
 }
 
-/** For a store without a reserve. */
-export const NO_RESERVE: Reserve = {
-  refill: () => true,
-  release: () => false,
-};
-
-/** A file that does nothing but take up space. */
+/** A file that does nothing but take up space. With 0 bytes nothing is kept free, and it only asks for room. */
 export class ReserveFile implements Reserve {
   readonly #path: string;
   readonly #bytes: number;
@@ -30,7 +28,32 @@ export class ReserveFile implements Reserve {
   }
 
   refill(): boolean {
-    if (this.#size >= this.#bytes) return true;
+    // The process may have ended while it asked for room.
+    if (this.#size > this.#bytes) this.#shrinkTo(this.#bytes);
+    return this.#growTo(this.#bytes);
+  }
+
+  hasRoom(): boolean {
+    if (!this.refill()) return false;
+    const hasRoom = this.#growTo(this.#bytes + ROOM_BYTES);
+    this.#shrinkTo(this.#bytes);
+    return hasRoom;
+  }
+
+  release(): boolean {
+    if (this.#size === 0) return false;
+    this.#shrinkTo(Math.max(0, this.#size - STEP));
+    return true;
+  }
+
+  #shrinkTo(size: number): void {
+    if (this.#size === size) return;
+    Deno.truncateSync(this.#path, size);
+    this.#size = size;
+  }
+
+  #growTo(size: number): boolean {
+    if (this.#size >= size) return true;
     try {
       const file = Deno.openSync(this.#path, {
         append: true,
@@ -38,8 +61,8 @@ export class ReserveFile implements Reserve {
         mode: 0o600,
       });
       try {
-        while (this.#size < this.#bytes) {
-          const block = randomBlock(Math.min(STEP, this.#bytes - this.#size));
+        while (this.#size < size) {
+          const block = randomBlock(Math.min(STEP, size - this.#size));
           this.#size += file.writeSync(block);
         }
         file.syncSync();
@@ -52,14 +75,6 @@ export class ReserveFile implements Reserve {
       this.#size = sizeOf(this.#path);
       return false;
     }
-  }
-
-  release(): boolean {
-    if (this.#size === 0) return false;
-    const size = Math.max(0, this.#size - STEP);
-    Deno.truncateSync(this.#path, size);
-    this.#size = size;
-    return true;
   }
 }
 

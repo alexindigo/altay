@@ -142,6 +142,13 @@ export const screens: Screen[] = [
   screen('about', 'About Altay', '#/settings/about'),
   extra('x-restarted', 'Home was restarted, link down', '#/', 'restarted'),
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
+  extra('x-home-full', 'Home full', '#/', 'home-full'),
+  extra(
+    'x-expired-files',
+    'Certificate files have expired',
+    '#/server',
+    'expired-files',
+  ),
   extra('x-restored', 'Restore waits for a review', '#/', 'restored'),
   extra('x-many', 'Many conflicts', '#/', 'many'),
   extra(

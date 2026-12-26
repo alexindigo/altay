@@ -1,0 +1,120 @@
+// The certificate that apps get at home. Home makes the key, the Facade gets the chain for it, and both serve the
+// same (Home-Facade API, 8.6). Certificate files of the operator come first.
+import type { Certificate } from '#altay/admin/types.ts';
+import type { HomeLink } from '#altay/link/home.ts';
+import { lifetime } from '#altay/net/acme/chain.ts';
+import {
+  createPrivateKeyPem,
+  type Credential,
+} from '#altay/net/certificate.ts';
+import { homeCredential } from '#altay/net/home-certificate.ts';
+import type { PutTlsRequest, TlsStatus } from '#altay/net/link-calls.ts';
+import type {
+  HomeCertificate,
+  StoredHomeCertificate,
+} from '#altay/store/link/keep.ts';
+import { type CertificateFiles, validUntil } from './certificate-files.ts';
+
+/** When to ask again. While the Facade is getting one, somebody may be waiting for it. */
+const PAUSES: Record<TlsStatus['state'], number> = {
+  none: 5_000,
+  pending: 5_000,
+  failed: 60_000,
+  ready: 60 * 60_000,
+};
+
+export type CertificateAtHomeOptions = {
+  stored: Pick<StoredHomeCertificate, 'read' | 'write'>;
+  files: CertificateFiles | null;
+  /** The public name. Without one there is nothing to ask for. */
+  name: string;
+  now?: () => number;
+};
+
+export class CertificateAtHome {
+  readonly #options: CertificateAtHomeOptions;
+  readonly #now: () => number;
+  /** What the Facade said last. */
+  #status: TlsStatus | null = null;
+  #serve: (credential: Credential) => void = () => {};
+
+  constructor(options: CertificateAtHomeOptions) {
+    this.#options = options;
+    this.#now = options.now ?? Date.now;
+  }
+
+  /** What to serve now. */
+  get credential(): Credential | null {
+    const { files, stored } = this.#options;
+    return files?.credential ?? stored.read().served;
+  }
+
+  /** `serve` is told about every new one from now on. */
+  onChange(serve: (credential: Credential) => void): void {
+    this.#serve = serve;
+    this.#options.files?.watch(serve);
+  }
+
+  /** For the web pages. */
+  view(isPaired: boolean): Certificate {
+    const { files, stored, name } = this.#options;
+    if (files !== null) {
+      const until = validUntil(files.credential);
+      return until > this.#now()
+        ? { state: 'ready', validUntil: until, source: 'files' }
+        : { state: 'failed', source: 'files', reason: null, validUntil: null };
+    }
+    const { served } = stored.read();
+    const end = served === null ? 0 : lifetime(served.cert).to;
+    const until = end > this.#now() ? end : null;
+    if (isPaired && this.#status?.state === 'failed') {
+      const reason = this.#status.error;
+      return { state: 'failed', source: 'server', reason, validUntil: until };
+    }
+    if (until !== null) {
+      return { state: 'ready', validUntil: until, source: 'server' };
+    }
+    return { state: isPaired && name !== '' ? 'waiting' : 'none' };
+  }
+
+  /** Tells the Facade what is wanted, and takes what it has. Returns when to ask again. */
+  async ask(link: Pick<HomeLink, 'call'>): Promise<number> {
+    if (this.#options.name === '') return PAUSES.ready;
+    const wanted = await this.#wanted();
+    // Repeating it changes nothing, and after a restore the Facade may have another one.
+    await link.call('putTls', wanted);
+    const status = await link.call('getTls', {});
+    this.#status = status;
+    this.#take(status);
+    return PAUSES[status.state];
+  }
+
+  /** The Facade is gone, and what it said too. Its last chain works until it ends. */
+  forget(): void {
+    this.#status = null;
+  }
+
+  async #wanted(): Promise<PutTlsRequest> {
+    const { stored, name } = this.#options;
+    const { wanted } = stored.read();
+    if (wanted?.name === name) return wanted;
+    const key = wanted?.key ?? await createPrivateKeyPem();
+    const made: PutTlsRequest = { name, key, mode: 'production' };
+    // The key is on disk before the Facade has it.
+    stored.write({ ...stored.read(), wanted: made });
+    return made;
+  }
+
+  #take(status: TlsStatus): void {
+    const { stored, files } = this.#options;
+    const state = stored.read();
+    const found = homeCredential(status, keysOf(state));
+    if (found === null || found.cert === state.served?.cert) return;
+    stored.write({ ...state, served: found });
+    if (files === null) this.#serve(found);
+  }
+}
+
+function keysOf({ wanted, served }: HomeCertificate): string[] {
+  return [wanted, served].flatMap((one) => one === null ? [] : [one.key]);
+}

@@ -1,5 +1,6 @@
 // The web API on a real port, with a public server that tests move.
 import { assertEquals } from '@std/assert';
+import type { Reserve } from '#altay/store/reserve.ts';
 import type { Id } from '#altay/contract/ids.ts';
 import { Administration } from '#altay/admin/administration.ts';
 import { createApi } from '#altay/admin/app.ts';
@@ -176,7 +177,11 @@ export class Browser {
   }
 }
 
-export type WebOptions = { rounds?: number; name?: string | null };
+export type WebOptions = {
+  rounds?: number;
+  name?: string | null;
+  reserve?: Reserve;
+};
 
 export class Web implements AsyncDisposable {
   readonly #http: Deno.HttpServer<Deno.NetAddr>;
@@ -193,11 +198,11 @@ export class Web implements AsyncDisposable {
   }
 
   static async open(
-    { rounds = 1, name = 'sync.vale.example' }: WebOptions = {},
+    { rounds = 1, name = 'sync.vale.example', reserve }: WebOptions = {},
   ): Promise<Web> {
     // Until everything is there, nobody else can close what is open.
     await using parts = new AsyncDisposableStack();
-    const node = parts.use(new TestNode());
+    const node = parts.use(new TestNode({ reserve }));
     const server = new FakeServer(node);
     const exchange = new FakeExchange();
     const home = await Administration.open({

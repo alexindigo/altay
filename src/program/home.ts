@@ -1,0 +1,102 @@
+// The role Home: calendars and contacts over HTTPS, and the web pages.
+import metadata from '../../deno.json' with { type: 'json' };
+import { Administration } from '#altay/admin/administration.ts';
+import { createApi } from '#altay/admin/app.ts';
+import { content } from '#altay/content/content.ts';
+import { createDav } from '#altay/dav/app.ts';
+import { startCleanUp } from '#altay/link/clean-up.ts';
+import { startPublicServer } from '#altay/net/public-server.ts';
+import { StoredHomeCertificate } from '#altay/store/link/keep.ts';
+import { StoreVault } from '#altay/store/vault.ts';
+import { CertificateAtHome } from './certificate-at-home.ts';
+import { CertificateFiles } from './certificate-files.ts';
+import { LinkAtHome } from './link-at-home.ts';
+import { kindOf, type Log } from './log.ts';
+import { startPlainServer } from './plain-server.ts';
+import {
+  encrypted,
+  forBrowsers,
+  logged,
+  unencrypted,
+  withHealth,
+} from './routing.ts';
+import type { Settings } from './settings.ts';
+import { listening } from './start-error.ts';
+import { openPages } from './web-pages.ts';
+import { openStore, readable } from './store.ts';
+
+export type Running = AsyncDisposable & {
+  ports: { https: number; http: number; link?: number };
+};
+
+/** Returns when every port is open. What is closed first is what was opened last. */
+export async function startHome(
+  settings: Settings,
+  log: Log,
+): Promise<Running> {
+  await using parts = new AsyncDisposableStack();
+  const store = openStore(settings, parts);
+  const files = settings.https.certificate === ''
+    ? null
+    : parts.use(new CertificateFiles(settings.https, log));
+  const dav = await createDav({
+    vault: new StoreVault(store, content),
+    content,
+    mayCreate: true,
+  });
+  const { name, https, http } = settings;
+  const certificate = new CertificateAtHome({
+    stored: new StoredHomeCertificate(store),
+    files,
+    name,
+  });
+  if (certificate.credential === null) log.warning('no-certificate');
+  const link = parts.use(new LinkAtHome(store, certificate, log));
+  parts.adopt(
+    startCleanUp(store, {
+      report: (error) => log.error('clean-up-failed', kindOf(error)),
+    }),
+    (one) => one.close(),
+  );
+  const home = parts.adopt(
+    await Administration.open({
+      store,
+      server: link,
+      exchange: link,
+      address: name === '' ? null : { name, port: https.port },
+      version: metadata.version,
+    }),
+    (one) => one.close(),
+  );
+  const web = forBrowsers(await createApi(home), await openPages());
+  const report = (error: unknown) => log.error('request-failed', kindOf(error));
+  const apps = parts.adopt(
+    await listening('https.port', https.port, () =>
+      startPublicServer({
+        hostname: https.bind,
+        port: https.port,
+        credential: certificate.credential,
+        handler: logged(encrypted(dav, web), log),
+        report,
+      })),
+    (server) => server.close(),
+  );
+  certificate.onChange((credential) => apps.setCredential(credential));
+  const plain = parts.use(
+    await startPlainServer({
+      hostname: http.bind,
+      port: http.port,
+      handler: logged(
+        withHealth(() => readable(store), unencrypted(web), report),
+        log,
+      ),
+      report,
+    }),
+  );
+  const ports = { https: apps.port, http: plain.port };
+  await link.start();
+  // Whoever can read the log owns this machine, and may make the first admin.
+  if (home.setupCode !== null) log.always('setup', { code: home.setupCode });
+  const running = parts.move();
+  return { ports, [Symbol.asyncDispose]: () => running.disposeAsync() };
+}

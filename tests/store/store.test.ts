@@ -185,6 +185,10 @@ class SmallDisk implements Reserve {
     return this.given === 0;
   }
 
+  hasRoom(): boolean {
+    return this.refill();
+  }
+
   release(): boolean {
     if (this.steps === 0) return false;
     this.steps--;

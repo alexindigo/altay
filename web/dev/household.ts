@@ -73,6 +73,8 @@ export type Household = {
   removals: Removal[];
   link: Link;
   certificate: Certificate;
+  /** The disk of Home. */
+  isFull: boolean;
   browsers: Browser[];
   settings: Settings;
   recovery:
@@ -360,6 +362,7 @@ function everyday(): Household {
       validUntil: Date.UTC(2027, 2, 24, 12),
       source: 'server',
     },
+    isFull: false,
     browsers: [
       { id: 'mac', name: 'Safari on Mac', lastUsed: NOW, current: true },
       {
@@ -384,6 +387,13 @@ const unreadable = (): UnreadableEdit => ({
   },
   receivedAt: today(10, 33),
 });
+
+const expiredFiles: Certificate = {
+  state: 'failed',
+  source: 'files',
+  reason: null,
+  validUntil: null,
+};
 
 const localOnly = (): Partial<Household> => ({
   link: { state: 'none' },
@@ -514,6 +524,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   failed: () => ({
     certificate: {
       state: 'failed',
+      source: 'server',
       reason: null,
       validUntil: Date.UTC(2027, 0, 4, 17),
     },
@@ -521,14 +532,17 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   'no-certificate': () => ({
     certificate: {
       state: 'failed',
+      source: 'server',
       reason: `DNS problem: NXDOMAIN ${HOSTILE}`,
       validUntil: null,
     },
   }),
   'local-no-certificate': () => ({
     ...localOnly(),
-    certificate: { state: 'failed', reason: null, validUntil: null },
+    certificate: expiredFiles,
   }),
+  'expired-files': () => ({ certificate: expiredFiles }),
+  'home-full': () => ({ isFull: true }),
   'storage-full': () => ({
     link: {
       ...healthy(),

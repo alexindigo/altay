@@ -344,7 +344,9 @@ export class World implements Names {
     if (role === 'facade') {
       for (const rev of old) {
         const t = this.truth.get(rev);
-        if (t !== undefined && !now.has(rev)) t.cleaned = true;
+        if (t === undefined || now.has(rev)) continue;
+        // Each node has a clock of its own.
+        t.cleaned = this.clock - t.written >= KEEP - 2 * DAY;
       }
     }
     this.#present[role] = now;
