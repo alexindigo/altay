@@ -28,7 +28,7 @@ import {
 } from '#altay/store/access.ts';
 import type { CatchUp } from '#altay/store/catch-up.ts';
 import { choose, type Held } from '#altay/store/choose.ts';
-import { type Database, rows, run } from '#altay/store/database.ts';
+import { type Database, row, rows, run } from '#altay/store/database.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import type { Role } from '#altay/store/log.ts';
 import type { Reserve } from '#altay/store/reserve.ts';
@@ -135,6 +135,25 @@ export class TestNode {
   /** As after the process ended and started again. */
   async restart(): Promise<void> {
     await this.store.close();
+    this.store = this.#open();
+  }
+
+  /** A copy of the whole database. Returns its file, which goes with the folder. */
+  backUp(): Promise<string> {
+    const file = `${this.dir}/${newId()}.backup`;
+    return this.store.write((db) => {
+      const done = 'PRAGMA wal_checkpoint(TRUNCATE)';
+      const left = row<{ busy: number }>(db, done);
+      if (left?.busy !== 0) throw new Error('somebody still reads');
+      Deno.copyFileSync(this.path, file);
+      return Promise.resolve(file);
+    });
+  }
+
+  /** As after an admin put the backup in the place of the database. */
+  async restore(file: string): Promise<void> {
+    await this.store.close();
+    Deno.copyFileSync(file, this.path);
     this.store = this.#open();
   }
 
@@ -419,11 +438,18 @@ export async function conflictsIn(
   return conflicts.map(({ rev }) => rev).sort();
 }
 
-/** What the store keeps beside the revisions must be what the pure rules say. */
-export async function requireConsistent(node: TestNode): Promise<void> {
+/** What the store keeps beside the revisions must be what the pure rules say. For one collection, or for all. */
+export async function requireConsistent(
+  node: TestNode,
+  only?: string,
+): Promise<void> {
   await node.read((db) => {
     type Row = { object: string; shown: string | null; visible: number };
-    const ids = rows<{ id: string }>(db, 'SELECT id FROM collections');
+    const ids = rows<{ id: string }>(
+      db,
+      'SELECT id FROM collections WHERE id = coalesce(?, id)',
+      only ?? null,
+    );
     for (const { id } of ids) {
       const { shown, visible, hidden, conflicts } = choose(
         heldIn(db, id),

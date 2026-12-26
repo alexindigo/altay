@@ -1,7 +1,7 @@
 // Deleting conflicts for good: section 7.5 of the Home-Facade API.
-import { assert, assertEquals, assertRejects, assertThrows } from '@std/assert';
+import { assertEquals, assertRejects, assertThrows } from '@std/assert';
 import type { ClearedMark } from '#altay/contract/revision.ts';
-import { newId } from '#altay/crypto/ids.ts';
+import { markOf, newId } from '#altay/crypto/ids.ts';
 import { clean } from '#altay/store/clean.ts';
 import {
   allCleared,
@@ -11,10 +11,14 @@ import {
   type ClearState,
   clearState,
   prepareCleared,
-  unknownCleared,
+  takeCleared,
 } from '#altay/store/cleared.ts';
 import { rows } from '#altay/store/database.ts';
-import { importRevisions } from '#altay/store/import.ts';
+import {
+  applyImport,
+  importRevisions,
+  prepareImport,
+} from '#altay/store/import.ts';
 import { loadRevision } from '#altay/store/revisions.ts';
 import {
   conflictsIn,
@@ -51,6 +55,22 @@ const tell = async ({ store }: TestNode, marks: readonly ClearedMark[]) => {
       () => applyCleared(store, db, prepared, store.clock()),
       { urgent: true },
     ))
+  );
+};
+
+/** What Home does with the marks in `all`. Returns the false ones. */
+const takeAll = async (
+  { store }: TestNode,
+  marks: readonly ClearedMark[],
+  rolledBack: boolean,
+) => {
+  const prepared = await prepareCleared(marks);
+  return await store.write((db) =>
+    Promise.resolve(
+      store.commit(() =>
+        takeCleared(store, db, prepared, { rolledBack, now: store.clock() })
+      ),
+    )
   );
 };
 
@@ -201,9 +221,13 @@ Deno.test('a hidden one waits for the other version with its name', async () => 
   );
   assertEquals(await stateOf(home, hidden), 'other-version');
   assertEquals(await stateOf(home, under), 'ready');
+  const { token } = await listOf(here);
   // The first one makes the second possible.
   assertEquals(await clear(home), 2);
   assertEquals(await shownIn(here), before);
+  // Nothing has the name `x` any more, and still no phone has to read everything.
+  assertEquals((await listOf(here)).token, token);
+  assertEquals((await here.changes(token)).kind, 'ok');
   await tell(facade, await marksOf(home));
   assertEquals(await shownIn(there), before);
   await requireConsistent(home);
@@ -245,19 +269,17 @@ Deno.test('only Home deletes conflicts, and a removed calendar has no marks', as
   assertEquals(marks.length, 1);
   await (await login(home, phone)).removeCollection('work');
   assertEquals(await marksOf(home), []);
-  await tell(home, marks);
-  assertEquals(await marksOf(home), []);
+  for (const rolledBack of [true, false]) {
+    assertEquals(await takeAll(home, marks, rolledBack), []);
+    assertEquals(await marksOf(home), []);
+  }
 });
 
-Deno.test('a mark is checked, and Home can tell which ones it has not made', async () => {
+Deno.test('a mark is checked', async () => {
   await using both = await pair();
-  const { home, entry } = both;
   await clash(both);
-  await clear(home);
-  const [own] = await marksOf(home);
-  const other = { ...own, rev: `${newId()}.4` };
-  const unknown = await home.read((db) => unknownCleared(db, [own, other]));
-  assertEquals(unknown, [other]);
+  await clear(both.home);
+  const [own] = await marksOf(both.home);
   const wrong = [
     { ...own, rev: 'x' },
     { ...own, collection: 'x' },
@@ -266,7 +288,170 @@ Deno.test('a mark is checked, and Home can tell which ones it has not made', asy
   for (const mark of wrong) {
     await assertRejects(() => prepareCleared([mark]), TypeError);
   }
-  assert(own.collection === entry.id);
-  const from = await home.read((db) => [...allCleared(db, own.rev)]);
-  assertEquals(from, []);
+});
+
+Deno.test('Home takes marks back only after it was rolled back', async () => {
+  await using both = await pair();
+  const { home, entry } = both;
+  const { here, won } = await clash(both);
+  await clear(home);
+  const [own] = await marksOf(home);
+  const visible = await home.read((db) =>
+    rows<{ mark: string }>(
+      db,
+      "SELECT mark FROM revisions WHERE collection = ? AND place = 'held'",
+      entry.id,
+    ).map(({ mark }) => mark)
+  );
+  const unknown = { ...own, rev: `${newId()}.4`, replaces: visible };
+  const longer = { ...own, replaces: [...own.replaces, ...visible] };
+  // One that Home has never made is false. A longer list may be honest, but it has no effect.
+  assertEquals(await takeAll(home, [own, longer, unknown], false), [unknown]);
+  assertEquals(await marksOf(home), [own]);
+  assertEquals(await shownIn(here), { x: won });
+  const later = { ...unknown, replaces: own.replaces };
+  assertEquals(await takeAll(home, [own, later], true), []);
+  assertEquals((await marksOf(home)).length, 2);
+  await requireConsistent(home);
+  // Neither call can be used on the wrong node.
+  await assertRejects(() => tell(home, [own]), Error, 'Home');
+  await assertRejects(() => takeAll(both.facade, [own], true), Error, 'Home');
+});
+
+Deno.test('the marks can be read in pages, each from the last one before', async () => {
+  await using both = await pair();
+  const { home, facade, clock } = both;
+  const [here, there] = [await both.atHome(), await both.atFacade()];
+  for (const name of ['a', 'b', 'c', 'd', 'e']) {
+    await there.put(name, event(name, 'away'), {});
+    clock.tick();
+    await here.put(name, event(name, 'home'), {});
+  }
+  await exchange(both);
+  clock.tick();
+  assertEquals(await clear(home), 5);
+  const all = await marksOf(home);
+  const revs = all.map(({ rev }) => rev);
+  assertEquals(revs, revs.toSorted());
+  for (const size of [1, 2, 5, 9]) {
+    const found: ClearedMark[] = [];
+    while (true) {
+      const after = found.at(-1)?.rev;
+      const page = await home.read((
+        db,
+      ) => [...allCleared(db, after).take(size)]);
+      if (page.length === 0) break;
+      await tell(facade, page);
+      found.push(...page);
+    }
+    assertEquals(found, all);
+  }
+  assertEquals(await marksOf(facade), all);
+});
+
+Deno.test('one that arrives and is deleted at once ends older tokens', async () => {
+  await using both = await pair();
+  const { home, facade, clock } = both;
+  const [here, there] = [await both.atHome(), await both.atFacade()];
+  await there.put('x', event('v', 'stays'), {});
+  await exchange(both);
+  // A phone at the Facade writes `y` at Home, and never reads there that it is gone.
+  await here.put('y', event('u', 'lost'), {});
+  clock.tick();
+  const revisions = (await home.held()).slice(-1);
+  const [{ rev }] = revisions;
+  // As if Home had deleted it already, or one that replaced it. The Facade has nothing left that knows the name.
+  const { id } = both.entry;
+  const later = { rev: `${newId()}.1`, replaces: [await markOf(rev)] };
+  const { store } = facade;
+  for (const mark of [later, { rev, replaces: [] }]) {
+    const { token } = await listOf(there);
+    const prepared = await prepareCleared([{ collection: id, ...mark }]);
+    await store.write(async (db) => {
+      const arrivals = await prepareImport(store, db, revisions);
+      const steps = [
+        () => applyImport(store, db, arrivals, clock.now()),
+        () => applyCleared(store, db, prepared, clock.now()),
+      ];
+      // The mark first: then it is never visible, not even within the transaction.
+      if (mark === later) steps.reverse();
+      store.commit(() => steps.forEach((step) => step()));
+    });
+    assertEquals(Object.keys(await shownIn(there)), ['x']);
+    assertEquals((await there.changes(token)).kind, 'invalid-token');
+    await requireConsistent(facade);
+  }
+});
+
+Deno.test('after more than 100 edits in a row the oldest stay away too', async () => {
+  await using both = await pair();
+  const { home, facade, entry, clock } = both;
+  const [here, there] = [await both.atHome(), await both.atFacade()];
+  for (let i = 0; i < 130; i++) {
+    clock.tick();
+    etagOf(await there.put('x', event('u', `away ${i}`), {}));
+  }
+  const everything = await facade.held();
+  clock.tick();
+  const won = etagOf(await here.put('x', event('u', 'home'), {}));
+  await exchange(both);
+  clock.tick();
+  assertEquals((await conflictsIn(home, entry.id)).length, 1);
+  assertEquals(await clear(home), 1);
+  await tell(facade, await marksOf(home));
+  for (const node of [home, facade]) {
+    // One by one: together the later ones would replace the oldest.
+    for (const revision of everything) {
+      await importRevisions(node.store, [revision]);
+      assertEquals(await conflictsIn(node, entry.id), []);
+    }
+    await requireConsistent(node);
+  }
+  assertEquals(await shownIn(here), { x: won });
+  assertEquals(await shownIn(there), { x: won });
+});
+
+Deno.test('a restored Home does not bring it back, nor the event deleted since', async () => {
+  await using both = await pair();
+  const { home, facade, entry, clock } = both;
+  const { here, there, rev } = await clash(both);
+  await send(home, facade);
+  const backup = await home.backUp();
+  assertEquals(await clear(home), 1);
+  const marks = await marksOf(home);
+  await tell(facade, marks);
+  await here.remove('x', {});
+  await send(home, facade);
+  assertEquals(await shownIn(there), {});
+  await home.restore(backup);
+  clock.tick();
+  assertEquals(await conflictsIn(home, entry.id), [rev]);
+  await takeAll(home, await marksOf(facade), true);
+  await importRevisions(home.store, await facade.held());
+  assertEquals(await shownIn(await both.atHome()), {});
+  assertEquals(await conflictsIn(home, entry.id), []);
+  assertEquals(await marksOf(home), marks);
+  await requireConsistent(home);
+});
+
+Deno.test('a restored Facade learns again of what it had deleted', async () => {
+  await using both = await pair();
+  const { home, facade, entry } = both;
+  const { rev } = await clash(both);
+  await send(home, facade);
+  const backup = await facade.backUp();
+  await clear(home);
+  const marks = await marksOf(home);
+  await tell(facade, marks);
+  await facade.restore(backup);
+  assertEquals(await conflictsIn(facade, entry.id), [rev]);
+  // What Home holds says nothing about it. Only the marks do.
+  await importRevisions(facade.store, await home.held());
+  assertEquals(await conflictsIn(facade, entry.id), [rev]);
+  await tell(facade, marks);
+  assertEquals(await conflictsIn(facade, entry.id), []);
+  // Home still knows it, so it does not come back from there.
+  await importRevisions(home.store, await facade.held());
+  assertEquals(await conflictsIn(home, entry.id), []);
+  await requireConsistent(facade);
 });

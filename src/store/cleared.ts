@@ -101,10 +101,41 @@ export async function prepareCleared(
 }
 
 /**
- * Part of a transaction, on both nodes: takes over marks and deletes what they name. The caller decides which ones count:
- * on a Facade all from Home, on Home see `unknownCleared`. Any order, any number of times.
+ * Part of a transaction, Facade only: what Home says in its log or in `merge`. Takes over the marks and deletes what
+ * they name. Any order, any number of times.
  */
 export function applyCleared(
+  store: Store,
+  db: Database,
+  prepared: readonly PreparedCleared[],
+  now: number,
+): void {
+  if (store.role !== 'facade') throw new Error('Home makes the marks itself');
+  mergeCleared(store, db, prepared, now);
+}
+
+/**
+ * Part of a transaction, Home only: the marks in `all`. Only Home makes marks. So it takes nothing from them, also not
+ * for a mark that it has, unless it was rolled back itself (8.4, at the `hello` of this exchange): then it takes them
+ * all. Returns the false ones, which it has never made. The admin must be told of them.
+ */
+export function takeCleared(
+  store: Store,
+  db: Database,
+  prepared: readonly PreparedCleared[],
+  { rolledBack, now }: { rolledBack: boolean; now: number },
+): ClearedMark[] {
+  if (store.role !== 'home') throw new Error('only Home asks for `all`');
+  if (rolledBack) {
+    mergeCleared(store, db, prepared, now);
+    return [];
+  }
+  return prepared.map(({ cleared }) => cleared).filter(({ rev, collection }) =>
+    !isCleared(db, rev) && !isRemoved(db, collection)
+  );
+}
+
+function mergeCleared(
   store: Store,
   db: Database,
   prepared: readonly PreparedCleared[],
@@ -134,17 +165,6 @@ function isHeld(db: Database, collection: Id): boolean {
   return row(db, found, collection) !== undefined;
 }
 
-/**
- * Home: those that it has not made. Only Home makes marks, so if it was not rolled back, a Facade that sends one of these
- * sends something false.
- */
-export function unknownCleared(
-  db: Database,
-  marks: readonly ClearedMark[],
-): ClearedMark[] {
-  return marks.filter(({ rev }) => !isCleared(db, rev));
-}
-
 export function isCleared(db: Database, rev: Position): boolean {
   return row(db, 'SELECT 1 FROM cleared WHERE rev = ?', rev) !== undefined;
 }
@@ -165,7 +185,10 @@ export function clearedMark(db: Database, rev: Position): ClearedMark | null {
   return { collection: found.collection, rev, replaces };
 }
 
-/** Every mark, for `all` and `merge`, in the order of `rev`. */
+/**
+ * The marks for `all` and `merge`, in the order of `rev`. There is no limit to them, so they go in pages of their own:
+ * each one is read when it is asked for, and `after` is the `rev` of the last one on the page before.
+ */
 export function* allCleared(
   db: Database,
   after: Position = '',
