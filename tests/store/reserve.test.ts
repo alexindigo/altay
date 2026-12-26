@@ -1,5 +1,5 @@
-import { assert, assertEquals } from '@std/assert';
-import { NO_RESERVE, ReserveFile, ROOM_BYTES } from '#altay/store/reserve.ts';
+import { assert, assertEquals, assertThrows } from '@std/assert';
+import { ReserveFile, ROOM_BYTES } from '#altay/store/reserve.ts';
 import { withPath } from './temporary.ts';
 
 const MIB = 1024 * 1024;
@@ -45,8 +45,14 @@ Deno.test('a reserve that cannot be written says so', async () => {
   });
 });
 
-Deno.test('without a reserve there is nothing to give', () => {
-  assert(NO_RESERVE.refill());
-  assert(!NO_RESERVE.release());
-  assert(NO_RESERVE.hasRoom());
+Deno.test('without a reserve there is nothing to give, but the disk is asked for room', async () => {
+  await withPath((path) => {
+    const none = new ReserveFile(path, 0);
+    assert(none.refill());
+    assert(!none.release());
+    assertThrows(() => sizeOf(path), Deno.errors.NotFound);
+    assert(none.hasRoom());
+    assertEquals(sizeOf(path), 0);
+    assert(!new ReserveFile(`${path}-no/folder`, 0).hasRoom());
+  });
 });

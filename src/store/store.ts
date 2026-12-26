@@ -20,7 +20,8 @@ import {
   type Role,
   startRun,
 } from './log.ts';
-import { NO_RESERVE, type Reserve, ReserveFile } from './reserve.ts';
+import { safely } from './report.ts';
+import { type Reserve, ReserveFile } from './reserve.ts';
 import { MIGRATIONS } from './schema.ts';
 
 export type StoreOptions = {
@@ -72,10 +73,10 @@ export class Store {
     this.role = role;
     this.clock = clock;
     this.#path = path;
-    this.#report = options.report ?? (() => {});
-    this.#reserve = options.reserve === undefined
-      ? new ReserveFile(`${path}-reserve`)
-      : options.reserve ?? NO_RESERVE;
+    this.#report = safely(options.report);
+    const bytes = options.reserve === null ? 0 : undefined;
+    this.#reserve = options.reserve ??
+      new ReserveFile(`${path}-reserve`, bytes);
     createFile(path);
     this.#db = this.#makingRoom(() => openWriter(path));
     try {

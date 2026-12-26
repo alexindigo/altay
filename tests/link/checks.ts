@@ -29,8 +29,7 @@ const gone = (t: Truth) => t.lost !== null || t.invalid;
  */
 function expiredAroundRestore(w: World, t: Truth): boolean {
   const proves = (d: Truth) =>
-    d.kind === 'deleted' && d.missing !== null && d.cleaned &&
-    w.clock - d.written >= KEEP;
+    d.kind === 'deleted' && d.missing !== null && d.cleaned;
   if (proves(t)) return true;
   // An edit that such a deletion replaced.
   return [...w.truth.values()].some((d) => proves(d) && d.knew.has(t.rev));

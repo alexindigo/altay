@@ -15,14 +15,7 @@ export interface Reserve {
   hasRoom(): boolean;
 }
 
-/** For a store without a reserve. */
-export const NO_RESERVE: Reserve = {
-  refill: () => true,
-  release: () => false,
-  hasRoom: () => true,
-};
-
-/** A file that does nothing but take up space. */
+/** A file that does nothing but take up space. With 0 bytes nothing is kept free, and it only asks for room. */
 export class ReserveFile implements Reserve {
   readonly #path: string;
   readonly #bytes: number;
@@ -54,6 +47,7 @@ export class ReserveFile implements Reserve {
   }
 
   #shrinkTo(size: number): void {
+    if (this.#size === size) return;
     Deno.truncateSync(this.#path, size);
     this.#size = size;
   }
