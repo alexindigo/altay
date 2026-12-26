@@ -219,9 +219,10 @@ Under **Conflicts**, below what needs attention, is everything that was changed
 or deleted, the latest first. Open an event, a task or a contact to see its
 versions and to restore one, also after it was deleted.
 
-An older version is kept for at least 180 days after it was replaced. This does
-not follow the setting for conflicts. An event that was made and never changed
-or deleted has no history, so it is not in the list.
+An older version is kept for at least 180 days after it was replaced. The
+setting for conflicts does not change this, except for a version that lost a
+conflict: it goes after the days you set. An event that was made and never
+changed or deleted has no history, so it is not in the list.
 
 The history says when each version was saved, and at home or away. It does not
 say by whom.
@@ -333,10 +334,10 @@ and there is no backup, a new Home cannot open what is on the public server.
 
 ### What a restore brings back
 
-| # | Without a public server                           | With a public server that is still paired                                                                       |
-| - | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| 1 | Everything is as it was at the time of the backup | The public server then sends back all changes that it had received. **This includes deletions**                 |
-| 2 | Later changes are gone, also from the phones      | Only what had not reached the public server is gone. That includes edits listed as not applied after the backup |
+| # | Without a public server                           | With a public server that is still paired                                                                                                                                                        |
+| - | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1 | Everything is as it was at the time of the backup | The public server then sends back all changes that it had received. **This includes deletions**                                                                                                  |
+| 2 | Later changes are gone, also from the phones      | Only what had not reached the public server is gone. That includes edits listed as not applied after the backup. One exception: a new calendar that no device in the backup could use, see below |
 
 So with a public server, a normal restore repairs a broken Home, but does
 **not** bring back a calendar that somebody deleted. For that:
@@ -357,12 +358,12 @@ family are lost.** For a single event, use the history instead.
 Everybody has to sign in to the pages again. The overview shows **Home was
 restored**, with a page to check:
 
-| # | What to look at                  | Why                                                                                                                                                                  |
-| - | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | Every device                     | One that you removed after the backup can be back, if the public server had not heard of it. Remove it again                                                         |
-| 2 | Devices to add again             | They were added after the backup. Home does not know their passwords or names, only how many the public server had. Without a public server the page cannot tell you |
-| 3 | Differences in access            | When the backup and the public server disagree about who may use a calendar, Altay takes the lower access and lists it. You can give it again with one button        |
-| 4 | A calendar that cannot be opened | It was made after the backup, and its key is lost. Altay stops and asks. Try a newer backup first. If you go on, its contents are lost                               |
+| # | What to look at                  | Why                                                                                                                                                                             |
+| - | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | Every device                     | One that you removed after the backup can be back, if the public server had not heard of it. Remove it again                                                                    |
+| 2 | Devices to add again             | They were added after the backup. Home does not know their passwords or names, only how many the public server had. Without a public server the page cannot tell you            |
+| 3 | Differences in access            | When the backup and the public server disagree about who may use a calendar, Altay takes the lower access and lists it. You can give it again with one button                   |
+| 4 | A calendar that cannot be opened | It was made after the backup, and no device in the backup could use it, so its key is lost. Altay stops and asks. Try a newer backup first. If you go on, its contents are lost |
 
 **Finish review** works when everything from the public server has arrived.
 Until then some events can be missing.

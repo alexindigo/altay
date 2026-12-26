@@ -52,7 +52,7 @@ sides, the later change is shown, and the other one is kept for you to look at.
   touching the others.
 - A ready-made profile for iPhone and Mac.
 - History: older versions of an event, a task or a contact can be restored for
-  at least 180 days.
+  at least 180 days. For the version that lost a conflict, you set the time.
 - Conflicts, and changes that an app dropped, are listed with a button to
   restore them.
 - Certificates from Let's Encrypt, when there is a Facade.
