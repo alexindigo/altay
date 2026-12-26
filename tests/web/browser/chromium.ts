@@ -1,5 +1,6 @@
 // A small driver for Chromium over its debugging protocol. No package is needed for it.
 import { assert } from '@std/assert';
+import { findBrowser } from './which.ts';
 
 type Reply = { id?: number; sessionId?: string; method?: string } & {
   result?: unknown;
@@ -28,7 +29,7 @@ async function readPort(folder: string): Promise<string> {
 
 export async function startChromium() {
   const folder = await Deno.makeTempDir({ prefix: 'altay-chromium-' });
-  const process = new Deno.Command('chromium', {
+  const process = new Deno.Command(findBrowser(), {
     args: [
       '--headless=new',
       '--remote-debugging-port=0',
