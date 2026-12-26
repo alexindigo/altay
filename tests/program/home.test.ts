@@ -5,7 +5,8 @@ import {
   assertStringIncludes,
 } from '@std/assert';
 import { StartError } from '#altay/program/start-error.ts';
-import { event, HomeFolder, ICS } from './setup.ts';
+import { Browser, type Web } from '../admin/web.ts';
+import { event, HomeFolder, ICS, NAME } from './setup.ts';
 
 Deno.test('an app saves an event over HTTPS and finds it after a restart', async () => {
   await using folder = new HomeFolder();
@@ -25,6 +26,49 @@ Deno.test('an app saves an event over HTTPS and finds it after a restart', async
     const list = await send('PROPFIND', calendar, { headers: { depth: '1' } });
     assertStringIncludes(await list.text(), path);
   });
+});
+
+Deno.test('from an empty folder to a device that syncs', async () => {
+  await using folder = new HomeFolder();
+  const code = (lines: string[]) =>
+    lines.map((line) => / setup code=(\S+)$/.exec(line)?.[1]).find(Boolean);
+  await folder.run(async (home) => {
+    // Everything that a person does in the pages, over plain HTTP in the home network.
+    const browser = new Browser(
+      { origin: `http://127.0.0.1:${home.ports.http}` } as Web,
+    );
+    assertEquals(await browser.call('GET /session'), { state: 'setup' });
+    const { person } = await browser.call('POST /setup', {
+      body: {
+        code: code(home.log)!,
+        person: { name: 'Anna', username: 'anna', password: 'a long password' },
+        calendar: { name: 'Family', color: '#2f7d6b' },
+      },
+    });
+    const { publicName, certificate } = await browser.call('GET /server');
+    assertEquals([publicName, certificate.state], [NAME, 'ready']);
+    const { password, server } = await browser.call('POST /devices', {
+      body: { person: person.id, kind: 'davx5' },
+    });
+    assertStringIncludes(server, `https://${NAME}`);
+
+    const phone = { username: 'anna', password };
+    const found = await home.send('PROPFIND', '/dav/calendars/anna/', {
+      person: phone,
+      headers: { depth: '1' },
+    });
+    const text = await found.text();
+    assertStringIncludes(text, '<d:displayname>Family</d:displayname>');
+    const path = /<d:href>(\/dav\/calendars\/anna\/[^<]+\/)</.exec(text)![1];
+    const saved = await home.send('PUT', `${path}a.ics`, {
+      person: phone,
+      headers: ICS,
+      body: event('a', 'Lunch'),
+    });
+    assertEquals(saved.status, 201);
+  });
+  const lines = await folder.run(() => Promise.resolve());
+  assertEquals(code(lines), undefined);
 });
 
 Deno.test('without the password there is no answer', async () => {

@@ -32,7 +32,8 @@ Deno.test('the level leaves out what is less important', () => {
   log.warning('b');
   log.info('c');
   log.debug('d');
-  assertEquals(lines.map((line) => line.split(' ')[2]), ['a', 'b']);
+  log.always('e');
+  assertEquals(lines.map((line) => line.split(' ')[2]), ['a', 'b', 'e']);
 });
 
 Deno.test('of an error only its kind and code are told', () => {

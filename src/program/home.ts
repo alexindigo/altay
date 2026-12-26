@@ -1,4 +1,7 @@
 // The role Home: calendars and contacts over HTTPS, and the web pages.
+import metadata from '../../deno.json' with { type: 'json' };
+import { Administration } from '#altay/admin/administration.ts';
+import { createApi } from '#altay/admin/app.ts';
 import { content } from '#altay/content/content.ts';
 import { createDav } from '#altay/dav/app.ts';
 import { startPublicServer } from '#altay/net/public-server.ts';
@@ -9,12 +12,13 @@ import { startPlainServer } from './plain-server.ts';
 import {
   encrypted,
   logged,
-  placeholder,
+  pages,
   unencrypted,
   withHealth,
 } from './routing.ts';
 import type { Settings } from './settings.ts';
 import { listening } from './start-error.ts';
+import { noExchange, withoutFacade } from './standalone.ts';
 import { openStore, readable } from './store.ts';
 
 export type Running = AsyncDisposable & {
@@ -37,32 +41,45 @@ export async function startHome(
     content,
     mayCreate: true,
   });
+  const { name, https, http } = settings;
+  const home = parts.adopt(
+    await Administration.open({
+      store,
+      server: withoutFacade(files),
+      exchange: noExchange,
+      address: name === '' ? null : { name, port: https.port },
+      version: metadata.version,
+    }),
+    (one) => one.close(),
+  );
+  const web = pages(await createApi(home));
   const report = (error: unknown) => log.error('request-failed', kindOf(error));
-  const { https, http } = settings;
   const apps = parts.adopt(
     await listening('https.port', https.port, () =>
       startPublicServer({
         hostname: https.bind,
         port: https.port,
         credential: files?.credential ?? null,
-        handler: logged(encrypted(dav, placeholder), log),
+        handler: logged(encrypted(dav, web), log),
         report,
       })),
     (server) => server.close(),
   );
   files?.watch((credential) => apps.setCredential(credential));
-  const pages = parts.use(
+  const plain = parts.use(
     await startPlainServer({
       hostname: http.bind,
       port: http.port,
       handler: logged(
-        withHealth(() => readable(store), unencrypted(placeholder), report),
+        withHealth(() => readable(store), unencrypted(web), report),
         log,
       ),
       report,
     }),
   );
-  const ports = { https: apps.port, http: pages.port };
+  const ports = { https: apps.port, http: plain.port };
+  // Whoever can read the log owns this machine, and may make the first admin.
+  if (home.setupCode !== null) log.always('setup', { code: home.setupCode });
   const running = parts.move();
   return { ports, [Symbol.asyncDispose]: () => running.disposeAsync() };
 }

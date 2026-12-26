@@ -1,4 +1,5 @@
 // Which part of Altay answers a request.
+import { type ApiHandler, isApiRequest } from '#altay/admin/app.ts';
 import { type DavHandler, isDavRequest } from '#altay/dav/app.ts';
 import type { PublicHandler } from '#altay/net/public-server.ts';
 import { HEALTH } from './health.ts';
@@ -50,8 +51,16 @@ export function withHealth(
   };
 }
 
+/** What a browser asks for: the web API and the pages. */
+export function pages(api: ApiHandler): PublicHandler {
+  return (request, info) =>
+    isApiRequest(new URL(request.url).pathname)
+      ? api(request, info)
+      : placeholder(request);
+}
+
 /** Until there are web pages. */
-export function placeholder(request: Request): Response {
+function placeholder(request: Request): Response {
   const { pathname } = new URL(request.url);
   if (request.method !== 'GET' || pathname !== '/') {
     return new Response(null, { status: 404 });

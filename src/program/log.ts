@@ -5,6 +5,8 @@ import { LOG_LEVELS, type LogLevel } from './settings.ts';
 export type Details = Record<string, string | number | boolean | null>;
 
 export interface Log {
+  /** Whatever the level is: without it, somebody could not go on. */
+  always(event: string, details?: Details): void;
   error(event: string, details?: Details): void;
   warning(event: string, details?: Details): void;
   info(event: string, details?: Details): void;
@@ -19,12 +21,12 @@ export function createLog(
   write: (line: string) => void = print,
   now: () => Date = () => new Date(),
 ): Log {
+  const line = (own: LogLevel) => (event: string, details: Details = {}) =>
+    write(formatLine(now(), own, event, details));
   const at = (own: LogLevel) =>
-    LOG_LEVELS.indexOf(own) > LOG_LEVELS.indexOf(level)
-      ? () => {}
-      : (event: string, details: Details = {}) =>
-        write(formatLine(now(), own, event, details));
+    LOG_LEVELS.indexOf(own) > LOG_LEVELS.indexOf(level) ? () => {} : line(own);
   return {
+    always: line('info'),
     error: at('error'),
     warning: at('warning'),
     info: at('info'),
