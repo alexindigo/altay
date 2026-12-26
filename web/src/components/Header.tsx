@@ -82,7 +82,7 @@ function Account(props: { person: string; children: JSX.Element }) {
     <details class='account' ref={menu}>
       <summary aria-label={`Account of ${props.person}`}>
         <Avatar name={props.person} />
-        {firstName(props.person)}
+        <span class='name'>{firstName(props.person)}</span>
         <Icon name='more' />
       </summary>
       <div

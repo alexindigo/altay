@@ -939,6 +939,19 @@ code,
   }
 }
 /* What the running pages need in addition */
+/* A long name gives way, not the tabs. The label of the menu has all of it. */
+.account .name {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (min-width: 781px) {
+  .bar > .brand,
+  .bar > nav {
+    flex: none;
+  }
+}
 .sr {
   position: absolute;
   width: 1px;
