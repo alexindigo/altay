@@ -198,7 +198,11 @@ const concert = (competes: boolean): StoredItem => ({
       recordedAt: today(10, 19),
       content: rehearsal('16:00', '17:00'),
       ...competes
-        ? { state: 'competing', deletedAt: inHalfAYear(today(10, 31)) }
+        ? {
+          state: 'competing',
+          deletedAt: inHalfAYear(today(10, 31)),
+          waitsFor: null,
+        }
         : { state: 'replaced' },
     },
     {
@@ -247,6 +251,35 @@ const deletedConcert = (): StoredItem => {
   };
 };
 
+/** Conflicts that cannot be deleted yet. In the second one 3:00 PM was filed under the name of another event. */
+function undeletable(): StoredItem[] {
+  const [shown, other, first] = concert(true).versions;
+  const wait = (
+    id: string,
+    start: string,
+    waitsFor: 'server' | 'other-version',
+  ): Version => ({
+    id,
+    state: 'competing',
+    recordedBy: 'home',
+    recordedAt: today(9, 5),
+    content: rehearsal(start, '18:00'),
+    deletedAt: null,
+    waitsFor,
+  });
+  return [
+    {
+      ...concert(true),
+      versions: [shown, wait('concert-2', '16:00', 'server'), first],
+    },
+    {
+      ...concert(true),
+      id: 'filed-twice',
+      versions: [shown, other, wait('concert-0', '15:00', 'other-version')],
+    },
+  ];
+}
+
 /** Long, odd and hostile text, as other people's apps may send it. */
 export const HOSTILE = '<img src=x onerror="document.title=\'broken\'">';
 
@@ -276,6 +309,7 @@ const oddItems = (): StoredItem[] => [
         id: 'odd-2',
         state: 'competing',
         deletedAt: inHalfAYear(NOW),
+        waitsFor: null,
         recordedBy: 'home',
         recordedAt: today(10, 20),
         content: {
@@ -290,6 +324,7 @@ const oddItems = (): StoredItem[] => [
         id: 'odd-1',
         state: 'competing',
         deletedAt: inHalfAYear(NOW),
+        waitsFor: null,
         recordedBy: 'away',
         recordedAt: today(9, 2),
         content: {
@@ -482,6 +517,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     items: [withLate(concert(true))],
     unreadable: [unreadable()],
   }),
+  undeletable: () => ({ items: undeletable() }),
   'edit-to-deleted': () => ({ items: [deletedConcert()] }),
   local: localOnly,
   first: () => ({

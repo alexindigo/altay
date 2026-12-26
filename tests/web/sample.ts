@@ -17,6 +17,7 @@ export function version(
     recordedBy: 'home',
     recordedAt: NOW,
     deletedAt: NOW,
+    waitsFor: null,
     person: null,
     device: null,
     content: {
@@ -27,7 +28,7 @@ export function version(
       details: [],
     },
     ...more,
-  };
+  } as Version & { content: ItemContent };
 }
 
 export function item(versions: Version[]): ItemView {

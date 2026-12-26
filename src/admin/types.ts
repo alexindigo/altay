@@ -472,9 +472,16 @@ export type Conflicts = {
 export type ConflictItem = ItemRef & {
   /** How many versions compete with the one that is shown, at least 1. */
   competing: number;
-  /** The earliest `deletedAt` of these. */
-  deletedAt: Timestamp;
-};
+} & Deletion; // the earliest of these. Only when all of them wait, it has no day either
+
+/**
+ * When a competing version is deleted. It has no day while something else has to happen first: the public server must
+ * have it (`server`), or another version with its name must be gone, which would appear in the apps instead
+ * (`other-version`).
+ */
+export type Deletion =
+  | { deletedAt: Timestamp; waitsFor: null }
+  | { deletedAt: null; waitsFor: 'server' | 'other-version' };
 
 /** What a list says about an edit that was not applied. The whole of it is among the versions of its item. */
 export type RefusedEdit = {
@@ -527,7 +534,7 @@ export type Version =
     /** What apps have now, or history. `content` is `null` for a deletion. */
     | { state: 'shown' | 'replaced'; content: ItemContent | null }
     /** Another edit that nobody has decided about, also one that was filed under another name. */
-    | { state: 'competing'; content: ItemContent; deletedAt: Timestamp }
+    | { state: 'competing'; content: ItemContent } & Deletion
     /**
      * An edit that was refused, because it was made on an old copy (412). It never was a version for apps, and does
      * not compete with one. It ends when its content is restored, when someone saves the same again, or with route 47.

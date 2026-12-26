@@ -36,7 +36,7 @@ function cleanOnce(store: Store, history: number): Promise<boolean> {
     const clean = () => {
       const caughtUp = readNode(db).paired ? store.catchUps.since : Infinity;
       let waiting = false;
-      if (store.role === 'home') deleteOldConflicts(db, now);
+      if (store.role === 'home') deleteOldConflicts(store, db, now);
       dropSetAside(db);
       for (const { id } of rows<{ id: Id }>(db, 'SELECT id FROM collections')) {
         sweepCleared(store, db, id);

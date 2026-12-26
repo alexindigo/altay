@@ -1,7 +1,9 @@
 import { assertEquals, assertMatch } from '@std/assert';
-import type { ItemContent, Version } from '../../src/admin/types.ts';
+import type { Deletion, ItemContent, Version } from '../../src/admin/types.ts';
 import {
   competing,
+  deletionOf,
+  deletionWords,
   differences,
   headlines,
   itemTitle,
@@ -33,6 +35,23 @@ Deno.test('the shown version and its competitors', () => {
   assertEquals(seenIds(item([five, late, old])), ['a']);
   assertEquals(competing(item([five, late])), []);
   assertEquals(shownVersion(item([old])), null);
+});
+
+Deno.test('a version is deleted on a day, or once something has happened', () => {
+  const day = { deletedAt: NOW, waitsFor: null };
+  const server = { deletedAt: null, waitsFor: 'server' } as const;
+  const other = { deletedAt: null, waitsFor: 'other-version' } as const;
+  assertEquals([day, server, other].map((one) => deletionWords(one, formats)), [
+    'Auto-delete: December 26, 2026',
+    'Deleted once the public server has it',
+    'Deleted once the other version is gone',
+  ]);
+  const inText = (one: Deletion) => deletionOf('4:00 PM', one, formats);
+  assertEquals([day, server, other].map(inText), [
+    '4:00 PM on December 26, 2026',
+    '4:00 PM once the public server has it',
+    '4:00 PM once the other version is gone',
+  ]);
 });
 
 Deno.test('a title is always there', () => {

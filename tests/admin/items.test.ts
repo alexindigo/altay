@@ -23,6 +23,13 @@ import {
   viewUnreadable,
 } from '#altay/store/admin/items.ts';
 import { changeSettings, readSettings } from '#altay/store/admin/settings.ts';
+import { clean } from '#altay/store/clean.ts';
+import {
+  allCleared,
+  applyCleared,
+  prepareCleared,
+} from '#altay/store/cleared.ts';
+import { rows } from '#altay/store/database.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import {
   DAY,
@@ -178,7 +185,7 @@ Deno.test('the day of deletion follows the setting at once', async () => {
     assert(!('deletedAt' in shown) && !('deletedAt' in old));
     assert(lost.state === 'competing');
     assertEquals(lost.deletedAt, deletedAt);
-    return (deletedAt - learned) / DAY;
+    return (deletedAt! - learned) / DAY;
   };
   clock.tick(5 * DAY);
   assertEquals(await store.read((db) => Promise.resolve(readSettings(db))), {
@@ -194,6 +201,121 @@ Deno.test('the day of deletion follows the setting at once', async () => {
     await refused(() => changeSettings(store, { conflictDays }), 'invalid');
   }
   assertEquals(await dump(both.node), before);
+});
+
+Deno.test('after its days a competing version is in no list, no history and no database', async () => {
+  await using both = await pair();
+  await clash(both);
+  const { node, away } = both;
+  const { clock, store } = node;
+  const [{ id, deletedAt }] = (await conflictsOf(both)).conflicts;
+  const [shown, lost, old] = (await view(both, id)).versions;
+  assertEquals(deletedAt, clock.time + 180 * DAY);
+  const apps = await shownIn(await both.here());
+  const has = (one: TestNode, rev: string) =>
+    one.read((db) =>
+      rows(db, 'SELECT 1 FROM revisions WHERE rev = ?', rev).length > 0
+    );
+
+  // Not before the last moment of its last day.
+  clock.time = deletedAt!;
+  await clean(store);
+  assertEquals((await conflictsOf(both)).conflicts.length, 1);
+  assert(await has(node, lost.id));
+  clock.tick(1);
+  await clean(store);
+  assertEquals((await conflictsOf(both)).conflicts, []);
+  assertEquals((await view(both, id)).versions.map((one) => one.id), [
+    shown.id,
+  ]);
+  assertEquals(await historyOf(both), []);
+  assertEquals(await has(node, lost.id), false);
+  // The first version was only the ordinary history, and has had its days as well.
+  assertEquals(await has(node, old.id), false);
+  await requireConsistent(node);
+
+  // The public server learns of it from the log.
+  const marks = await prepareCleared(
+    await node.read((db) => [...allCleared(db)]),
+  );
+  assertEquals(marks.map(({ cleared }) => cleared.rev), [lost.id]);
+  await away.store.write((db) =>
+    Promise.resolve(
+      away.store.commit(() => applyCleared(away.store, db, marks, clock.now())),
+    )
+  );
+  await clean(away.store);
+  assertEquals(await has(away, lost.id), false);
+  await requireConsistent(away);
+  for (const calendar of [await both.here(), await both.there()]) {
+    assertEquals(await shownIn(calendar), apps);
+  }
+});
+
+Deno.test('a shorter time deletes at the next clean-up, a longer one waits', async () => {
+  await using both = await pair();
+  await clash(both);
+  const { store, clock } = both.node;
+  const count = async () => {
+    await clean(store);
+    return (await conflictsOf(both)).conflicts.length;
+  };
+  clock.tick(10 * DAY + 1);
+  assertEquals(await count(), 1);
+  await changeSettings(store, { conflictDays: 11 });
+  assertEquals(await count(), 1);
+  await changeSettings(store, { conflictDays: 10 });
+  assertEquals(await count(), 0);
+});
+
+Deno.test('a version that has to wait has no day, and says for what', async () => {
+  await using both = await pair();
+  const { node } = both;
+  const { clock, store } = node;
+  await (await both.here()).put('a.ics', event('a', 'Home'), {});
+  clock.tick();
+  await (await both.there()).put('a.ics', event('a', 'Away'), {});
+  await importRevisions(store, await both.away.held());
+  const deletion = async () => {
+    const [{ id, deletedAt, waitsFor }] = (await conflictsOf(both)).conflicts;
+    const lost = (await view(both, id)).versions[1];
+    assert(lost.state === 'competing');
+    assertEquals([lost.deletedAt, lost.waitsFor], [deletedAt, waitsFor]);
+    return { deletedAt, waitsFor };
+  };
+  assertEquals(await deletion(), { deletedAt: null, waitsFor: 'server' });
+  const day = clock.time + 180 * DAY;
+  // However long that takes.
+  clock.tick(400 * DAY);
+  await clean(store);
+  assertEquals(await deletion(), { deletedAt: null, waitsFor: 'server' });
+  await both.meet();
+  assertEquals(await deletion(), { deletedAt: day, waitsFor: null });
+  await clean(store);
+  assertEquals((await conflictsOf(both)).conflicts, []);
+});
+
+Deno.test('a version under the name of another conflict waits for that one', async () => {
+  await using both = await pair();
+  const { node } = both;
+  const { clock, store } = node;
+  await (await both.there()).put('x.ics', event('other', 'Under it'), {});
+  clock.tick();
+  await (await both.here()).put('x.ics', event('u', 'Hidden'), {});
+  clock.tick();
+  await (await both.there()).put('y.ics', event('u', 'Visible'), {});
+  await both.meet();
+  const [{ id, competing, deletedAt }] = (await conflictsOf(both)).conflicts;
+  assertEquals([competing, deletedAt], [2, clock.time + 180 * DAY]);
+  const words = (await view(both, id)).versions.flatMap((one) =>
+    one.state === 'competing' ? [[one.content.title, one.waitsFor]] : []
+  );
+  assertEquals(words, [['Hidden', 'other-version'], ['Under it', null]]);
+  // Both go at once, because the first one makes the second possible.
+  clock.tick(181 * DAY);
+  await clean(store);
+  assertEquals((await conflictsOf(both)).conflicts, []);
+  assertEquals(Object.keys(await shownIn(await both.here())), ['y.ics']);
 });
 
 Deno.test('a decision about something else than what is there changes nothing', async () => {

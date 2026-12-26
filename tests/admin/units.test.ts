@@ -17,6 +17,7 @@ import {
   sessionCookie,
 } from '#altay/admin/browser.ts';
 import { nameToTry } from '#altay/admin/administration.ts';
+import { firstDeletion } from '#altay/admin/deletion.ts';
 import { LinkHistory, minutesOf } from '#altay/admin/link-minutes.ts';
 import { BusyError, Passwords, ROUNDS } from '#altay/admin/passwords.ts';
 import {
@@ -38,6 +39,15 @@ import {
   foldUsername,
   shownColor,
 } from '#altay/admin/values.ts';
+
+Deno.test('an item is listed with the first deletion among its versions', () => {
+  const day = (deletedAt: number) => ({ deletedAt, waitsFor: null });
+  const server = { deletedAt: null, waitsFor: 'server' } as const;
+  const other = { deletedAt: null, waitsFor: 'other-version' } as const;
+  assertEquals(firstDeletion([day(7), server, day(5), other]), day(5));
+  assertEquals(firstDeletion([other, server]), server);
+  assertEquals(firstDeletion([other]), other);
+});
 
 Deno.test('a password is stored as a slow hash with its rounds and salt', async () => {
   assertEquals(ROUNDS, 600_000);

@@ -1,6 +1,7 @@
 // What the admin has set in the pages.
 import { invalid } from '#altay/admin/refusal.ts';
 import { DEFAULT_CONFLICT_DAYS, type Settings } from '#altay/admin/types.ts';
+import { clearConflictsBefore } from '../cleared.ts';
 import { type Database, row, run } from '../database.ts';
 import { deleteRefusedBefore } from '../refused.ts';
 import type { Store } from '../store.ts';
@@ -37,7 +38,13 @@ export function deletedAt(since: number, { conflictDays }: Settings): number {
 }
 
 /** Part of the usual clean-up, on Home. What is deleted here is in no list and in no history. */
-export function deleteOldConflicts(db: Database, now: number): void {
+export function deleteOldConflicts(
+  store: Store,
+  db: Database,
+  now: number,
+): void {
   const { conflictDays } = readSettings(db);
-  deleteRefusedBefore(db, now - conflictDays * DAY_MS);
+  const limit = now - conflictDays * DAY_MS;
+  deleteRefusedBefore(db, limit);
+  clearConflictsBefore(store, db, limit);
 }

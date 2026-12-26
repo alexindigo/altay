@@ -1,6 +1,7 @@
 // Conflicts and history with readable content, and restoring. See the Home-Facade API, section 7.4.
 import type { Id, Position } from '#altay/contract/ids.ts';
 import type { Plain } from '#altay/contract/revision.ts';
+import { firstDeletion } from '#altay/admin/deletion.ts';
 import {
   contentOf,
   hasOtherDifferences,
@@ -10,6 +11,7 @@ import { Refusal } from '#altay/admin/refusal.ts';
 import type {
   ConflictItem,
   Conflicts,
+  Deletion,
   HistoryPage,
   ItemCollection,
   ItemRef,
@@ -25,6 +27,7 @@ import { type CollectionKeys, collectionKeys } from '#altay/crypto/keys.ts';
 import { openRevision } from '#altay/crypto/revision.ts';
 import { nameObject } from '#altay/crypto/tags.ts';
 import { rootsOf } from '../access.ts';
+import { clearState } from '../cleared.ts';
 import { type Database, row, rows, run } from '../database.ts';
 import { applyDraft, Draft } from '../draft.ts';
 import { openContent, sealingKey } from '../place.ts';
@@ -126,11 +129,13 @@ export class ItemReader {
   }
 
   async conflict(group: Group): Promise<ConflictItem> {
-    const since = group.versions.flatMap(({ since }) => since ?? []);
+    const settings = readSettings(this.#db);
+    const competing = group.versions.filter(({ since }) => since !== null)
+      .map((one) => this.#deletion(one, settings));
     return {
       ...await this.ref(group),
-      competing: since.length,
-      deletedAt: deletedAt(Math.min(...since), readSettings(this.#db)),
+      competing: competing.length,
+      ...firstDeletion(competing),
     };
   }
 
@@ -155,11 +160,20 @@ export class ItemReader {
     };
   }
 
+  #deletion({ rev, since }: Stated, settings: Settings): Deletion {
+    const state = clearState(this.#db, rev);
+    if (state === null || since === null) throw new Error('no conflict');
+    return state === 'ready'
+      ? { deletedAt: deletedAt(since, settings), waitsFor: null }
+      : { deletedAt: null, waitsFor: state };
+  }
+
   async #version(
     { collection }: Group,
-    { rev, state, kind, home, time, since }: Stated,
+    one: Stated,
     settings: Settings,
   ): Promise<WithBody> {
+    const { rev, state, kind, home, time } = one;
     const body = kind === 'item'
       ? (await this.open(collection, rev)).body
       : null;
@@ -174,7 +188,7 @@ export class ItemReader {
         ...recorded,
         state,
         content: content!,
-        deletedAt: deletedAt(since!, settings),
+        ...this.#deletion(one, settings),
       }
       : { ...recorded, state, content };
     return { version, body };

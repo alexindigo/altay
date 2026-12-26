@@ -558,6 +558,23 @@ Deno.test('tasks', async (t) => {
       await page.sees('Auto-delete: January 25, 2027');
     });
 
+    await task('a conflict without a day says what it waits for', {
+      scenario: 'undeletable',
+      hash: '#/conflicts',
+    }, async (page) => {
+      await page.sees('Deleted once the public server has it');
+      // The earliest day counts for the list. Each version has its own on its page.
+      await page.sees('Auto-delete: June 24, 2027');
+      await page.evaluate("location.hash = '#/conflicts/concert'");
+      await page.sees('delete 4:00 PM once the public server has it.');
+      await page.evaluate("location.hash = '#/history/filed-twice'");
+      await page.sees('Deleted once the other version is gone');
+      await page.evaluate("location.hash = '#/conflicts/filed-twice'");
+      await page.sees(
+        '4:00 PM on June 24, 2027 and 3:00 PM once the other version is gone.',
+      );
+    });
+
     await task('an unreadable edit is finished', {
       scenario: 'attention',
       hash: '#/unreadable/edit-1',
