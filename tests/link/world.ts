@@ -68,8 +68,10 @@ export type Refused = {
   rev: Position;
   id: Id;
   invalid: boolean;
-  /** Home has had it, so that the Facade may delete it. */
-  reachedHome: boolean;
+  /** Home had it, and the backup that was put back did not. */
+  missing: boolean;
+  /** When Home learned of it, by its own clock. `null` when it does not have it. */
+  learned: number | null;
   /** No node has it any more, and the design allows that. */
   lost: string | null;
 };
@@ -348,16 +350,13 @@ export class World implements Names {
     this.#present[role] = now;
     if (role === 'home') {
       this.#recordsMade(node);
-      const { refused, quarantined } = node.picture;
-      for (const one of this.refused.values()) {
-        if (refused.has(one.rev) || quarantined.has(one.rev)) {
-          one.reachedHome = true;
-          one.lost = null;
-        }
-      }
+      this.#followRefused(node);
     } else {
-      // Home confirmed it and was restored, but the confirmation was still on its way.
-      this.#loseRefused('restored Home', false, true);
+      // The confirmation of a Home that was restored since then can still arrive.
+      for (const one of this.refused.values()) {
+        const has = node.picture.refused.has(one.rev);
+        if (one.missing && !has) one.lost ??= 'restored Home';
+      }
       for (const sealed of node.picture.devices.values()) {
         for (const g of this.#records.get(sealed) ?? []) g.reached = true;
       }
@@ -724,28 +723,50 @@ export class World implements Names {
     const before = node.picture.refused;
     const { kind } = await found.keepRefused(name, item);
     if (kind !== 'kept' || node.struck) return;
-    for (const rev of node.picture.refused) {
+    for (const rev of node.picture.refused.keys()) {
       if (before.has(rev) || this.refused.has(rev)) continue;
       const bad = invalid && node.role === 'facade';
-      const reachedHome = node.role === 'home';
-      this.refused.set(rev, { rev, id, invalid: bad, reachedHome, lost: null });
+      const learned = node.role === 'home'
+        ? node.picture.refused.get(rev)!.learned
+        : null;
+      const one = {
+        rev,
+        id,
+        invalid: bad,
+        missing: false,
+        learned,
+        lost: null,
+      };
+      this.refused.set(rev, one);
       this.note(`    ${rev} = refused ${id}/${name}${bad ? ' invalid' : ''}`);
     }
   }
 
-  /** After a node has lost something: which refused edits are nowhere now? */
-  #loseRefused(
-    why: string,
-    facadeIsGone = false,
-    onlyConfirmed = false,
-  ): void {
-    if (this.refused.size === 0) return;
-    const { refused, quarantined } = this.home.picture;
+  /** Home deletes one 180 days after it learned of it (addendum 4), and not before. */
+  #followRefused(home: SimNode): void {
+    const { refused, quarantined } = home.picture;
     for (const one of this.refused.values()) {
-      if (onlyConfirmed && !one.reachedHome) continue;
-      const has = refused.has(one.rev) || quarantined.has(one.rev) ||
-        !facadeIsGone && this.facade.picture.refused.has(one.rev);
-      if (!has) one.lost ??= why;
+      const learned = refused.get(one.rev)?.learned ?? null;
+      if (learned !== null || quarantined.has(one.rev)) {
+        one.missing = false;
+        one.lost = null;
+      } else if (one.learned !== null && home.clock() - one.learned >= KEEP) {
+        one.lost ??= 'deleted because of its age';
+      }
+      one.learned = learned;
+    }
+  }
+
+  /** Home was put back, or the Facade is gone. */
+  #loseRefused(why: string, facadeIsGone: boolean): void {
+    const { refused, quarantined } = this.home.picture;
+    const { refused: there } = this.facade.picture;
+    for (const one of this.refused.values()) {
+      const here = refused.has(one.rev) || quarantined.has(one.rev);
+      if (!here && one.learned !== null) one.missing = true;
+      one.learned = refused.get(one.rev)?.learned ?? null;
+      if (here || (!facadeIsGone && there.has(one.rev))) continue;
+      one.lost ??= why;
     }
   }
 
