@@ -44,6 +44,7 @@ Deno.test('unlock takes only the right name and password', async () => {
   const session = await login(node, phone);
   assertEquals(session.username, USER);
   assertEquals(session.account, phone.account);
+  assertEquals(session.device, phone.record.device);
   const typed = phone.password.toUpperCase().replaceAll('-', ' ');
   assert(await node.vault.unlock(USER, typed) !== null);
   assertEquals(await node.vault.unlock('somebody', phone.password), null);

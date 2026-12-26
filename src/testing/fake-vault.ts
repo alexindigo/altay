@@ -33,7 +33,8 @@ type Shelf = {
   lagging: boolean;
 };
 type Place = { shelf: Shelf; access: Access };
-type User = { password: string; places: Map<string, Place> };
+/** `devices` has the ID of each device by its password. */
+type User = { devices: Map<string, string>; places: Map<string, Place> };
 
 export type FakeVaultOptions = {
   /** A Facade cannot create or remove collections. */
@@ -80,7 +81,13 @@ export class FakeVault implements Vault {
   }
 
   addUser(username: string, password: string): void {
-    this.#users.set(username, { password, places: new Map() });
+    this.#users.set(username, { devices: new Map(), places: new Map() });
+    this.addDevice(username, password);
+  }
+
+  /** Another device of the same person. */
+  addDevice(username: string, password: string): void {
+    this.#user(username).devices.set(password, `d${this.#nextId++}`);
   }
 
   addCollection(
@@ -137,10 +144,11 @@ export class FakeVault implements Vault {
       return Promise.reject(new Error('secret detail of the store'));
     }
     const user = this.#users.get(username);
+    const device = user?.devices.get(password);
     return Promise.resolve(
-      user !== undefined && user.password === password
-        ? this.#session(username, user)
-        : null,
+      user === undefined || device === undefined
+        ? null
+        : this.#session(username, user, device),
     );
   }
 
@@ -150,8 +158,9 @@ export class FakeVault implements Vault {
     return user;
   }
 
-  #session(username: string, user: User): Session {
+  #session(username: string, user: User, device: string): Session {
     return {
+      device,
       account: `account-${username}`,
       username,
       collections: () =>

@@ -82,6 +82,7 @@ export class StoreVault implements Vault {
 }
 
 class StoredSession implements Session {
+  readonly device: string;
   readonly account: string;
   readonly username: string;
   readonly #store: Store;
@@ -92,6 +93,7 @@ class StoredSession implements Session {
     this.#store = store;
     this.#content = content;
     this.#device = device;
+    this.device = device.id;
     this.account = device.account;
     this.username = device.username;
   }

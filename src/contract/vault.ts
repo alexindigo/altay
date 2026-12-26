@@ -15,6 +15,8 @@ export interface Vault {
 }
 
 export interface Session {
+  /** One app on one device, with a password of its own. */
+  readonly device: string;
   readonly account: string;
   readonly username: string;
   collections(): Promise<Collection[]>;
