@@ -1,0 +1,396 @@
+// Conflicts, history and restoring, with real content on two nodes.
+import { assert, assertEquals, assertRejects } from '@std/assert';
+import type { Id } from '#altay/contract/ids.ts';
+import type { Collection, NewItem } from '#altay/contract/vault.ts';
+import { Refusal } from '#altay/admin/refusal.ts';
+import type { ErrorCode, ItemView } from '#altay/admin/types.ts';
+import { newId } from '#altay/crypto/ids.ts';
+import { deviceById, storeDevice } from '#altay/store/access.ts';
+import { removeCollection } from '#altay/store/admin/collections.ts';
+import {
+  conflictGroups,
+  parseCursor,
+  parseItem,
+} from '#altay/store/admin/item-group.ts';
+import {
+  checkUnreadable,
+  historyPage,
+  isBetweenServers,
+  listConflicts,
+  listUnreadable,
+  restoreVersion,
+  viewItem,
+  viewUnreadable,
+} from '#altay/store/admin/items.ts';
+import { importRevisions } from '#altay/store/import.ts';
+import {
+  etagOf,
+  requireConsistent,
+  send,
+  shownIn,
+  TestNode,
+} from '../store/setup.ts';
+import {
+  type Family,
+  family,
+  type Gadget,
+  gadget,
+  openNamed,
+} from './family.ts';
+
+const event = (uid: string, title: string, day = 27): NewItem => ({
+  contentType: 'text/calendar; charset=utf-8',
+  body: [
+    'BEGIN:VCALENDAR',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    `DTSTART;VALUE=DATE:202612${day}`,
+    `SUMMARY:${title}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n'),
+});
+
+type Pair = Family & {
+  away: TestNode;
+  phone: Gadget;
+  here: () => Promise<Collection>;
+  there: () => Promise<Collection>;
+  /** Everything arrives on both sides. */
+  meet: () => Promise<void>;
+  [Symbol.asyncDispose]: () => Promise<void>;
+};
+
+async function pair(): Promise<Pair> {
+  const home = await family();
+  const { node, mara } = home;
+  await node.pair();
+  const away = new TestNode({ clock: node.clock, role: 'facade' });
+  await away.pair();
+  const phone = await gadget(node, mara, 'mara');
+  const record = (await node.read((db) => deviceById(db, phone.id)))!;
+  await away.store.write((db) =>
+    Promise.resolve(away.store.commit(() => storeDevice(db, record, null)))
+  );
+  await send(node, away);
+  return {
+    ...home,
+    away,
+    phone,
+    here: () => openNamed(node, phone, 'Family'),
+    there: () => openNamed(away, phone, 'Family'),
+    meet: async () => {
+      await send(node, away);
+      await send(away, node);
+    },
+    async [Symbol.asyncDispose]() {
+      await node[Symbol.asyncDispose]();
+      await away[Symbol.asyncDispose]();
+    },
+  };
+}
+
+const conflictsOf = ({ node }: { node: TestNode }) =>
+  node.store.read(listConflicts);
+const historyOf = async ({ node }: { node: TestNode }) =>
+  (await node.store.read((db) => historyPage(db, null))).items;
+const view = ({ node }: { node: TestNode }, id: string) =>
+  node.store.read((db) => viewItem(db, id, null));
+const short = ({ versions }: ItemView) =>
+  versions.map(({ state, content, recordedBy }) =>
+    `${state} ${recordedBy} ${content?.title ?? '-'}`
+  );
+const seenIn = ({ versions }: ItemView) =>
+  versions.filter(({ state }) => state !== 'replaced').map(({ id }) => id);
+
+async function refused(
+  work: () => Promise<unknown>,
+  code: ErrorCode,
+): Promise<void> {
+  assertEquals((await assertRejects(work, Refusal)).code, code);
+}
+
+/** One event, changed on both sides while the link is down. The one of Home is later. */
+async function clash(both: Pair): Promise<void> {
+  const { clock } = both.node;
+  await (await both.here()).put('a.ics', event('a', 'First'), {});
+  await both.meet();
+  clock.tick();
+  await (await both.there()).put('a.ics', event('a', 'Away'), {});
+  clock.tick();
+  await (await both.here()).put('a.ics', event('a', 'Home', 28), {});
+  clock.tick();
+  await both.meet();
+}
+
+Deno.test('two edits of one event: both are shown, and either can be kept', async () => {
+  for (const keep of ['Home', 'Away']) {
+    await using both = await pair();
+    await clash(both);
+    const { conflicts, unreadable } = await conflictsOf(both);
+    assertEquals(unreadable, []);
+    assertEquals(conflicts.length, 1);
+    const [{ id, title, date, collection, versions }] = conflicts;
+    assertEquals([title, date, versions], ['Home', '2026-12-28', 2]);
+    assertEquals([collection.name, collection.removed], ['Family', false]);
+    const before = await view(both, id);
+    assertEquals(short(before), [
+      'shown home Home',
+      'competing away Away',
+      'replaced home First',
+    ]);
+    assertEquals(before.otherDifferences, false);
+    const [group] = await both.node.read(conflictGroups);
+    assert(isBetweenServers(group));
+
+    const chosen = before.versions.find((one) => one.content?.title === keep)!;
+    const restored = await restoreVersion(both.node.store, id, {
+      version: chosen.id,
+      seen: seenIn(before),
+    });
+    assertEquals(restored, id);
+    const after = short(await view(both, id));
+    assertEquals(after[0], `shown home ${keep}`);
+    assertEquals(after.length, 4);
+    assert(after.slice(1).every((text) => text.startsWith('replaced')));
+    assertEquals((await conflictsOf(both)).conflicts, []);
+    await both.meet();
+    assertEquals(
+      await shownIn(await both.here()),
+      await shownIn(await both.there()),
+    );
+    await requireConsistent(both.node);
+  }
+});
+
+Deno.test('a decision about something else than what is there changes nothing', async () => {
+  await using both = await pair();
+  await clash(both);
+  const [{ id }] = (await conflictsOf(both)).conflicts;
+  const before = await view(both, id);
+  const [shown, competing, replaced] = before.versions.map(({ id }) => id);
+  const restore = (version: string, seen: string[], item = id) => () =>
+    restoreVersion(both.node.store, item, { version, seen });
+  await refused(restore(shown, [shown]), 'changed');
+  await refused(restore(shown, [shown, replaced]), 'changed');
+  await refused(restore(shown, [shown, shown]), 'changed');
+  await refused(restore('x', [shown, competing]), 'changed');
+  const missing = `${newId()}-${newId()}`;
+  await refused(restore(shown, [shown, competing], missing), 'not_found');
+  await refused(restore(shown, [shown, competing], 'x'), 'not_found');
+  assertEquals(await view(both, id), before);
+  await (await both.here()).put('a.ics', event('a', 'Newer'), {});
+  await refused(restore(competing, [shown, competing]), 'changed');
+});
+
+Deno.test('the same invitation under two names is one conflict', async () => {
+  await using both = await pair();
+  await (await both.there()).put('b.ics', event('u', 'Away'), {});
+  both.node.clock.tick();
+  await (await both.here()).put('a.ics', event('u', 'Home'), {});
+  await both.meet();
+  const { conflicts } = await conflictsOf(both);
+  assertEquals(conflicts.map(({ versions }) => versions), [2]);
+  const { id } = conflicts[0];
+  const before = await view(both, id);
+  assertEquals(short(before), ['shown home Home', 'competing away Away']);
+  // Also when the hidden one is asked for.
+  const { collection, object } = parseItem(id)!;
+  const hidden = await both.node.read((db) =>
+    db.prepare(
+      `SELECT object FROM objects WHERE collection = ? AND object <> ?
+         AND uid_tag IS NOT NULL`,
+    ).get(collection, object) as { object: string }
+  );
+  assertEquals(await view(both, `${collection}-${hidden.object}`), before);
+  // The other one is saved under the name that is shown.
+  await restoreVersion(both.node.store, id, {
+    version: before.versions[1].id,
+    seen: seenIn(before),
+  });
+  assertEquals(Object.keys(await shownIn(await both.here())), ['a.ics']);
+  assertEquals((await view(both, id)).title, 'Away');
+  assertEquals((await conflictsOf(both)).conflicts, []);
+  assertEquals((await historyOf(both)).map((one) => one.id), [id]);
+});
+
+Deno.test('two events under one name can both be kept', async () => {
+  await using both = await pair();
+  await (await both.there()).put('a.ics', event('one', 'Away'), {});
+  both.node.clock.tick();
+  await (await both.here()).put('a.ics', event('two', 'Home'), {});
+  await both.meet();
+  const [{ id }] = (await conflictsOf(both)).conflicts;
+  const before = await view(both, id);
+  const restored = await restoreVersion(both.node.store, id, {
+    version: before.versions[1].id,
+    seen: seenIn(before),
+  });
+  assert(restored !== id);
+  assertEquals((await view(both, id)).title, 'Home');
+  assertEquals((await view(both, restored)).title, 'Away');
+  assertEquals((await conflictsOf(both)).conflicts, []);
+  assertEquals(Object.keys(await shownIn(await both.here())).length, 2);
+  await requireConsistent(both.node);
+});
+
+Deno.test('a deleted event comes back from its history', async () => {
+  await using both = await pair();
+  const calendar = await both.here();
+  await calendar.put('a.ics', event('a', 'Kept'), {});
+  assertEquals(await historyOf(both), []);
+  both.node.clock.tick();
+  await calendar.remove('a.ics', {});
+  const [ref] = await historyOf(both);
+  assertEquals([ref.title, ref.changedAt], ['Kept', both.node.clock.time]);
+  const before = await view(both, ref.id);
+  assertEquals(short(before), ['shown home -', 'replaced home Kept']);
+  const [deletion, version] = before.versions.map(({ id }) => id);
+  await refused(
+    () =>
+      restoreVersion(both.node.store, ref.id, {
+        version: deletion,
+        seen: [deletion],
+      }),
+    'bad_request',
+  );
+  await restoreVersion(both.node.store, ref.id, { version, seen: [deletion] });
+  assertEquals(Object.keys(await shownIn(calendar)), ['a.ics']);
+  assertEquals((await view(both, ref.id)).title, 'Kept');
+});
+
+Deno.test('an event that lives under another name is updated there', async () => {
+  await using both = await pair();
+  const calendar = await both.here();
+  await calendar.put('a.ics', event('a', 'Old'), {});
+  both.node.clock.tick();
+  await calendar.remove('a.ics', {});
+  const [ref] = await historyOf(both);
+  const before = await view(both, ref.id);
+  both.node.clock.tick();
+  await calendar.put('b.ics', event('a', 'New'), {});
+  // The old name has no history of its own any more.
+  assertEquals(await historyOf(both), []);
+  const restored = await restoreVersion(both.node.store, ref.id, {
+    version: before.versions[1].id,
+    seen: seenIn(before),
+  });
+  assert(restored !== ref.id);
+  assertEquals((await view(both, restored)).title, 'Old');
+  assertEquals(Object.keys(await shownIn(calendar)), ['b.ics']);
+});
+
+Deno.test('history goes on page by page, the latest first', async () => {
+  await using both = await pair();
+  const calendar = await both.here();
+  const names = Array.from({ length: 60 }, (_, i) => `${i}`);
+  for (const name of names) {
+    await calendar.put(name, event(name, name), {});
+    // Two at the same moment, so that the time alone does not order them.
+    if (Number(name) % 2 === 0) both.node.clock.tick();
+  }
+  for (const name of names) {
+    await calendar.put(name, event(name, `${name}!`), {});
+  }
+  const titles: (string | null)[] = [];
+  let cursor: string | null = null;
+  let pages = 0;
+  do {
+    const page: Awaited<ReturnType<typeof historyPage>> = await both.node.store
+      .read((db) => historyPage(db, cursor));
+    titles.push(...page.items.map(({ title }) => title));
+    cursor = page.next;
+    pages++;
+  } while (cursor !== null);
+  assertEquals(titles.toSorted(), names.map((name) => `${name}!`).toSorted());
+  assertEquals(pages, 3);
+  for (const wrong of ['', 'x', '1-', `1-${newId()}`, `-1-${newId()}-a`]) {
+    assertEquals(parseCursor(wrong), null);
+    await refused(
+      () => both.node.store.read((db) => historyPage(db, wrong)),
+      'bad_request',
+    );
+  }
+});
+
+Deno.test('the history of a removed calendar can be read, not restored', async () => {
+  await using both = await pair();
+  await clash(both);
+  await removeCollection(both.node.store, both.shared);
+  assertEquals((await conflictsOf(both)).conflicts, []);
+  const [ref] = await historyOf(both);
+  assertEquals(ref.collection.removed, true);
+  assertEquals(ref.collection.name, 'Family');
+  const now = await view(both, ref.id);
+  assertEquals(short(now), [
+    'replaced home Home',
+    'replaced away Away',
+    'replaced home First',
+  ]);
+  await refused(
+    () =>
+      restoreVersion(both.node.store, ref.id, {
+        version: now.versions[0].id,
+        seen: [],
+      }),
+    'collection_removed',
+  );
+});
+
+Deno.test('an edit that cannot be read is named, until the admin has seen it', async () => {
+  await using both = await pair();
+  await (await both.there()).put('a.ics', event('a', 'x'), {});
+  const [revision] = (await both.away.held(both.shared))
+    .filter(({ kind }) => kind === 'item');
+  const unknown: Id = newId();
+  const { sealed } = revision;
+  const broken = `${sealed.slice(0, 40)}${sealed[40] === 'A' ? 'B' : 'A'}${
+    sealed.slice(41)
+  }`;
+  both.node.clock.tick();
+  await importRevisions(both.node.store, [{ ...revision, sealed: broken }]);
+  const second = { ...revision, collection: unknown, rev: `${newId()}.1` };
+  await importRevisions(both.node.store, [second]);
+  const all = await both.node.store.read(listUnreadable);
+  assertEquals(all.map(({ id }) => id), [second.rev, revision.rev]);
+  assertEquals(all.map(({ collection }) => collection?.name), [
+    undefined,
+    'Family',
+  ]);
+  assertEquals(all[0].receivedAt, both.node.clock.time);
+  await checkUnreadable(both.node.store, revision.rev);
+  const left = (await conflictsOf(both)).unreadable;
+  assertEquals(left.map(({ id }) => id), [second.rev]);
+  const again = () =>
+    both.node.store.read((db) => viewUnreadable(db, revision.rev));
+  await refused(again, 'not_found');
+  await refused(
+    () => checkUnreadable(both.node.store, revision.rev),
+    'not_found',
+  );
+  const kept = await both.node.read((db) =>
+    db.prepare("SELECT 1 FROM revisions WHERE place = 'quarantined'").all()
+  );
+  assertEquals(kept.length, 2);
+});
+
+Deno.test('a phone that is behind deletes what was changed: the edit wins, without a conflict', async () => {
+  await using both = await pair();
+  const etag = etagOf(
+    await (await both.here()).put('a.ics', event('a', 'First'), {}),
+  );
+  await both.meet();
+  both.node.clock.tick();
+  await (await both.here()).put('a.ics', event('a', 'Edited'), {});
+  both.node.clock.tick();
+  await (await both.there()).remove('a.ics', { match: [etag] });
+  await both.meet();
+  assertEquals((await conflictsOf(both)).conflicts, []);
+  const [ref] = await historyOf(both);
+  assertEquals(short(await view(both, ref.id)), [
+    'shown home Edited',
+    'replaced away -',
+    'replaced home First',
+  ]);
+});

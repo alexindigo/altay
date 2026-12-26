@@ -121,22 +121,30 @@ async function addPerson(
   return id;
 }
 
-/** A new password ends the sessions of this person, except `keep`. */
+/** What someone who changes their own password has proven, and the session that goes on. */
+export type Proof = { password: string | null; session: Id };
+
+/** A new password ends the sessions of this person, except the one in `own`. */
 export async function changePerson(
   store: Store,
   id: Id,
   { name, password }: { name?: string; password?: string },
-  keep: Id | null = null,
+  own: Proof | null = null,
 ): Promise<void> {
   await store.write((db) => {
-    if (personById(db, id) === undefined) throw new Refusal('not_found');
+    const person = personById(db, id);
+    if (person === undefined) throw new Refusal('not_found');
+    // The admin may have set another one since it was checked.
+    if (own !== null && own.password !== person.password) {
+      throw new Refusal('bad_password', { field: 'current' });
+    }
     store.commit(() => {
       if (name !== undefined) {
         run(db, 'UPDATE people SET name = ? WHERE id = ?', name, id);
       }
       if (password !== undefined) {
         run(db, 'UPDATE people SET password = ? WHERE id = ?', password, id);
-        endSessions(db, id, keep);
+        endSessions(db, id, own?.session ?? null);
       }
     });
     return Promise.resolve();
