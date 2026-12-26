@@ -1,0 +1,67 @@
+import { assertEquals } from '@std/assert';
+import type { Collection, Session } from '#altay/contract/vault.ts';
+import type { FakeVault } from '#altay/testing/fake-vault.ts';
+import { event, family, PASSWORD } from './samples.ts';
+
+const TYPE = 'text/calendar';
+
+async function open(
+  vault: FakeVault,
+  user = 'anna',
+  path = 'work',
+): Promise<[Session, Collection]> {
+  const session = (await vault.unlock(user, PASSWORD))!;
+  const collection = await session.collection(path);
+  if (collection === 'not-found' || 'kind' in collection) {
+    throw new Error('no collection');
+  }
+  return [session, collection];
+}
+
+Deno.test('the store in memory: several ETags and tokens as conditions', async () => {
+  const [session, work] = await open(family());
+  const item = { contentType: TYPE, body: event('a') };
+  const first = await work.put('a', item, { noneMatch: '*' });
+  assertEquals(first.kind, 'ok');
+  const { etag: old } = first as { etag: string };
+  const { etag } = await work.put('a', item, { match: [old] }) as {
+    etag: string;
+  };
+  const kind = async (when: Parameters<Collection['put']>[2]) =>
+    (await work.put('a', item, when)).kind;
+  assertEquals(await kind({ match: [old] }), 'precondition-failed');
+  assertEquals(await kind({ match: [] }), 'precondition-failed');
+  assertEquals(await kind({ token: work.token }), 'precondition-failed');
+  assertEquals(await kind({ noneMatch: [etag] }), 'precondition-failed');
+  const now = (await session.collection('work')) as Collection;
+  assertEquals(await kind({ token: now.token }), 'ok');
+  assertEquals((await work.remove('none', {})).kind, 'not-found');
+  assertEquals((await work.remove('none', { match: ['"far"'] })).kind, 'ok');
+});
+
+Deno.test('the store in memory: changes since a token', async () => {
+  const [, work] = await open(family());
+  await work.put('a', { contentType: TYPE, body: event('a') }, {});
+  await work.put('b', { contentType: TYPE, body: event('b') }, {});
+  await work.remove('b', {});
+  const changes = await work.changes(work.token);
+  if (changes.kind !== 'ok') throw new Error(changes.kind);
+  assertEquals(changes.changed.map(({ name }) => name), ['a']);
+  assertEquals(changes.removed, ['b']);
+  assertEquals((await work.changes('x')).kind, 'invalid-token');
+});
+
+Deno.test('the store in memory: sharing and roles', async () => {
+  const vault = family({ role: 'facade' });
+  const [session, club] = await open(vault, 'anna', 'club');
+  const item = { contentType: TYPE, body: event('a') };
+  assertEquals((await club.put('a', item, {})).kind, 'read-only');
+  const [, own] = await open(vault, 'ben', 'club');
+  assertEquals((await own.put('a', item, {})).kind, 'ok');
+  assertEquals((await club.get(['a', 'b'])).map((entry) => entry?.name), [
+    'a',
+    undefined,
+  ]);
+  assertEquals((await session.removeCollection('work')).kind, 'needs-home');
+  assertEquals(await vault.unlock('anna', 'wrong'), null);
+});

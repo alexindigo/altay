@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.9.10
+      - run: deno task check
+      - run: deno task test
+      - name: Check the crypto vectors with a second implementation
+        run: |
+          python3 -m pip install --quiet --break-system-packages cryptography
+          python3 tests/fixtures/crypto/check.py

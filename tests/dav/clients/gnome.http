@@ -1,0 +1,85 @@
+### gnome-01 GNOME settings look for the service
+# source: code, goadavclient.c:33 and 1183
+# expect: 401, then 200 with calendar-access in DAV
+OPTIONS /.well-known/caldav HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+
+
+### gnome-02 discovery
+# source: code, e-webdav-discover.c:393
+# expect: 207
+PROPFIND /.well-known/caldav HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset="utf-8"
+Depth: 0
+
+<?xml version="1.0" encoding="utf-8"?>
+<propfind xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:A="urn:ietf:params:xml:ns:carddav"><prop><current-user-principal/><principal-URL/><C:calendar-home-set/><A:addressbook-home-set/></prop></propfind>
+
+### gnome-03 properties of a calendar
+# source: code, e-cal-backend-caldav.c:231
+# expect: 207
+PROPFIND /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset="utf-8"
+Depth: 0
+
+<?xml version="1.0" encoding="utf-8"?>
+<propfind xmlns="DAV:" xmlns:CS="http://calendarserver.org/ns/"><prop><CS:getctag/><supported-report-set/></prop></propfind>
+
+### gnome-04 changes
+# source: code, e-webdav-session.c:5376
+# expect: 207; 403 must contain valid-sync-token; after 503 gnome-05 follows
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset="utf-8"
+Depth: 0
+
+<?xml version="1.0" encoding="utf-8"?>
+<sync-collection xmlns="DAV:"><sync-token>{{token}}</sync-token><sync-level>1</sync-level><prop><getetag/></prop></sync-collection>
+
+### gnome-05 list without a token, after a failed gnome-04
+# source: code, e-cal-backend-caldav.c:1973; without a time range in the second round
+# expect: 503 while the node is behind for this device and calendar, else 207
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset="utf-8"
+Depth: 1
+
+<?xml version="1.0" encoding="utf-8"?>
+<calendar-query xmlns="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:"><D:prop><D:getetag/></D:prop><filter><comp-filter name="VCALENDAR"><comp-filter name="VEVENT"/></comp-filter></filter></calendar-query>
+
+### gnome-06 list everything with Depth 0 and only the UID
+# source: code, e-cal-backend-caldav.c:2193 to 2243
+# expect: 207 with the items; full calendar-data is fine
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset="utf-8"
+Depth: 0
+
+<?xml version="1.0" encoding="utf-8"?>
+<C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:"><D:prop><D:getetag/><C:calendar-data><C:comp name="VCALENDAR"><C:comp name="VEVENT"><C:prop name="UID"/></C:comp></C:comp></C:calendar-data></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter></C:calendar-query>
+
+### gnome-07 one event
+# source: code, e-cal-backend-caldav.c:2388
+# expect: 200 with ETag, or 404
+GET /dav/calendars/anna/family-k3v9q2mt/7b0e6a54-2f1d-4c0b-9a57-0c9f0c1b2d11.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+
+
+### gnome-08 delete
+# source: code, e-cal-backend-caldav.c:2776; sends Schedule-Reply although no scheduling is announced
+# expect: 204, 404 or 412
+DELETE /dav/calendars/anna/family-k3v9q2mt/7b0e6a54-2f1d-4c0b-9a57-0c9f0c1b2d11.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+If-Match: {{etag}}
+Schedule-Reply: F
+

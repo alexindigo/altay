@@ -1,0 +1,135 @@
+### davx5-01 the address the user typed, calendars
+# source: code, DavResourceFinder.kt:237
+# expect: 207; credentials come with the first request
+PROPFIND / HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset=utf-8
+Depth: 0
+Accept-Encoding: br,gzip
+User-Agent: DAVx5/4.5.22-ose
+
+<?xml version='1.0' encoding='UTF-8' ?>
+<propfind xmlns="DAV:" xmlns:CAL="urn:ietf:params:xml:ns:caldav" xmlns:CARD="urn:ietf:params:xml:ns:carddav"><prop><resourcetype /><displayname /><current-user-principal /><current-user-privilege-set /><CAL:calendar-home-set /><CAL:supported-calendar-component-set /><n0:calendar-color xmlns:n0="http://apple.com/ns/ical/" /><CAL:calendar-description /><CAL:calendar-timezone /></prop></propfind>
+
+### davx5-02 does the principal serve calendars
+# source: code, DavResourceFinder.kt:359 and dav4jvm DavResource.kt:162
+# expect: 2xx with calendar-access in DAV, or the account is not found
+OPTIONS /dav/principals/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Length: 0
+Accept-Encoding: identity
+User-Agent: DAVx5/4.5.22-ose
+
+
+### davx5-03 calendars of the home
+# source: code, ServiceDetectionUtils.kt:21
+# expect: 207; no bind for the home on the Facade
+PROPFIND /dav/calendars/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset=utf-8
+Depth: 1
+User-Agent: DAVx5/4.5.22-ose
+
+<?xml version='1.0' encoding='UTF-8' ?>
+<propfind xmlns="DAV:" xmlns:CAL="urn:ietf:params:xml:ns:caldav" xmlns:CARD="urn:ietf:params:xml:ns:carddav"><prop><current-user-privilege-set /><displayname /><owner /><resourcetype /><n0:transports xmlns:n0="https://bitfire.at/webdav-push" /><n1:topic xmlns:n1="https://bitfire.at/webdav-push" /><n2:calendar-color xmlns:n2="http://apple.com/ns/ical/" /><CAL:calendar-description /><CAL:calendar-timezone /><CAL:calendar-timezone-id /><CAL:supported-calendar-component-set /><n3:source xmlns:n3="http://calendarserver.org/ns/" /></prop></propfind>
+
+### davx5-04 a calendar missing from the home list
+# source: code, CollectionsWithoutHomeSetRefresher.kt:41
+# expect: 503 with Retry-After when the other node may know it; 404 deletes the calendar on the phone
+PROPFIND /dav/calendars/anna/unknown-a1b2c3d4/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset=utf-8
+Depth: 0
+User-Agent: DAVx5/4.5.22-ose
+
+<?xml version='1.0' encoding='UTF-8' ?>
+<propfind xmlns="DAV:" xmlns:CAL="urn:ietf:params:xml:ns:caldav"><prop><current-user-privilege-set /><displayname /><owner /><resourcetype /></prop></propfind>
+
+### davx5-05 start of a sync
+# source: code, CalendarSyncManager.kt:115
+# expect: 207 with supported-report-set and sync-token
+PROPFIND /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset=utf-8
+Depth: 0
+User-Agent: DAVx5/4.5.22-ose
+
+<?xml version='1.0' encoding='UTF-8' ?>
+<propfind xmlns="DAV:" xmlns:CAL="urn:ietf:params:xml:ns:caldav" xmlns:CARD="urn:ietf:params:xml:ns:carddav"><prop><CAL:max-resource-size /><supported-report-set /><n0:getctag xmlns:n0="http://calendarserver.org/ns/" /><sync-token /></prop></propfind>
+
+### davx5-06 list of events, default settings, no token
+# source: code, CalendarSyncManager.kt:226 and dav4jvm DavCalendar.kt
+# expect: 207 with etags; events that end before start are missing
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset=utf-8
+Depth: 1
+User-Agent: DAVx5/4.5.22-ose
+
+<?xml version='1.0' encoding='UTF-8' ?>
+<CAL:calendar-query xmlns="DAV:" xmlns:CAL="urn:ietf:params:xml:ns:caldav"><prop><getetag /></prop><CAL:filter><CAL:comp-filter name="VCALENDAR"><CAL:comp-filter name="VEVENT"><CAL:time-range start="20260927T100000Z" /></CAL:comp-filter></CAL:comp-filter></CAL:filter></CAL:calendar-query>
+
+### davx5-07 changes, contacts always and calendars without a time limit
+# source: code, dav4jvm DavCollection.kt:43
+# expect: 207; with an old token 403 and the element valid-sync-token
+REPORT /dav/contacts/anna/people-p7d2m4xw/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset=utf-8
+Depth: 0
+User-Agent: DAVx5/4.5.22-ose
+
+<?xml version='1.0' encoding='UTF-8' ?>
+<sync-collection xmlns="DAV:"><sync-token>{{token}}</sync-token><sync-level>1</sync-level><prop><getetag /></prop></sync-collection>
+
+### davx5-08 fetch events, at most 10 at once
+# source: code, dav4jvm DavCalendar.kt; there is no Depth header
+# expect: 207, getetag in the body
+REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: application/xml; charset=utf-8
+User-Agent: DAVx5/4.5.22-ose
+
+<?xml version='1.0' encoding='UTF-8' ?>
+<CAL:calendar-multiget xmlns="DAV:" xmlns:CAL="urn:ietf:params:xml:ns:caldav"><prop><getcontenttype /><getetag /><CAL:schedule-tag /><CAL:calendar-data /></prop><href>/dav/calendars/anna/family-k3v9q2mt/7B0E6A54-2F1D-4C0B-9A57-0C9F0C1B2D11.ics</href></CAL:calendar-multiget>
+
+### davx5-09 change an event
+# source: code, SyncManager.kt:438; the name comes from the UID
+# expect: 204 with ETag, or 412; 403 and 409 throw the edit away
+PUT /dav/calendars/anna/family-k3v9q2mt/7B0E6A54-2F1D-4C0B-9A57-0C9F0C1B2D11.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+Content-Type: text/calendar; charset=utf-8
+If-Match: {{etag}}
+User-Agent: DAVx5/4.5.22-ose
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:DAVx5/4.5.22-ose ical4j/4.2.5
+BEGIN:VEVENT
+DTSTAMP:20261226T110000Z
+UID:7B0E6A54-2F1D-4C0B-9A57-0C9F0C1B2D11
+SEQUENCE:1
+SUMMARY:Swimming lesson
+DTSTART;TZID=Europe/Berlin:20270110T103000
+DTEND;TZID=Europe/Berlin:20270110T113000
+STATUS:CONFIRMED
+END:VEVENT
+END:VCALENDAR
+
+### davx5-10 delete an event
+# source: code, SyncManager.kt:346
+# expect: 204 or 412; every other error leaves the event on the server and not on the phone
+DELETE /dav/calendars/anna/family-k3v9q2mt/7B0E6A54-2F1D-4C0B-9A57-0C9F0C1B2D11.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+If-Match: {{etag}}
+User-Agent: DAVx5/4.5.22-ose
+
