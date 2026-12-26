@@ -356,7 +356,14 @@ family are lost.** For a single event, use the history instead.
 ### What Altay asks afterwards
 
 Everybody has to sign in to the pages again. The overview shows **Home was
-restored**, with a page to check:
+restored**, with a page to check.
+
+If you put back a snapshot of the whole machine or a copy of the database
+instead, the overview first asks **Did you restore Home?** Say yes only if you
+did. If you did not, somebody else may control the public server: choose **No**
+and remove it.
+
+What to check after a restore:
 
 | # | What to look at                  | Why                                                                                                                                                                             |
 | - | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
