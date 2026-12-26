@@ -1,0 +1,283 @@
+// The Facade's end of the link. See sections 8.1, 8.2 and 8.4 of the Home-Facade API.
+//
+// Order of checks for every request: the key of the connection, then the path, then the session, and only
+// then the body. A client that is not the paired Home can reach `enroll` and nothing else.
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
+import type { TLSSocket } from 'node:tls';
+import type { State } from '#altay/contract/revision.ts';
+import { BodyProblem, readJson } from './body.ts';
+import { type Credential, peerPin } from './certificate.ts';
+import {
+  callFor,
+  type CallName,
+  calls,
+  enrollRequest,
+  type HelloAnswer,
+  LINK_PREFIX,
+  MAX_BODY_BYTES,
+  MAX_ENROLL_BYTES,
+  PROTOCOL,
+  type RequestOf,
+  type ResponseOf,
+  SESSION_HEADER,
+} from './link-calls.ts';
+import { LinkError } from './link-error.ts';
+import { type Pairing, requireProtocol } from './pairing.ts';
+import { type LinkSession, Sessions } from './sessions.ts';
+import { BadShape } from './shape.ts';
+
+export type LinkCall = {
+  /** Aborted when the session ends, the connection closes or the server stops. */
+  signal: AbortSignal;
+  /** False once the session has ended. A handler that waited must check it before it changes anything. */
+  current(): boolean;
+};
+
+type Handler<Request, Response> = (
+  request: Request,
+  call: LinkCall,
+) => Response | Promise<Response>;
+
+/** What the Facade does for Home. A handler refuses with a `LinkError`. */
+export type LinkHandlers =
+  & { hello: Handler<State, HelloAnswer> }
+  & {
+    [Name in Exclude<CallName, 'hello'>]: Handler<
+      RequestOf<Name>,
+      ResponseOf<Name>
+    >;
+  };
+
+export type LinkServerOptions = {
+  hostname: string;
+  port: number;
+  credential: Credential;
+  pairing: Pairing;
+  handlers: LinkHandlers;
+  /** Told about failures that no `LinkError` explains. */
+  report?: (call: string, error: unknown) => void;
+};
+
+export type LinkServer = {
+  port: number;
+  /** After unpairing. Also happens when the server closes. */
+  endSession(): void;
+  /** Resolves when every handler has returned. */
+  close(): Promise<void>;
+};
+
+const HANDSHAKE_MS = 10_000;
+const HEADERS_MS = 10_000;
+const REQUEST_MS = 5 * 60_000;
+const ENROLL_MS = 10_000;
+
+type Target = { path: string; query: string | null };
+
+/** The part after the prefix, exactly as sent: nothing is decoded or tidied up. */
+export function linkTarget(url: string | undefined): Target | null {
+  if (!url?.startsWith(LINK_PREFIX)) return null;
+  const [path, ...query] = url.slice(LINK_PREFIX.length).split('?');
+  return { path, query: query.length ? query.join('?') : null };
+}
+
+/** GET calls have their input in the query: only `cursor`, for `all`. */
+export function queryInput(name: CallName, query: string | null): unknown {
+  return name === 'all'
+    ? { cursor: new URLSearchParams(query ?? '').get('cursor') }
+    : {};
+}
+
+function toLinkError(error: unknown): LinkError {
+  if (error instanceof LinkError) return error;
+  return new LinkError(
+    error instanceof BodyProblem || error instanceof BadShape
+      ? 'bad_request'
+      : 'internal',
+  );
+}
+
+function send(response: ServerResponse, status: number, body: unknown): void {
+  if (response.destroyed) return;
+  const bytes = new TextEncoder().encode(JSON.stringify(body));
+  response.writeHead(status, {
+    'content-type': 'application/json',
+    'content-length': bytes.length,
+    'cache-control': 'no-store',
+    // A refused request may have a body that nobody read.
+    ...(status === 200 ? {} : { connection: 'close' }),
+  });
+  response.end(bytes);
+}
+
+export async function startLinkServer(
+  options: LinkServerOptions,
+): Promise<LinkServer> {
+  const { pairing, handlers } = options;
+  const sessions = new Sessions();
+  const sockets = new Set<Duplex>();
+  const active = new Set<Promise<void>>();
+  const closing = new AbortController();
+
+  async function enroll(pin: string, request: IncomingMessage) {
+    // Decided before anything of the request is read.
+    if (pairing.peer() && !pairing.isPeer(pin)) throw new LinkError('paired');
+    const timer = setTimeout(() => request.socket.destroy(), ENROLL_MS);
+    try {
+      const body = enrollRequest(await readJson(request, MAX_ENROLL_BYTES));
+      return pairing.enroll(pin, body);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function run<Name extends CallName>(
+    name: Name,
+    pin: string,
+    session: LinkSession,
+    input: RequestOf<Name>,
+    gone: AbortSignal,
+  ): Promise<ResponseOf<Name>> {
+    const current = () => sessions.isPresent(session) && pairing.isPeer(pin);
+    const handler = handlers[name] as unknown as Handler<
+      RequestOf<Name>,
+      ResponseOf<Name>
+    >;
+    const result = await handler(input, {
+      signal: AbortSignal.any([session.signal, gone, closing.signal]),
+      current,
+    });
+    if (!pairing.isPeer(pin)) throw new LinkError('unauthorized');
+    if (!sessions.isPresent(session)) throw new LinkError('hello_needed');
+    return result;
+  }
+
+  async function hello(pin: string, body: unknown, gone: AbortSignal) {
+    const { protocols, ...state } = calls.hello.request(body);
+    pairing.finish();
+    const session = sessions.begin(pin);
+    try {
+      requireProtocol(protocols);
+      const answer = await run(
+        'hello',
+        pin,
+        session,
+        state as RequestOf<'hello'>,
+        gone,
+      );
+      return { ...answer, protocol: PROTOCOL, session: session.id };
+    } catch (error) {
+      if (sessions.isPresent(session)) sessions.end();
+      throw error;
+    }
+  }
+
+  async function answer(
+    request: IncomingMessage,
+    gone: AbortSignal,
+  ): Promise<unknown> {
+    const socket = request.socket as TLSSocket;
+    const pin = peerPin(socket.getPeerCertificate()?.raw);
+    if (!pin || closing.signal.aborted) throw new LinkError('unauthorized');
+    const target = linkTarget(request.url);
+    if (
+      request.method === 'POST' && target?.path === 'enroll' &&
+      target.query === null
+    ) return await enroll(pin, request);
+    if (!pairing.isPeer(pin)) throw new LinkError('unauthorized');
+
+    const name = target && callFor(request.method ?? '', target.path);
+    if (!name) throw new LinkError('bad_request');
+    const id = request.headers[SESSION_HEADER];
+    const find = () => sessions.find(typeof id === 'string' ? id : '', pin);
+    if (name !== 'hello' && !find()) throw new LinkError('hello_needed');
+
+    const body = calls[name].method === 'GET'
+      ? queryInput(name, target.query)
+      : await readJson(request, MAX_BODY_BYTES);
+    // Reading takes time, in which the peer may be unpaired or say `hello` again.
+    if (!pairing.isPeer(pin)) throw new LinkError('unauthorized');
+    if (name === 'hello') return await hello(pin, body, gone);
+    const input = calls[name].request(body);
+    const session = find();
+    if (!session) throw new LinkError('hello_needed');
+    return await run(name, pin, session, input, gone);
+  }
+
+  async function serve(request: IncomingMessage, response: ServerResponse) {
+    const gone = new AbortController();
+    // A request that is still arriving must not hold up `close`.
+    const interrupt = () => {
+      if (!request.complete) request.destroy();
+    };
+    closing.signal.addEventListener('abort', interrupt, { once: true });
+    response.once('close', () => gone.abort());
+    try {
+      send(response, 200, await answer(request, gone.signal));
+    } catch (error) {
+      const refusal = toLinkError(error);
+      if (refusal.code === 'internal') {
+        options.report?.(linkTarget(request.url)?.path ?? '', error);
+      }
+      send(response, refusal.status, {
+        error: refusal.code,
+        message: refusal.message,
+        ...(refusal.processed === undefined
+          ? {}
+          : { processed: refusal.processed }),
+      });
+    } finally {
+      closing.signal.removeEventListener('abort', interrupt);
+    }
+  }
+
+  const server = createServer({
+    ...options.credential,
+    requestCert: true,
+    // Any certificate may connect. `answer` decides by its key.
+    rejectUnauthorized: false,
+    minVersion: 'TLSv1.3',
+    maxVersion: 'TLSv1.3',
+    handshakeTimeout: HANDSHAKE_MS,
+    headersTimeout: HEADERS_MS,
+    requestTimeout: REQUEST_MS,
+  }, (request, response) => {
+    const work = serve(request, response).catch(() => {
+      response.destroy();
+    });
+    active.add(work);
+    void work.finally(() => active.delete(work));
+  });
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
+  // A failed handshake is not our failure, and strangers must not fill a log.
+  server.on('tlsClientError', (_error, socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(options.port, options.hostname, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  let closed: Promise<void> | undefined;
+  return {
+    port: (server.address() as AddressInfo).port,
+    endSession: () => sessions.end(),
+    close: () =>
+      closed ??= (async () => {
+        closing.abort();
+        sessions.end();
+        const stopped = new Promise<void>((resolve) =>
+          server.close(() => resolve())
+        );
+        await Promise.all(active);
+        for (const socket of sockets) socket.destroy();
+        await stopped;
+      })(),
+  };
+}
