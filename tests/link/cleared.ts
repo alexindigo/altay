@@ -4,7 +4,7 @@ import type { Id, Position } from '#altay/contract/ids.ts';
 import { choose, type Held as Ranked } from '#altay/store/choose.ts';
 import { type Database, rows } from '#altay/store/database.ts';
 import { isAccepted, parseToken, tokenOf } from '#altay/store/token.ts';
-import type { Held, SimNode } from './node.ts';
+import type { Held, Picture, SimNode } from './node.ts';
 import { KEEP, type Truth, type World } from './world.ts';
 
 const sorted = (list: Iterable<string>) => [...list].sort().join(' ');
@@ -259,19 +259,48 @@ export function checkConflictsCleared(w: World): void {
   for (const node of nodesOf(w)) checkSameAsBefore(w, node);
 }
 
-/** After the clean-up of both nodes. */
+/** After the clean-up of both nodes: no deleted conflict, and nothing that it had replaced long ago. */
 export function checkNothingLeft(w: World): void {
   for (const node of nodesOf(w)) {
     for (const [id, all] of node.picture.cleared) {
-      const marks = new Set([...all.values()].flat());
-      const held = heldIn(node, id);
-      const live = new Set(held.flatMap(({ replaces }) => replaces));
-      for (const { rev, mark, shared } of held) {
+      for (const { rev } of heldIn(node, id)) {
         if (all.has(rev)) w.fail('8-held', `${rev} at ${node.role}`);
-        else if (shared !== null && marks.has(mark) && !live.has(mark)) {
-          w.fail('8-left', `${rev} at ${node.role}`);
-        }
       }
+    }
+    const old = node.look((db) =>
+      rows<{ rev: Position }>(
+        db,
+        `SELECT r.rev FROM revisions r
+         JOIN cleared_marks m ON m.collection = r.collection AND m.mark = r.mark
+         WHERE r.place = 'held' AND r.shared <= ?1 AND m.since <= ?1`,
+        node.clock() - KEEP,
+      )
+    );
+    for (const { rev } of old) w.fail('8-left', `${rev} at ${node.role}`);
+  }
+}
+
+/**
+ * The history is never shorter than 180 days (7.4, row 3), whatever a Facade says that was taken over: a commit removes a
+ * version only when both nodes have had it, and something newer, for so long. The newer one can be deleted by now. A
+ * deletion can go by itself (row 4). Not after a removal of the calendar or a failed verification.
+ */
+export function checkNotTooEarly(
+  w: World,
+  node: SimNode,
+  before: Picture,
+): void {
+  const { cleared, removedCollections } = node.picture;
+  const isOld = ({ met }: Truth) => met !== null && w.clock - met >= KEEP;
+  for (const [id, names] of before.held) {
+    if (removedCollections.has(id)) continue;
+    const left = new Set(heldIn(node, id).map(({ rev }) => rev));
+    for (const { rev } of [...names.values()].flat()) {
+      const t = w.truth.get(rev)!;
+      if (left.has(rev) || t.invalid || cleared.get(id)?.has(rev)) continue;
+      const newer = [...w.truth.values()].filter((one) => one.knew.has(rev));
+      if (isOld(t) && (t.kind === 'deleted' || newer.some(isOld))) continue;
+      w.fail('10-early', `${rev} leaves the history of ${node.role} too early`);
     }
   }
 }

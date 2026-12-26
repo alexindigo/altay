@@ -80,7 +80,7 @@ export type ClearedMark = {
   collection: Id;
   /** The version that was deleted. */
   rev: Position;
-  /** Everything that it, and what was deleted with it, had replaced. Not limited to 100. */
+  /** Everything that it had replaced, and what these had replaced. Not limited to 100. */
   replaces: Mark[];
 };
 

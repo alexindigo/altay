@@ -19,7 +19,13 @@ import { AccessLostError } from '#altay/store/place.ts';
 import { splitMarks } from '#altay/store/revisions.ts';
 import { NotFilledError } from '#altay/store/vault.ts';
 import { OpenError } from '#altay/crypto/errors.ts';
-import { event, newPhone, type Phone as Secret, USER } from '../store/setup.ts';
+import {
+  event,
+  forge,
+  newPhone,
+  type Phone as Secret,
+  USER,
+} from '../store/setup.ts';
 import * as admin from './admin.ts';
 import {
   checkRemovedDevices,
@@ -32,6 +38,7 @@ import {
   checkClearing,
   checkConflictsCleared,
   checkNothingLeft,
+  checkNotTooEarly,
   seenByApps,
 } from './cleared.ts';
 import { describe, SimNetwork, SimTime } from './network.ts';
@@ -74,6 +81,8 @@ export type Truth = {
   atHome: boolean;
   /** The present Facade has had it. */
   atFacade: boolean;
+  /** World clock: since when both nodes have had it. */
+  met: number | null;
   /** An allowed exception. */
   lost: string | null;
   /** Clock of the last restored backup that lacked it. */
@@ -213,6 +222,8 @@ export class World implements Names {
   readonly #forged = new Set<Position>();
   /** After a rollback Home believes every mark, so there are no false ones then. */
   #homeIsBack = false;
+  /** The present Facade ran out of space, and its history became shorter. */
+  #wasShortened = false;
   /** A full exchange has begun without a reason. */
   #wasForced = false;
   #devices: Map<Id, string> = new Map();
@@ -289,6 +300,7 @@ export class World implements Names {
   }
 
   #newNode(role: Role): SimNode {
+    if (role === 'facade') this.#wasShortened = false;
     this.#present[role] = new Set();
     this.#marked[role] = new Set();
     return new SimNode({
@@ -392,14 +404,15 @@ export class World implements Names {
       else if (!old.has(one.rev)) this.#stored(role, one.rev);
     }
     const now = new Set(all.map(({ rev }) => rev));
+    if (role === 'home' || !this.#wasShortened) {
+      checkNotTooEarly(this, node, before);
+    }
     if (role === 'facade') {
-      const marks = [...node.picture.cleared.values()]
-        .flatMap((all) => [...all.values()].flat());
-      const named = new Set(marks);
       for (const rev of old) {
         const t = this.truth.get(rev);
-        // One that a mark names is not gone because of its age.
-        if (t === undefined || now.has(rev) || named.has(t.mark)) continue;
+        if (t === undefined || now.has(rev)) continue;
+        // A deleted conflict is not gone because of its age.
+        if (node.picture.cleared.get(t.id)?.has(rev)) continue;
         t.expired = true;
         // Each node has a clock of its own.
         t.cleaned = this.clock - t.written >= KEEP - 2 * DAY;
@@ -454,6 +467,7 @@ export class World implements Names {
       acked: false,
       atHome: role === 'home',
       atFacade: role === 'facade',
+      met: this.paired ? null : this.clock,
       lost: null,
       missing: null,
       wasLost: false,
@@ -478,6 +492,7 @@ export class World implements Names {
       t.atHome = true;
       t.missing = null;
     }
+    t.met ??= this.clock;
     t.lost = null;
     t.cleaned = false;
   }
@@ -1393,7 +1408,8 @@ export class World implements Names {
     await this.home.home?.close();
     this.home.home = null;
     this.network.queue = [];
-    await this.home.link.unpair();
+    await this.home.link.unpair(); // everything counts as shared then
+    for (const t of this.truth.values()) if (t.atHome) t.met ??= this.clock;
     this.note('Facade unpaired and gone');
     await this.after();
   }
@@ -1579,6 +1595,7 @@ export class World implements Names {
     if (role === 'facade' && !this.paired) return;
     const node = this.node(role);
     const { store } = node;
+    if (early) this.#wasShortened = true;
     void clean(store, early ? { history: 0 } : {}).catch((error) => {
       if (error instanceof Struck || node.store !== store) return;
       if (node !== this.node(role)) return; // a Facade that is gone
@@ -1601,6 +1618,40 @@ export class World implements Names {
     );
     this.note(`conflicts of more than ${days} days are deleted`);
     checkClearing(this, before);
+    await this.after();
+  }
+
+  /**
+   * Somebody who took over the Facade writes a version of one event that claims to replace all others of that calendar,
+   * or only one, and loses at once.
+   */
+  async forge(phone: Phone, path: string, at: number, most = 1e9) {
+    const node = this.facade;
+    const id = node.accessOf(phone.device).get(path);
+    if (!this.paired || id === undefined) return;
+    const { visible } = node.view(id);
+    const names = [...visible.keys()].sort();
+    const [name] = names.splice(at % Math.max(1, names.length), 1);
+    if (names.length === 0) return;
+    const over = names.slice(0, most).map((one) => visible.get(one)!);
+    const entry = node.keyringOf(phone.device)!.collections
+      .find((one) => one.id === id)!;
+    const marks = over.flatMap(({ mark, replaces }) => [mark, ...replaces]);
+    const item = event(`lie${++this.#serial}`, 'forged');
+    this.note(`forged at the Facade: ${path}/${name}`);
+    await this.#write(
+      node,
+      () => ({ name: () => name, base: () => over.map(({ rev }) => rev) }),
+      () =>
+        forge(
+          node,
+          { ...entry, seals: entry.seals.slice(0, 1) }, // every device has it
+          name,
+          item,
+          [...new Set(marks)].slice(0, 100),
+        ),
+    );
+    this.count('forged version that replaces other events');
     await this.after();
   }
 
@@ -1793,6 +1844,9 @@ export class World implements Names {
         break;
       case 'exchange':
         await this.exchangeAll();
+        break;
+      case 'forge':
+        await this.forge(phone, path, b, c % 3 ? undefined : 1);
         break;
       case 'cleanup':
         await this.cleanUp(a % 2 ? 'home' : 'facade');

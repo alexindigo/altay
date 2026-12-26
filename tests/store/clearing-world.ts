@@ -10,6 +10,9 @@ import type {
 import type { Collection, Session } from '#altay/contract/vault.ts';
 import { formatEtag, parseEtag } from '#altay/crypto/etag.ts';
 import { markOf, newId } from '#altay/crypto/ids.ts';
+import { collectionKeys } from '#altay/crypto/keys.ts';
+import { nameObject } from '#altay/crypto/tags.ts';
+import { KEEP_MS } from '#altay/store/clean.ts';
 import {
   allCleared,
   applyCleared,
@@ -32,6 +35,7 @@ import {
   type Clock,
   DAY,
   event,
+  forge,
   heldIn,
   listOf,
   login,
@@ -50,6 +54,8 @@ const UIDS = ['u', 'v', null];
 /** A version that was ever written. */
 export type Known = Held & {
   revision: Revision;
+  /** Since when both nodes have had it: not before this. */
+  met: number | null;
   /** `lost` with a node that was restored, or `expired` in the clean-up. */
   gone: 'lost' | 'expired' | null;
 };
@@ -239,22 +245,74 @@ async function etagFor(
   });
 }
 
+/** Somebody who took over a node writes a version that says that it replaces other events, and that loses. */
+export async function forgeOver(random: Random, world: World): Promise<void> {
+  const side = sidesOf(world).at(-1)!;
+  const { visible } = await choiceAt(world, side);
+  const items = [...visible.values()].filter(({ kind }) => kind === 'item');
+  const [name] = random.shuffled(NAMES);
+  const own = await nameObject((await keysOf(world)).index, name);
+  const others = items.filter(({ object }) => object !== own);
+  if (others.length === 0) return;
+  const marks = others.flatMap(({ mark, replaces }) => [mark, ...replaces]);
+  const item = event(random.pick(UIDS), 'forged');
+  const replaces = [...new Set(marks)].slice(0, 100);
+  await forge(nodeAt(world, side), world.entry, name, item, replaces);
+  count(world, 'forged versions');
+}
+
+const keysOf = ({ entry }: World) => collectionKeys(entry);
+
+/**
+ * A clean-up takes nothing from the history before its 180 days are over (7.4, row 3): both nodes have had it, and
+ * something newer, for so long. The newer one can be deleted by now. A deletion can go by itself (row 4).
+ */
+export async function cleaning(
+  world: World,
+  side: Side,
+  work: () => Promise<unknown>,
+): Promise<void> {
+  const { id } = world.entry;
+  await notice(world);
+  const held = () => nodeAt(world, side).read((db) => heldIn(db, id));
+  const before = await held();
+  await work();
+  const left = new Set((await held()).map(({ rev }) => rev));
+  const cleared = new Set(await revsAt(world, side));
+  const limit = world.clock.now() - KEEP_MS;
+  const isOld = ({ met }: Known) => met !== null && met <= limit;
+  const all = [...world.known.values()];
+  for (const { rev, mark, kind } of before) {
+    if (left.has(rev) || cleared.has(rev)) continue;
+    const newer = all.filter(({ replaces }) => replaces.includes(mark));
+    const isDue = isOld(world.known.get(rev)!) &&
+      (kind === 'deleted' || newer.some(isOld));
+    assert(isDue, 'it left the history too early');
+    count(world, 'versions that left the history');
+  }
+}
+
 /** What the nodes hold now. Everything that has gone since the last time is `expired` or `lost`. */
 export async function notice(
   world: World,
   gone: Known['gone'] = 'expired',
 ): Promise<void> {
   const { id } = world.entry;
-  const held = new Set<Position>();
+  const held = new Map<Position, number>();
   const named = new Set<Mark>();
   for (const side of sidesOf(world)) {
     await nodeAt(world, side).read((db) => {
       for (const one of heldIn(db, id)) {
-        held.add(one.rev);
+        held.set(one.rev, 1 + (held.get(one.rev) ?? 0));
         for (const mark of one.replaces) named.add(mark);
         if (world.known.has(one.rev)) continue;
         const revision = loadRevision(db, one.rev)!;
-        world.known.set(one.rev, { ...one, revision, gone: null });
+        world.known.set(one.rev, {
+          ...one,
+          revision,
+          met: null,
+          gone: null,
+        });
       }
       for (const mark of clearedIn(db, id)) named.add(mark);
     });
@@ -262,6 +320,8 @@ export async function notice(
   for (const one of world.known.values()) {
     const isThere = held.has(one.rev) || named.has(one.mark);
     one.gone = isThere ? null : one.gone ?? gone;
+    // It got there at some moment since the last look.
+    if (held.get(one.rev) === sidesOf(world).length) one.met ??= world.noticed;
   }
   const lost = await lostAt(world, 'home');
   for (const rev of world.since.keys()) {
@@ -536,6 +596,8 @@ export async function repeat(random: Random, world: World): Promise<void> {
     () => random.pick(there).revision,
   );
   await take(world, random.pick(sidesOf(world)), { revisions: some });
+  // For the node that gets it, the other one has it.
+  for (const { rev } of some) world.known.get(rev)!.met ??= world.clock.now();
 }
 
 export async function backUp(world: World, side: Side): Promise<void> {
@@ -547,6 +609,7 @@ export async function backUp(world: World, side: Side): Promise<void> {
 export async function restore(world: World, side: Side): Promise<void> {
   const backup = world.backups[side];
   if (backup === null) return;
+  await notice(world); // what both had until now
   const node = nodeAt(world, side);
   await node.restore(backup.file);
   node.store.setCatchUp(() => Promise.resolve(true));

@@ -308,4 +308,12 @@ CREATE TABLE cleared_marks (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX cleared_marks_rev ON cleared_marks (rev);
 `,
+}, {
+  id: 7,
+  name: 'history of deleted conflicts',
+  sql: `
+-- What a deleted conflict had replaced stays in the history for its time (7.4, row 3), which counts from here, by the
+-- clock of this node. 0: before there was this column, when it was deleted at once.
+ALTER TABLE cleared_marks ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+`,
 }];

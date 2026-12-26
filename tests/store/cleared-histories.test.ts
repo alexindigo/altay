@@ -1,15 +1,13 @@
 // Random histories in which Home deletes conflicts for good, on one node and on two. The checks are check 8 of the
 // protocol model: section 7.5 of the Home-Facade API.
 import { assert, assertEquals } from '@std/assert';
-import { clean } from '#altay/store/clean.ts';
+import { clean, KEEP_MS } from '#altay/store/clean.ts';
 import { rows } from '#altay/store/database.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import {
   addToHome,
-  clearedIn,
   DAY,
   giveDevice,
-  heldIn,
   listOf,
   newEntry,
   newPhone,
@@ -24,11 +22,13 @@ import {
   backUp,
   choiceAt,
   clash,
+  cleaning,
   clearOld,
   count,
   cross,
   deleting,
   edit,
+  forgeOver,
   fullExchange,
   lostAt,
   marksAt,
@@ -107,7 +107,8 @@ async function requireAllowed(world: World, days: number): Promise<void> {
 
 async function step(random: Random, world: World): Promise<void> {
   const dice = random.below(100);
-  if (dice < 38) await edit(random, world);
+  if (dice < 34) await edit(random, world);
+  else if (dice < 38) await forgeOver(random, world);
   else if (dice < 50) await clash(random, world);
   else if (dice < 68) await cross(random, world);
   else if (dice < 80) await clear(world, world.days);
@@ -143,8 +144,8 @@ async function requireSettled(world: World): Promise<void> {
 }
 
 /**
- * After the clean-up not even the text is left, nor anything that only deleted conflicts replace. Before it there can be
- * a version that the peer has confirmed since.
+ * After the clean-up not even the text is left, nor anything that they had replaced long ago. Before it there can be a
+ * version that the peer has confirmed since.
  */
 async function requireNothingLeft(world: World): Promise<void> {
   const { id } = world.entry;
@@ -158,13 +159,16 @@ async function requireNothingLeft(world: World): Promise<void> {
         JSON.stringify(marks),
       );
       assertEquals(left, []);
-      const held = heldIn(db, id);
-      const cleared = new Set(clearedIn(db, id));
-      const replaced = new Set(held.flatMap(({ replaces }) => replaces));
-      const isLeft = held.some(({ mark }) =>
-        cleared.has(mark) && !replaced.has(mark)
+      const old = rows(
+        db,
+        `SELECT 1 FROM revisions r
+         JOIN cleared_marks m ON m.collection = r.collection AND m.mark = r.mark
+         WHERE r.collection = ?1 AND r.place = 'held'
+           AND r.shared <= ?2 AND m.since <= ?2`,
+        id,
+        world.clock.now() - KEEP_MS,
       );
-      assert(!isLeft, 'something that only deleted conflicts replace');
+      assertEquals(old, [], 'the history of deleted conflicts');
     });
   }
 }
@@ -220,8 +224,13 @@ async function cleanUp(random: Random, world: World): Promise<void> {
   if (random.chance(30)) world.clock.tick(random.below(200) * DAY);
   for (const side of sidesOf(world)) {
     const { store } = nodeAt(world, side);
-    if (side === 'home') await deleting(world, 0, () => clean(store));
-    else await clean(store);
+    const work = () => clean(store);
+    if (side === 'facade') await cleaning(world, side, work);
+    else {
+      await cleaning(world, side, async () => {
+        await deleting(world, 0, work);
+      });
+    }
   }
   await exchangeAlone(random, world);
   assertEquals(await shown(), before);

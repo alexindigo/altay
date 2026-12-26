@@ -61,6 +61,7 @@ const CLEARS: Weighted = [
   ['clear', 10],
   ['clash', 10],
   ['exchange', 4],
+  ['forge', 4],
 ];
 
 /** mulberry32. */
