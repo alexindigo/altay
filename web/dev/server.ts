@@ -63,6 +63,7 @@ export function createDevServer(): (request: Request) => Promise<Response> {
 
   function start(url: URL): Response {
     const id = crypto.randomUUID();
+    const started = Date.now();
     const { searchParams } = url;
     visitors.set(
       id,
@@ -71,6 +72,7 @@ export function createDevServer(): (request: Request) => Promise<Response> {
           searchParams.get('scenario') ?? 'everyday',
           searchParams.get('as') ?? undefined,
         ),
+        () => NOW + Date.now() - started,
       ),
     );
     return new Response(null, {

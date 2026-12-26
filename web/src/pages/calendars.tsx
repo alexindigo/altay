@@ -27,7 +27,9 @@ import {
 import {
   keepFocus,
   Ready,
+  Retry,
   useApplication,
+  useGo,
   useResource,
   useTask,
 } from './support.tsx';
@@ -157,6 +159,7 @@ export function Calendars() {
 
 export function CreateCollection(props: { book: boolean }) {
   const app = useApplication();
+  const go = useGo();
   const people = useResource((call) => call('GET /people'));
   const task = useTask();
   const noun = () => collectionNoun(props.book ? 'contacts' : 'events');
@@ -189,8 +192,7 @@ export function CreateCollection(props: { book: boolean }) {
                     },
                   });
                   app.announce(text.created(made.name));
-                  app.navigation.release();
-                  app.navigation.open(address('calendar', made.id));
+                  go(address('calendar', made.id));
                 })}
             >
               <CollectionFields color={props.book ? '#b96b16' : null} />
@@ -292,31 +294,51 @@ export function CollectionPage(props: { id: string }) {
             </Section>
             <Panel title={text.share}>
               <Show
-                when={withoutAccess(data()).length}
+                when={people.data()}
                 fallback={
-                  <>
-                    <p>{text.shareAll}</p>
-                    <Outcome done={share.state().done} problem={null} />
-                  </>
+                  <Show when={people.problem()}>
+                    {(problem) => (
+                      <Actions>
+                        <Retry of={people} />
+                        <Outcome done={null} problem={problem().message} />
+                      </Actions>
+                    )}
+                  </Show>
                 }
               >
-                <ShareForm
-                  people={withoutAccess(data())}
-                  contents={data().contents}
-                  task={share.state()}
-                  onShare={(id, access) =>
-                    void share.run(async () => {
-                      const person = withoutAccess(data())
-                        .find((one) => one.id === id);
-                      collection.accept(
-                        await app.call('PUT /collections/:id/shares/:person', {
-                          path: [props.id, id],
-                          body: { access },
-                        }),
-                      );
-                      return text.shared(firstName(person?.name ?? ''), access);
-                    })}
-                />
+                <Show
+                  when={withoutAccess(data()).length}
+                  fallback={
+                    <>
+                      <p>{text.shareAll}</p>
+                      <Outcome done={share.state().done} problem={null} />
+                    </>
+                  }
+                >
+                  <ShareForm
+                    people={withoutAccess(data())}
+                    contents={data().contents}
+                    task={share.state()}
+                    onShare={(id, access) =>
+                      void share.run(async () => {
+                        const person = withoutAccess(data())
+                          .find((one) => one.id === id);
+                        collection.accept(
+                          await app.call(
+                            'PUT /collections/:id/shares/:person',
+                            {
+                              path: [props.id, id],
+                              body: { access },
+                            },
+                          ),
+                        );
+                        return text.shared(
+                          firstName(person?.name ?? ''),
+                          access,
+                        );
+                      })}
+                  />
+                </Show>
               </Show>
             </Panel>
             <Disclosure title={text.key}>
@@ -365,6 +387,7 @@ export function CollectionPage(props: { id: string }) {
 
 export function RemoveCollection(props: { id: string }) {
   const app = useApplication();
+  const go = useGo();
   const collection = useResource((call) =>
     call('GET /collections/:id', { path: [props.id] })
   );
@@ -373,8 +396,7 @@ export function RemoveCollection(props: { id: string }) {
     void task.run(async () => {
       await app.call('DELETE /collections/:id', { path: [props.id] });
       app.announce(text.removed(name));
-      app.navigation.release();
-      app.navigation.open(address('calendars'));
+      go(address('calendars'));
     });
   }
   return (

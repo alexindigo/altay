@@ -150,6 +150,12 @@ export const screens: Screen[] = [
     '#/server',
     'no-certificate',
   ),
+  extra(
+    'x-local-no-certificate',
+    'No public server, no certificate',
+    '#/server',
+    'local-no-certificate',
+  ),
   extra('x-wait-device', 'Devices must wait', '#/devices/add', 'waiting'),
   extra('x-no-devices', 'No devices', '#/devices', 'first'),
   extra(

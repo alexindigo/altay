@@ -35,8 +35,11 @@ export const Unsaved = createContext<(form: object, unsaved: boolean) => void>(
 );
 
 function problemOfControl(control: Control): string | null {
-  if (control.checkValidity()) return null;
-  if (control.validity.valueMissing && !control.validity.badInput) {
+  if (!control.willValidate) return null;
+  const blank = control.required && !control.value.trim() &&
+    control.type !== 'password' && !control.validity.badInput;
+  if (control.checkValidity() && !blank) return null;
+  if (blank || (control.validity.valueMissing && !control.validity.badInput)) {
     return control.type === 'checkbox' ? text.unchecked : text.missing;
   }
   if (control.validity.customError) return control.validationMessage;
@@ -53,6 +56,8 @@ export function Form(props: {
   style?: Style;
   cancel?: string;
   label?: string;
+  /** Empties the fields after it worked, for passwords. */
+  clears?: boolean;
   onSubmit(value: (name: FieldName) => string, form: HTMLFormElement): unknown;
   children: JSX.Element;
 }) {
@@ -61,6 +66,7 @@ export function Form(props: {
   const id = {};
   let form!: HTMLFormElement;
   let saved = '';
+  let sent = '';
 
   function controls(): Control[] {
     return [...form.elements].filter((element): element is Control =>
@@ -84,6 +90,7 @@ export function Form(props: {
     show(problems);
     if (Object.keys(problems).length) return;
     const data = new FormData(form);
+    sent = contentOf(form);
     props.onSubmit((name) => String(data.get(name) ?? ''), form);
   }
 
@@ -96,8 +103,11 @@ export function Form(props: {
   });
   createEffect(() => props.task.done, (done) => {
     if (done === null) return;
-    saved = contentOf(form);
-    unsaved(id, false);
+    // What was typed since then is not saved.
+    const typed = contentOf(form) !== sent;
+    if (props.clears && !typed) form.reset();
+    saved = typed ? sent : contentOf(form);
+    unsaved(id, typed);
   });
   onCleanup(() => unsaved(id, false));
 
@@ -199,9 +209,9 @@ export function Field(
   },
 ) {
   let input!: HTMLInputElement;
-  /** Only at the start and when the saved value changes. As an attribute it would replace what was typed. */
-  createEffect(() => props.value ?? '', (value) => {
-    if (input.value !== value) input.value = value;
+  /** Only at the start and when the saved value changes, and never over something that was typed. */
+  createEffect(() => props.value ?? '', (value, before = '') => {
+    if (input.value === before) input.value = value;
   });
   return (
     <Labels

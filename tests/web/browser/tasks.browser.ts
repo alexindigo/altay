@@ -32,7 +32,7 @@ Deno.test('tasks', async (t) => {
       await page.title('Welcome to Altay');
       await page.fill('One-time code', 'wrong');
       await page.click('Continue');
-      await page.sees('This is not the code from the log.');
+      await page.sees('This is not the setup code from the log of Altay.');
       assertEquals(await page.focused(), 'One-time code');
       await page.fill('One-time code', SETUP_CODE);
       await page.click('Continue');
@@ -88,7 +88,7 @@ Deno.test('tasks', async (t) => {
       await page.title('Sign in at home');
       await page.fill('Username', 'mara');
       await page.fill('Web password', 'wrong');
-      for (let tries = 1; tries < 10; tries++) {
+      for (let tries = 1; tries < 11; tries++) {
         await page.click('Sign in');
         await page.waitFor(
           `document.querySelector('[role=alert]').textContent.includes('wrong') && !document.querySelector('[aria-disabled]')`,
@@ -96,7 +96,7 @@ Deno.test('tasks', async (t) => {
       }
       await page.click('Sign in');
       await page.sees('Sign-in is paused');
-      await page.sees('Try again at 10:47 AM.');
+      await page.sees('Try again at 10:57 AM.');
     });
 
     await task('add a person, then their device', {}, async (page) => {
@@ -106,7 +106,7 @@ Deno.test('tasks', async (t) => {
       await page.fill('Full name', 'Ada Vale');
       await page.fill('Username', 'jun');
       await page.click('Add a person');
-      await page.sees('Someone else has this username.');
+      await page.sees('Someone has this username already.');
       assertEquals(await page.focused(), 'Username');
       await page.fill('Username', 'ada');
       await page.click('Add a person');
@@ -122,7 +122,7 @@ Deno.test('tasks', async (t) => {
       );
       await page.click('Set up DAVx5');
       await page.title('Connect DAVx5');
-      await page.sees("Ada's phone");
+      await page.sees("Ada's Android phone");
       await page.sees(SECRET);
       await page.sees('https://sync.vale.example/');
     });
@@ -155,7 +155,7 @@ Deno.test('tasks', async (t) => {
       assert(!kept.includes('F7KR'), kept);
     });
 
-    await task('the profile is handed over once', {
+    await task('the profile works again until Done', {
       hash: '#/devices/add/jun',
     }, async (page) => {
       await page.click('Set up Mac');
@@ -164,7 +164,17 @@ Deno.test('tasks', async (t) => {
         const { href } = document.querySelector('a.primary');
         return [(await fetch(href)).status, (await fetch(href)).status];
       })()`);
-      assertEquals([first, second], [200, 404]);
+      assertEquals([first, second], [200, 200]);
+      const profile = await page.evaluate<string>(
+        `document.querySelector('a.primary').href`,
+      );
+      await page.click('Done');
+      await page.title('Devices');
+      await page.waitFor(
+        `(async () => (await fetch(${
+          JSON.stringify(profile)
+        })).status === 404)()`,
+      );
     });
 
     await task('rename and remove a device while the link is down', {
@@ -233,6 +243,145 @@ Deno.test('tasks', async (t) => {
       assertEquals(await page.has('Winter lessons'), false);
     });
 
+    await task('what is typed during a save is not lost', {
+      hash: '#/calendars/weekends',
+    }, async (page) => {
+      await page.hold();
+      await page.fill('Name', 'First');
+      await page.click('Save changes');
+      await page.sees('Saving...');
+      await page.fill('Name', 'Second');
+      await page.release();
+      await page.sees('Saved for everyone who uses it.');
+      assertEquals(
+        await page.evaluate(`document.querySelector('[name=name]').value`),
+        'Second',
+      );
+      await page.click('Devices');
+      await page.sees('Discard your changes?');
+      await page.click('Stay here');
+      await page.click('Save changes');
+      await page.title('Second');
+      await page.click('Devices');
+      await page.title('Devices');
+    });
+
+    await task('a setup that fails says why where it is corrected', {
+      scenario: 'setup',
+    }, async (page) => {
+      await page.fill('One-time code', SETUP_CODE);
+      await page.click('Continue');
+      await page.fill('Full name', '   ');
+      await page.fill('Username', 'ada');
+      await page.fill('Web password', 'secret');
+      await page.click('Continue');
+      await page.sees('Fill this in.');
+      await page.fill('Full name', 'Ada');
+      await page.click('Continue');
+      await page.title('Your first calendar');
+      await page.fill('Name', 'Family');
+      await page.answerNext(409, {
+        error: 'username_taken',
+        message: 'This username cannot be used.',
+        field: 'username',
+      });
+      await page.click('Finish setup');
+      await page.title('Your account');
+      await page.sees('This username cannot be used.');
+      assertEquals(
+        await page.evaluate(
+          `document.querySelector('[name=username]').ariaInvalid`,
+        ),
+        'true',
+      );
+    });
+
+    await task('a failed sign-out says so', {}, async (page) => {
+      await page.answerNext(500, { error: 'internal', message: 'Not now.' });
+      await page.click('Account of Mara Vale');
+      await page.click('Sign out');
+      await page.sees('Not now.');
+      await page.title('Overview');
+      await page.click('Account of Mara Vale');
+      await page.click('Sign out');
+      await page.title('Sign in at home');
+    });
+
+    await task(
+      'an unknown family list is not an empty one',
+      {},
+      async (page) => {
+        await page.failPeople();
+        await page.evaluate(`location.hash = '#/calendars/weekends'`);
+        await page.title('Family weekends');
+        await page.sees('No people now.');
+        assertEquals(
+          await page.has('Everyone in the family has access already.'),
+          false,
+        );
+        await page.evaluate(`location.hash = '#/people/theo/remove'`);
+        await page.sees('This page could not be loaded');
+        assertEquals(await page.has('Remove Theo'), false);
+      },
+    );
+
+    await task('leaving while a device is added is asked about', {
+      hash: '#/devices/add/jun',
+    }, async (page) => {
+      await page.hold();
+      await page.click('Set up DAVx5');
+      await page.click('People');
+      await page.sees('Close this setup?');
+      await page.click('Close setup');
+      await page.release();
+      await page.title('People');
+      await page.click('Calendars');
+      await page.title('Calendars and address books');
+    });
+
+    await task('a confirmed removal goes away by itself', {
+      scenario: 'down',
+      hash: '#/devices',
+    }, async (page) => {
+      await page.sees("Theo's old iPad / Removal pending");
+      await page.evaluate(`(() => {
+        const real = fetch;
+        window.fetch = async (...asked) => {
+          const answer = await (await real(...asked)).json();
+          return Response.json({ ...answer, removals: [] });
+        };
+        document.dispatchEvent(new Event('visibilitychange'));
+      })()`);
+      await page.waitFor(`!document.querySelector('.notice.warn')`);
+    });
+
+    await task('the certificate is shown without a public server', {
+      scenario: 'local-no-certificate',
+      hash: '#/devices/add',
+    }, async (page) => {
+      await page.click('See certificate');
+      await page.title('Public server');
+      await page.sees('There is no valid certificate');
+      await page.sees('One address, at home and away');
+    });
+
+    await task('an edit that was not applied is deleted', {
+      scenario: 'attention',
+      hash: '#/refused/concert',
+    }, async (page) => {
+      await page.click('Delete edit at 4:30 PM');
+      await page.sees('This edit is then gone for good.');
+      await page.sees('The event stays as it is.');
+      await page.click('Cancel');
+      await page.click('Delete edit at 4:30 PM');
+      await page.click('Delete');
+      await page.title('Conflicts and history');
+      await page.sees('Two versions');
+      assertEquals(await page.has('Edit not applied'), false);
+      await page.back();
+      await page.sees('There is no such edit any more');
+    });
+
     await task('unsaved changes are asked about', {
       hash: '#/calendars/weekends',
     }, async (page) => {
@@ -253,6 +402,62 @@ Deno.test('tasks', async (t) => {
       await page.title('Devices');
       await page.back();
       await page.title('Family weekends');
+    });
+
+    await task('Back and signing out are asked about too', {
+      hash: '#/calendars',
+    }, async (page) => {
+      await page.click('Manage Family weekends');
+      await page.title('Family weekends');
+      await page.fill('Name', 'Changed');
+      const kept = `document.querySelector('[name=name]').value === 'Changed'`;
+      for (let times = 0; times < 2; times++) {
+        await page.back();
+        await page.sees('Discard your changes?');
+        await page.click('Stay here');
+        await page.waitFor(`location.hash === '#/calendars/weekends'`);
+        assertEquals(await page.evaluate(kept), true);
+      }
+      await page.evaluate(
+        `location.hash = '#/devices'; location.hash = '#/people'`,
+      );
+      await page.sees('Discard your changes?');
+      await page.click('Stay here');
+      assertEquals(await page.evaluate(kept), true);
+      await page.click('Account of Mara Vale');
+      await page.click('Sign out');
+      await page.sees('Discard your changes?');
+      await page.click('Stay here');
+      assertEquals(await page.evaluate(kept), true);
+      await page.answerNext(500, { error: 'internal', message: 'Not now.' });
+      await page.click('Account of Mara Vale');
+      await page.click('Sign out');
+      await page.click('Discard');
+      await page.sees('Not now.');
+      assertEquals(await page.evaluate(kept), true);
+      // The first of the two moves was a step of its own, so Back leads there.
+      await page.back();
+      await page.sees('Discard your changes?');
+      await page.click('Discard');
+      await page.title('Devices');
+    });
+
+    await task('who has left is not taken along', {
+      scenario: 'local',
+      hash: '#/server/pair',
+    }, async (page) => {
+      await page.fill('Pairing code', 'x'.repeat(200));
+      await page.hold();
+      await page.click('Pair server');
+      await page.click('People');
+      await page.click('Discard');
+      await page.title('People');
+      await page.release();
+      await page.waitFor(
+        `document.querySelector('[role=status].sr').textContent.includes('paired')`,
+      );
+      await page.title('People');
+      assertEquals(await page.evaluate('location.hash'), '#/people');
     });
 
     await task('choose a version in a conflict', {
@@ -368,9 +573,7 @@ Deno.test('tasks', async (t) => {
     }, async (page) => {
       const count =
         `[...document.querySelectorAll('a')].filter((a) => a.textContent === 'History').length`;
-      assertEquals(await page.evaluate(count), 20);
-      await page.click('Show more');
-      await page.waitFor(`${count} === 40`);
+      assertEquals(await page.evaluate(count), 25);
       await page.click('Show more');
       await page.waitFor(`${count} === 45`);
       assertEquals(await page.has('Show more'), false);
@@ -389,7 +592,7 @@ Deno.test('tasks', async (t) => {
       await page.sees('It belongs to another Home');
       await page.fill('Pairing code', 'unreachable');
       await page.click('Pair server');
-      await page.sees('The public server did not answer.');
+      await page.sees('The public server does not answer.');
       assertEquals(
         await page.evaluate(`document.querySelector('[name=code]').value`),
         'unreachable',
@@ -454,7 +657,7 @@ Deno.test('tasks', async (t) => {
       await page.fill('Repeat web password', 'second');
       await page.fill('Current web password', 'wrong');
       await page.click('Change password');
-      await page.sees('This is not your present password.');
+      await page.sees('The current password is wrong.');
       await page.fill('Current web password', 'first');
       await page.click('Change password');
       await page.sees('Your web password was changed.');
@@ -480,7 +683,7 @@ Deno.test('tasks', async (t) => {
       await page.click('I checked all devices and their access.');
       await page.click('Finish review');
       await page.title('Overview');
-      await page.sees('Nothing needs attention');
+      await page.sees("Theo's old iPad / Removal pending");
     });
 
     await task('go on without a lost calendar', {
