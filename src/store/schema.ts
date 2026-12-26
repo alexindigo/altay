@@ -143,6 +143,79 @@ CREATE TABLE seal_roots (
 ) STRICT, WITHOUT ROWID;
 `,
 }, {
+  id: 2,
+  name: 'administration',
+  sql: `
+-- Home only: what the web pages manage. A person is an account with a name and a role.
+CREATE TABLE people (
+  id TEXT PRIMARY KEY REFERENCES accounts (id),
+  ord INTEGER NOT NULL UNIQUE,   -- in the order in which they were added
+  name TEXT NOT NULL,
+  folded TEXT NOT NULL UNIQUE,   -- the username, without differences that people overlook
+  role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+  password TEXT                  -- algorithm, rounds, salt and hash. NULL: cannot sign in to the pages
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  hash TEXT NOT NULL UNIQUE,     -- SHA-256 of the text in the cookie
+  person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+  browser TEXT NOT NULL,
+  used INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX sessions_person ON sessions (person);
+
+-- Who may use what. The keyrings of all devices follow from it. The owner is one of them.
+CREATE TABLE grants (
+  collection TEXT NOT NULL REFERENCES paths (collection),
+  person TEXT NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+  access TEXT NOT NULL CHECK (access IN ('read', 'write')),
+  owner INTEGER NOT NULL CHECK (owner IN (0, 1)),
+  PRIMARY KEY (collection, person),
+  CHECK (owner = 0 OR access = 'write')
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX grants_owner ON grants (collection) WHERE owner = 1;
+
+CREATE TABLE device_details (
+  device TEXT PRIMARY KEY REFERENCES devices (device) ON DELETE CASCADE,
+  person TEXT NOT NULL REFERENCES people (id),
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('iphone', 'mac', 'davx5', 'thunderbird')),
+  seen INTEGER                   -- the last request to Home, to the minute
+) STRICT, WITHOUT ROWID;
+
+-- What the pages show about a removed device until the Facade has confirmed its removal.
+CREATE TABLE removals (
+  device TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  person TEXT NOT NULL,
+  person_name TEXT NOT NULL,
+  username TEXT NOT NULL,
+  time INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
+-- 1: the admin has seen that this edit could not be read.
+ALTER TABLE rejected ADD COLUMN checked INTEGER NOT NULL DEFAULT 0 CHECK (checked IN (0, 1));
+
+-- Versions that lost, and since when Home knows that. The setting below counts from then.
+CREATE TABLE conflicts (
+  rev TEXT PRIMARY KEY REFERENCES revisions (rev) ON DELETE CASCADE,
+  since INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
+-- What the admin has set. Without the row everything has its default.
+CREATE TABLE settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  conflict_days INTEGER NOT NULL CHECK (conflict_days >= 1)
+) STRICT;
+
+-- The one restore that the admin has not finished reviewing.
+CREATE TABLE restores (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  backup INTEGER                 -- when the backup was made. NULL: not known
+) STRICT;
+`,
+}, {
   id: 4,
   name: 'refused edits',
   sql: `
