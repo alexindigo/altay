@@ -1,6 +1,7 @@
 // GET, HEAD, PUT and DELETE.
 import type { CollectionType } from '#altay/contract/revision.ts';
 import {
+  type Collection,
   type Condition,
   MAX_ITEM_BYTES,
   type NewItem,
@@ -113,6 +114,17 @@ export function requireFitting(
   }
 }
 
+/** Many apps drop an edit that is refused with 412. The web pages of Home can still show and restore it. */
+async function keep(
+  collection: Collection,
+  name: string,
+  item: NewItem,
+): Promise<void> {
+  const kept = await collection.keepRefused(name, item);
+  if (kept.kind !== 'failed') return;
+  console.warn(`dav: a refused edit was not kept (${kept.reason})`);
+}
+
 export async function put(dav: Dav): Promise<Response> {
   const { target, request, session } = dav;
   requireOwnUser(session, target);
@@ -133,9 +145,13 @@ export async function put(dav: Dav): Promise<Response> {
     collection.props.components,
   );
   const place = { path: collection.path, name: target.name };
-  const result: Result = dav.reads.refuses(session.device, place)
-    ? { kind: 'precondition-failed' }
-    : await collection.put(target.name, item, writeCondition(dav));
+  const result: Result =
+    !dav.ifHolds || dav.reads.refuses(session.device, place)
+      ? { kind: 'precondition-failed' }
+      : await collection.put(target.name, item, writeCondition(dav));
+  if (result.kind === 'precondition-failed' || result.kind === 'exists') {
+    await keep(collection, target.name, item);
+  }
   if (result.kind === 'not-found') throw new DavError(409);
   const { created, etag } = succeed(result, {
     ...target,

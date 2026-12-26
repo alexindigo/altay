@@ -31,8 +31,10 @@ export type Dav = Services & {
   request: Request;
   session: Session;
   target: Target;
-  /** What the `If` header says about the target. It holds, or there would be no handler. */
+  /** What the `If` header says about the target. */
   condition: Condition;
+  /** False only for a PUT, which keeps the edit before it refuses. Everything else is refused at once. */
+  ifHolds: boolean;
 };
 
 export type Run = (dav: Dav) => Response | Promise<Response>;
@@ -92,13 +94,22 @@ export function handle(
     try {
       const target = parsePath(new URL(raw.url).pathname);
       // RFC 4918, section 10.4: a false `If` stops every method.
-      const condition = await checkIf(session, raw.headers, target);
+      const condition = await checkIf(session, raw.headers, target).catch(
+        (error) => {
+          const waits = raw.method === 'PUT' && target.kind === 'item';
+          if (waits && error instanceof DavError && error.status === 412) {
+            return null;
+          }
+          throw error;
+        },
+      );
       response = await run({
         ...context.app as Services,
         request: raw,
         session,
         target,
-        condition,
+        condition: condition ?? {},
+        ifHolds: condition !== null,
       });
     } catch (error) {
       response = failure(error);
