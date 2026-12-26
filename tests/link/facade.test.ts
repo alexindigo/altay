@@ -5,6 +5,7 @@ import { newId } from '#altay/crypto/ids.ts';
 import { FacadeLink } from '#altay/link/facade.ts';
 import type { LinkError } from '#altay/net/link-error.ts';
 import { rows } from '#altay/store/database.ts';
+import { hasProcessed } from '#altay/store/log.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import type { LinkCall } from '#altay/net/link-server.ts';
@@ -109,6 +110,26 @@ Deno.test('a page that does not fit, or is none, is refused as a whole', async (
     );
     assertEquals(store.processed(), first.at);
     assertEquals(await push(first.at, second), { processed: second.at });
+  });
+});
+
+Deno.test('a page can have gaps, and still covers every run before its end', async () => {
+  await withFacade(async ({ node, link, call }) => {
+    const next = newId();
+    const runs = [...STATE.runs, { run: next, first: 10, last: 10 }];
+    await link.handlers.hello({ ...STATE, runs }, call);
+    const entries: Entry[] = [
+      { at: `${RUN}.1`, type: 'started' },
+      { at: `${RUN}.4`, type: 'merged' },
+      { at: `${next}.10`, type: 'started' },
+    ];
+    await link.handlers.push(
+      { after: null, answers: 0, ...page(...entries) },
+      call,
+    );
+    const processed = (cut: string) => node.read((db) => hasProcessed(db, cut));
+    assertEquals(await processed(`${RUN}.9`), true);
+    assertEquals(await processed(`${next}.11`), false);
   });
 });
 

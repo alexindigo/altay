@@ -12,7 +12,7 @@ import { contains, readNode, type Role } from '../log.ts';
 import type { Store } from '../store.ts';
 import { applyEntries, dropCollection, reject } from './apply.ts';
 import { allPage, dropAside, hasAside, putAside } from './aside.ts';
-import { seqOf } from './cuts.ts';
+import { processedUpTo, rolledBack, seqOf } from './cuts.ts';
 import {
   forgetExchange,
   type Greeting,
@@ -26,13 +26,13 @@ import { confirm, isConfirmed, outgoing } from './outgoing.ts';
 import {
   headOf,
   noteProcessed,
+  peerRunsOf,
   readCuts,
   receiveTable,
   runsOf,
   setProcessed,
   stateOf,
 } from './peer.ts';
-import { rolledBack } from './cuts.ts';
 import { prepareTakeOver, type TakeOver } from './take-over.ts';
 
 export type Guard = () => void;
@@ -61,12 +61,7 @@ export class LinkStore {
   }
 
   #look<T>(work: (db: Database) => T): T {
-    const { db, close } = this.#store.openSnapshot();
-    try {
-      return work(db);
-    } finally {
-      close();
-    }
+    return this.#store.look(work);
   }
 
   head(): Cut {
@@ -162,7 +157,11 @@ export class LinkStore {
       this.#store.commit(() => {
         requireCut();
         applyEntries(this.#store, db, entries, arrivals, this.#store.clock());
-        noteProcessed(db, [...entries.map(({ at }) => at), through]);
+        // A log can have gaps, also at the end of a run.
+        noteProcessed(db, [
+          ...entries.map(({ at }) => at),
+          ...processedUpTo(through, peerRunsOf(db)),
+        ]);
         setProcessed(db, through);
       });
     });

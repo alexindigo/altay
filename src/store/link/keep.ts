@@ -37,14 +37,8 @@ export function writeLink(db: Database, column: Column, value: unknown): void {
 }
 
 /** The value now. The calls of `src/net/` do not wait. */
-function look<T>(store: Store, column: Column): T | null {
-  const { db, close } = store.openSnapshot();
-  try {
-    return readLink<T>(db, column);
-  } finally {
-    close();
-  }
-}
+const look = <T>(store: Store, column: Column): T | null =>
+  store.look((db) => readLink<T>(db, column));
 
 /** This node's certificate and key for the link. Made once. */
 export async function linkCredential(store: Store): Promise<Credential> {
