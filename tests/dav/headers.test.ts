@@ -1,13 +1,14 @@
 import { assertEquals, assertThrows } from '@std/assert';
 import {
+  bothConditions,
   conditionOf,
   depthOf,
   destinationOf,
   overwriteOf,
   parseEntityTags,
-  parseMediaType,
 } from '#altay/dav/headers.ts';
 import { DavError } from '#altay/dav/http.ts';
+import { parseMediaType } from '#altay/dav/media-type.ts';
 import { parseLogin, plainUsername } from '#altay/dav/auth.ts';
 import { basic } from './samples.ts';
 
@@ -28,7 +29,9 @@ Deno.test('lists of entity tags', () => {
     { weak: true, tag: '"b,c"' },
     { weak: false, tag: '"\u00fc"' },
   ]);
-  for (const text of ['', 'a', '"a', '"a" "b"', ',']) {
+  for (
+    const text of ['', 'a', '"a', '"a" "b"', ',', '"a b"', '"a\tb"', '"\x7f"']
+  ) {
     assertEquals(parseEntityTags(text), null, text);
   }
 });
@@ -133,4 +136,28 @@ Deno.test('a username that iOS percent-encoded', () => {
   assertEquals(plainUsername('anna%40example.org'), 'anna@example.org');
   assertEquals(plainUsername('100%'), '100%');
   assertEquals(plainUsername('a%FFb'), 'a%FFb');
+});
+
+Deno.test('two conditions together are never weaker than one of them', () => {
+  assertEquals(bothConditions({ match: ['"a"'] }, { match: '*' }), {
+    match: ['"a"'],
+  });
+  assertEquals(bothConditions({ match: '*' }, { match: ['"a"'] }), {
+    match: ['"a"'],
+  });
+  assertEquals(
+    bothConditions({ match: ['"a"', '"b"'] }, { match: ['"b"', '"c"'] }),
+    { match: ['"b"'] },
+  );
+  assertEquals(bothConditions({ match: ['"a"'] }, { match: ['"b"'] }), {
+    match: [],
+  });
+  assertEquals(
+    bothConditions({ noneMatch: ['"a"'], token: 't' }, { noneMatch: ['"b"'] }),
+    { noneMatch: ['"a"', '"b"'], token: 't' },
+  );
+  assertEquals(bothConditions({ noneMatch: ['"a"'] }, { noneMatch: '*' }), {
+    noneMatch: '*',
+  });
+  assertEquals(bothConditions({}, {}), {});
 });

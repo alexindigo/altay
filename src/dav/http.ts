@@ -7,6 +7,7 @@ import {
   serialize,
   XmlError,
 } from './xml.ts';
+import { parseMediaType } from './media-type.ts';
 import { DAV } from './names.ts';
 
 /** No scheduling and no free/busy. */
@@ -108,7 +109,8 @@ export async function readXml(request: Request): Promise<Element | null> {
   if (bytes === null) throw new DavError(413);
   if (bytes.byteLength === 0) return null;
   try {
-    return parseXml(decodeXml(bytes));
+    const media = parseMediaType(request.headers.get('content-type') ?? '');
+    return parseXml(decodeXml(bytes, media.charset));
   } catch (error) {
     if (!(error instanceof XmlError)) throw error;
     throw error.externalEntity

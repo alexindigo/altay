@@ -1,5 +1,6 @@
 // The `If` header (RFC 4918, section 10.4), with sync tokens (RFC 6578, section 5).
 import type { Condition, Session } from '#altay/contract/vault.ts';
+import { bothConditions, OPAQUE_TAG } from './headers.ts';
 import { DavError } from './http.ts';
 import { parsePath, pathOfHref, type Target } from './paths.ts';
 import { resolve, type Resource } from './resources.ts';
@@ -33,7 +34,10 @@ export function parseIf(text: string): List[] | null {
 
 function parseChecks(text: string): Check[] | null {
   const checks: Check[] = [];
-  const pattern = /\s*(Not\b\s*)?(?:<([^<>\s]+)>|\[(?:W\/)?("[^"]*")\])\s*/iy;
+  const pattern = new RegExp(
+    `\\s*(Not\\b\\s*)?(?:<([^<>\\s]+)>|\\[(?:W/)?(${OPAQUE_TAG})\\])\\s*`,
+    'iy',
+  );
   while (pattern.lastIndex < text.length) {
     const match = pattern.exec(text);
     if (match === null) return null;
@@ -103,13 +107,16 @@ function conditionFrom(
   place: Target,
   target: Target,
 ): Condition {
-  const condition: Condition = {};
-  for (const { not, kind, value } of checks) {
-    if (not) continue;
-    if (kind === 'etag' && isSame(place, target)) condition.match = [value];
-    if (kind === 'token' && isParent(place, target)) condition.token = value;
-  }
-  return condition;
+  return checks
+    .map(({ not, kind, value }): Condition => {
+      if (kind === 'etag' && isSame(place, target)) {
+        return not ? { noneMatch: [value] } : { match: [value] };
+      }
+      return kind === 'token' && !not && isParent(place, target)
+        ? { token: value }
+        : {};
+    })
+    .reduce(bothConditions, {});
 }
 
 async function find(session: Session, place: Target): Promise<Resource | null> {

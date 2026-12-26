@@ -27,12 +27,13 @@ export type Plan = { change: Change; outcomes: Outcome[]; failed: boolean };
 
 type Verdict = { change: Change } | { status: number; condition?: Element };
 
-/** What an app may set. `null` as text means `remove`. */
+/** What an app may set. `null` as text means `remove`, and as type a place that keeps nothing. */
 function changeOf(
-  type: CollectionType,
+  type: CollectionType | null,
   { ns, name }: Element,
   text: string | null,
 ): Verdict | null {
+  if (type === null) return null;
   const key = propertyKey(ns, name);
   if (key === propertyKey(DAV, 'displayname')) {
     return { change: { displayName: text ?? '' } };
@@ -99,7 +100,7 @@ const NOT_KEPT = new Set(
 );
 
 function judge(
-  type: CollectionType,
+  type: CollectionType | null,
   { set, prop }: Instruction,
   creating: boolean,
 ): Verdict {
@@ -123,7 +124,7 @@ function judge(
 
 /** All or nothing: one failure makes the others fail with 424. */
 export function planChange(
-  type: CollectionType,
+  type: CollectionType | null,
   instructions: Instruction[],
   creating: boolean,
 ): Plan {

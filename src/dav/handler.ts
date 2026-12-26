@@ -5,9 +5,10 @@ import type {
   PathfinderRequest,
 } from '@pathfinder/pathfinder';
 import type { Content } from '#altay/contract/content.ts';
-import type { Session, Vault } from '#altay/contract/vault.ts';
+import type { Condition, Session, Vault } from '#altay/contract/vault.ts';
 import { authenticate, challenge, MAX_SKIPPED_BYTES } from './auth.ts';
 import { COMPLIANCE, DavError, skipBody } from './http.ts';
+import { checkIf } from './if-header.ts';
 import { parsePath, ROOT, type Target } from './paths.ts';
 
 export type Services = {
@@ -21,6 +22,8 @@ export type Dav = Services & {
   request: Request;
   session: Session;
   target: Target;
+  /** What the `If` header says about the target. It holds, or there would be no handler. */
+  condition: Condition;
 };
 
 export type Run = (dav: Dav) => Response | Promise<Response>;
@@ -72,20 +75,25 @@ export function handle(
 ): (request: PathfinderRequest, context: Context) => Promise<Response> {
   return async (request, context) => {
     const raw = request._raw;
+    const session = (context.state as LoginState).session as Session;
+    let response: Response;
     try {
-      const response = await run({
+      const target = parsePath(new URL(raw.url).pathname);
+      // RFC 4918, section 10.4: a false `If` stops every method.
+      const condition = await checkIf(session, raw.headers, target);
+      response = await run({
         ...context.app as Services,
         request: raw,
-        session: (context.state as LoginState).session as Session,
-        target: parsePath(new URL(raw.url).pathname),
+        session,
+        target,
+        condition,
       });
-      await skipBody(raw, MAX_SKIPPED_BYTES);
-      return withCompliance(response);
     } catch (error) {
-      const response = failure(error);
-      await skipBody(raw, MAX_SKIPPED_BYTES).catch(() => {});
-      return withCompliance(response);
+      response = failure(error);
     }
+    // What is done is done, also when the rest of the body never comes.
+    await skipBody(raw, MAX_SKIPPED_BYTES).catch(() => {});
+    return withCompliance(response);
   };
 }
 

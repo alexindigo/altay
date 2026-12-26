@@ -4,12 +4,13 @@ import {
   conditionOf,
   partsOf,
   propfindBody,
+  put,
   readPart,
   valueOf,
   withServer,
   type World,
 } from './harness.ts';
-import { xml } from './samples.ts';
+import { event, xml } from './samples.ts';
 import { ZONE } from './zone.ts';
 
 const HOME = '/dav/calendars/anna/';
@@ -286,5 +287,40 @@ Deno.test('PROPPATCH elsewhere gives a status for each property', async () => {
       body: xml('D:propertyupdate', set('<D:displayname>X</D:displayname>')),
     });
     assertEquals(full.status, 507);
+  });
+});
+
+Deno.test('the last of several types counts', async () => {
+  await withServer(async ({ send }) => {
+    const type = (name: string) =>
+      set(`<D:resourcetype><D:collection/><${name}/></D:resourcetype>`);
+    const at = async (path: string, ...types: string[]) =>
+      (await send('MKCOL', path, {
+        body: xml('D:mkcol', types.map(type).join('')),
+      })).status;
+    assertEquals(await at(`${HOME}a/`, 'C:calendar', 'C:calendar'), 201);
+    assertEquals(await at(`${HOME}b/`, 'S:special', 'C:calendar'), 201);
+    assertEquals(await at(`${HOME}c/`, 'C:calendar', 'S:special'), 403);
+  });
+});
+
+Deno.test('removing what is not there is no error, also on an item', async () => {
+  await withServer(async (world) => {
+    const item = `${HOME}work/a.ics`;
+    await put(world, item, event('a'));
+    const remove = '<D:remove><D:prop><S:nothing/></D:prop></D:remove>';
+    for (const path of [item, HOME, `${HOME}work/`]) {
+      const answer = await world.send('PROPPATCH', path, {
+        body: xml('D:propertyupdate', remove),
+      });
+      assertEquals([...partsOf(answer)[0].found.keys()], ['nothing'], path);
+      const mixed = await world.send('PROPPATCH', path, {
+        body: xml('D:propertyupdate', remove + set('<D:getetag>x</D:getetag>')),
+      });
+      assertEquals([...partsOf(mixed)[0].other], [
+        ['nothing', 'HTTP/1.1 424 Failed Dependency'],
+        ['getetag', 'HTTP/1.1 403 Forbidden'],
+      ], path);
+    }
   });
 });

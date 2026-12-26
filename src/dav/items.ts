@@ -8,9 +8,9 @@ import {
 import type { Content } from '#altay/contract/content.ts';
 import { methodNotAllowed } from './options.ts';
 import type { Dav } from './handler.ts';
-import { conditionOf, parseMediaType } from './headers.ts';
+import { bothConditions, conditionOf } from './headers.ts';
+import { parseMediaType } from './media-type.ts';
 import { DavError, readBody } from './http.ts';
-import { checkIf } from './if-header.ts';
 import { CALDAV } from './names.ts';
 import { collectionHref, itemHref, type Target } from './paths.ts';
 import { CONTENT_TYPE } from './properties.ts';
@@ -25,10 +25,14 @@ function hrefOfItem(target: ItemTarget): string {
 }
 
 /** The conditions of the request, from `If-Match`, `If-None-Match` and `If`. */
-export async function writeCondition(dav: Dav): Promise<Condition> {
-  const own = conditionOf(dav.request.headers);
-  const extra = await checkIf(dav.session, dav.request.headers, dav.target);
-  return { ...extra, ...own };
+export function writeCondition(dav: Dav): Condition {
+  return bothConditions(dav.condition, conditionOf(dav.request.headers));
+}
+
+/** A collection exists, but has no ETag. */
+export function requireNoTag(dav: Dav): void {
+  const { match, noneMatch } = conditionOf(dav.request.headers);
+  if (Array.isArray(match) || noneMatch === '*') throw new DavError(412);
 }
 
 export async function get(dav: Dav): Promise<Response> {
@@ -121,8 +125,7 @@ export async function put(dav: Dav): Promise<Response> {
     target.type,
     collection.props.components,
   );
-  const condition = await writeCondition(dav);
-  const result = await collection.put(target.name, item, condition);
+  const result = await collection.put(target.name, item, writeCondition(dav));
   if (result.kind === 'not-found') throw new DavError(409);
   const { created, etag } = succeed(result, {
     ...target,
@@ -144,19 +147,15 @@ export async function remove(dav: Dav): Promise<Response> {
   }
   const collection = await findCollection(session, target);
   if (collection === null) throw new DavError(404);
-  const condition = await writeCondition(dav);
   if (target.kind === 'item') {
-    const result = await collection.remove(target.name, condition);
+    const result = await collection.remove(target.name, writeCondition(dav));
     succeed(result, {
       ...target,
       href: hrefOfItem(target),
       privilege: 'unbind',
     });
   } else {
-    // A collection has no ETag.
-    if (Array.isArray(condition.match) || condition.noneMatch === '*') {
-      throw new DavError(412);
-    }
+    requireNoTag(dav);
     succeed(await session.removeCollection(target.path), {
       ...target,
       name: null,

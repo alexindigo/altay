@@ -13,10 +13,16 @@ export function depthOf(headers: Headers, missing: Depth): Depth {
 
 export type EntityTag = { weak: boolean; tag: string };
 
+/** RFC 9110, section 8.8.3: no blanks and no control characters inside. */
+export const OPAQUE_TAG = '"[\\x21\\x23-\\x7e\\x80-\\xff]*"';
+
 /** `tag` keeps its quotes. `null` when the text is not a list of entity tags. */
 export function parseEntityTags(text: string): EntityTag[] | null {
   const tags: EntityTag[] = [];
-  const pattern = /[ \t]*(?:(W\/)?("[^"]*")[ \t]*)?(,|$)/y;
+  const pattern = new RegExp(
+    `[ \\t]*(?:(W/)?(${OPAQUE_TAG})[ \\t]*)?(,|$)`,
+    'y',
+  );
   while (pattern.lastIndex < text.length || tags.length === 0) {
     const match = pattern.exec(text);
     if (match === null) return null;
@@ -61,23 +67,37 @@ export function conditionOf(headers: Headers): Condition {
   return condition;
 }
 
+/** What must hold when both conditions must hold. An empty `match` can never hold. */
+export function bothConditions(a: Condition, b: Condition): Condition {
+  const both: Condition = {};
+  const match = bothMatch(a.match, b.match);
+  if (match !== undefined) both.match = match;
+  const noneMatch = bothNoneMatch(a.noneMatch, b.noneMatch);
+  if (noneMatch !== undefined) both.noneMatch = noneMatch;
+  const token = a.token ?? b.token;
+  if (token !== undefined) both.token = token;
+  return both;
+}
+
+type Tags = '*' | string[] | undefined;
+
+function bothMatch(a: Tags, b: Tags): Tags {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.filter((tag) => b.includes(tag));
+  }
+  return Array.isArray(a) ? a : b ?? a;
+}
+
+function bothNoneMatch(a: Tags, b: Tags): Tags {
+  if (a === '*' || b === '*') return '*';
+  return a === undefined || b === undefined ? a ?? b : [...a, ...b];
+}
+
 /** RFC 4918, section 10.6. */
 export function overwriteOf(headers: Headers): boolean {
   const value = headers.get('overwrite')?.trim().toUpperCase() ?? 'T';
   if (value !== 'T' && value !== 'F') throw new DavError(400);
   return value === 'T';
-}
-
-export type MediaType = { type: string; charset: string | null };
-
-export function parseMediaType(text: string): MediaType {
-  const [type, ...parameters] = text.split(';');
-  let charset: string | null = null;
-  for (const parameter of parameters) {
-    const match = /^\s*charset\s*=\s*"?([^"\s]+)"?\s*$/i.exec(parameter);
-    if (match !== null) charset = match[1].toLowerCase();
-  }
-  return { type: type.trim().toLowerCase(), charset };
 }
 
 /**

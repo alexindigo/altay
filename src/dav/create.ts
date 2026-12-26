@@ -1,6 +1,7 @@
 // MKCALENDAR (RFC 4791, section 5.3.1) and extended MKCOL (RFC 5689).
 import type { CollectionType, Props } from '#altay/contract/revision.ts';
 import type { Dav } from './handler.ts';
+import { conditionOf } from './headers.ts';
 import { DavError, readXml, xmlResponse } from './http.ts';
 import {
   type Instruction,
@@ -32,15 +33,18 @@ function locationCondition(type: CollectionType): Element {
 }
 
 /**
- * The types asked for, without `collection`. `null` when the app named none.
+ * The type asked for, apart from `collection`. `null` when the app named none, and the last one if it
+ * named several.
  * For example `calendar`, `addressbook`, or `subscribed` for a subscription of macOS.
  */
 export function requestedType(
   instructions: Instruction[],
 ): CollectionType | 'other' | null {
-  const types = instructions
-    .filter(({ set, prop }) => set && isNamed(prop, DAV, 'resourcetype'))
-    .flatMap(({ prop }) => elements(prop))
+  const last = instructions.findLast(({ set, prop }) =>
+    set && isNamed(prop, DAV, 'resourcetype')
+  );
+  if (last === undefined) return null;
+  const types = elements(last.prop)
     .filter((entry) => !isNamed(entry, DAV, 'collection'));
   if (types.length === 0) return null;
   if (types.length > 1) return 'other';
@@ -56,6 +60,8 @@ async function requireFreePlace(
 ): Promise<CollectionTarget> {
   const { session, target } = dav;
   requireOwnUser(session, target);
+  // Nothing is here yet, so nothing can match.
+  if (conditionOf(dav.request.headers).match) throw new DavError(412);
   if (target.kind === 'unknown') {
     throw new DavError(403, locationCondition(type));
   }

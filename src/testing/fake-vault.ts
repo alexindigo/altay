@@ -338,9 +338,7 @@ export class FakeVault implements Vault {
         ) return { kind: 'uid-conflict', name: entry.name };
       }
     }
-    if (
-      leaving === undefined && !ahead && old !== null && old.item.uid !== uid
-    ) {
+    if (!ahead && old !== null && old.item.uid !== uid) {
       return { kind: 'uid-changed' };
     }
     const etag = `"r.${++this.#clock}"`;

@@ -38,7 +38,7 @@ export async function move(dav: Dav): Promise<Response> {
   const result = await session.move(
     { path: from.path, name: from.name },
     { path: to.path, name: to.name },
-    await writeCondition(dav),
+    writeCondition(dav),
     overwrite,
   );
   const { created } = succeed(result, {

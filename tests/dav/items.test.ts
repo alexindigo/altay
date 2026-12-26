@@ -1,5 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { MAX_ITEM_BYTES } from '#altay/contract/vault.ts';
+import { createDav } from '#altay/dav/app.ts';
+import { SmallContent } from './small-content.ts';
 import {
   type Answer,
   conditionOf,
@@ -8,7 +10,7 @@ import {
   VCF,
   withServer,
 } from './harness.ts';
-import { card, event, task } from './samples.ts';
+import { basic, card, event, family, PASSWORD, task, xml } from './samples.ts';
 
 const WORK = '/dav/calendars/anna/work/';
 
@@ -331,9 +333,17 @@ Deno.test('MOVE to another calendar and within one', async () => {
       412,
       null,
     ]);
-    assertEquals(await move(from, `${school}b.ics`), [204, null]);
-    await put(world, from, event('b'));
-    assertEquals(await move(from, `${school}c.ics`), [409, 'no-uid-conflict']);
+    // Another UID stays, although overwriting is allowed (RFC 4791, 5.3.2.1).
+    assertEquals(await move(from, `${school}b.ics`), [409, 'no-uid-conflict']);
+    assertEquals((await send('GET', from)).text, event('b'));
+    assertEquals((await send('GET', `${school}b.ics`)).text, event('a'));
+    await put(world, `${WORK}same.ics`, event('a'));
+    assertEquals(await move(`${WORK}same.ics`, `${school}b.ics`), [204, null]);
+    await put(world, `${WORK}same.ics`, event('a'));
+    assertEquals(await move(`${WORK}same.ics`, `${school}c.ics`), [
+      409,
+      'no-uid-conflict',
+    ]);
     assertEquals(await move(from, from), [403, null]);
     assertEquals(await move(from, 'https://other.example/dav/x'), [502, null]);
     assertEquals(await move(from, '/dav/calendars/anna/none/b.ics'), [
@@ -366,4 +376,63 @@ Deno.test('tasks go where tasks are kept', async () => {
     const answer = await world.send('GET', '/dav/calendars/anna/tasks/t.ics');
     assertEquals(answer.text, task('t'));
   });
+});
+
+Deno.test('a false If header stops every method', async () => {
+  await withServer(async (world) => {
+    const { send } = world;
+    await put(world, `${WORK}a.ics`, event('a'));
+    const status = async (
+      method: string,
+      path: string,
+      headers: Record<string, string> = { if: '(<DAV:no-lock>)' },
+      body?: string,
+    ) => (await send(method, path, { headers, body })).status;
+    const name = xml(
+      'D:propertyupdate',
+      '<D:set><D:prop><D:displayname>X</D:displayname></D:prop></D:set>',
+    );
+    assertEquals(await status('GET', `${WORK}a.ics`), 412);
+    assertEquals(await status('MKCALENDAR', '/dav/calendars/anna/new/'), 412);
+    assertEquals(await status('PROPPATCH', WORK, undefined, name), 412);
+    assertEquals(await status('DELETE', WORK), 412);
+    const any = { 'if-match': '*' };
+    const none = { 'if-none-match': '*' };
+    assertEquals(
+      await status('MKCALENDAR', '/dav/calendars/anna/new/', any),
+      412,
+    );
+    assertEquals(await status('PROPPATCH', WORK, none, name), 412);
+    assertEquals(await status('PROPPATCH', WORK, any, name), 207);
+    assertEquals(
+      await status('MKCALENDAR', '/dav/calendars/anna/new/', none),
+      201,
+    );
+    assertEquals(
+      await status('GET', `${WORK}a.ics`, { if: '(Not <DAV:no-lock>)' }),
+      200,
+    );
+  });
+});
+
+Deno.test('a body that breaks off does not hide what was done', async () => {
+  const vault = family();
+  const handler = await createDav({
+    vault,
+    content: new SmallContent(),
+    mayCreate: true,
+  });
+  const call = (method: string, body: BodyInit | null) =>
+    handler(
+      new Request(`http://cal.example${WORK}a.ics`, {
+        method,
+        body,
+        headers: { ...ICS, authorization: basic('anna', PASSWORD) },
+      }),
+    );
+  assertEquals((await call('PUT', event('a'))).status, 201);
+  const broken = new ReadableStream({
+    start: (controller) => controller.error(new Error('gone')),
+  });
+  assertEquals((await call('DELETE', broken)).status, 204);
 });
