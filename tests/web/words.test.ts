@@ -34,6 +34,9 @@ Deno.test('times are in words of the reader', () => {
   assertEquals(formats.moment(NOW - 3 * DAY, NOW), 'Dec 23, 10:42 AM');
   assertEquals(formats.day(NOW - 400 * DAY, NOW), 'Nov 21, 2025');
   assertEquals(formats.date(NOW), 'Dec 26, 2026');
+  assertEquals(formats.fullDate(NOW), 'December 26, 2026');
+  assertEquals(formats.past(NOW, NOW), 'today at 10:42 AM');
+  assertEquals(formats.past(NOW - 3 * DAY, NOW), 'on Dec 23 at 10:42 AM');
   assertEquals(createFormats(false, 'UTC').time(NOW), '15:42');
   assertEquals(createFormats(false, 'UTC').time(Date.UTC(2026, 0, 1)), '00:00');
 });

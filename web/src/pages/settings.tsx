@@ -1,7 +1,9 @@
-import { For } from 'solid-js';
+import { createSignal, For, Show } from 'solid-js';
 import type { Link as LinkState } from '../../../src/admin/types.ts';
+import { plural } from '../client/format.ts';
 import { mistake } from '../client/api.ts';
 import { address, type PageName } from '../client/routes.ts';
+import { ConfirmDialog } from '../components/Confirmation.tsx';
 import { Field, Fields, Form, Outcome } from '../components/Form.tsx';
 import { Heading, Section } from '../components/Heading.tsx';
 import type { IconName } from '../components/Icon.tsx';
@@ -27,6 +29,29 @@ const text = {
   browsers: 'Signed-in browsers',
   browsersNote: (count: number) =>
     count === 1 ? 'This browser only' : `${count} browsers`,
+  conflicts: 'Conflicts',
+  conflictsNote: (days: number) =>
+    `Delete conflicts after ${plural(days, 'day')}`,
+  deletion: 'Delete conflicts',
+  automatic: 'Automatic deletion',
+  days: 'Delete conflicts after (days)',
+  daysHint:
+    'Enter a whole number of days, starting at 1. Home counts from when it first received each conflict.',
+  daysWrong: 'Use a whole number of days, at least 1.',
+  deletionText:
+    "Altay permanently deletes the version you didn't choose, even from history, and leaves the event as it is.",
+  deletionNow:
+    'Changes apply immediately. Shortening this time can delete older conflicts now. This cannot be undone. Unreadable edits are not affected.',
+  saveChanges: 'Save changes',
+  daysSaved: (days: number) =>
+    `Saved. Conflicts are deleted after ${plural(days, 'day')}.`,
+  viewConflicts: 'View conflicts',
+  shorterTitle: (days: number) =>
+    `Delete conflicts after ${plural(days, 'day')}?`,
+  shorterText: (days: number) =>
+    `Altay will permanently delete unchosen versions after ${
+      plural(days, 'day')
+    }. This applies immediately, also to those that are older. Events stay as they are.`,
   backup: 'Backup',
   backupNote: 'Save or restore Home',
   about: 'About Altay',
@@ -99,6 +124,7 @@ export function Settings() {
   const me = useMe();
   const server = useResource((call) => call('GET /server'));
   const browsers = useResource((call) => call('GET /my/sessions'));
+  const settings = useResource((call) => call('GET /settings'));
   const rows = (): [PageName, string, string, IconName][] => [
     [
       'name',
@@ -112,6 +138,12 @@ export function Settings() {
       text.browsers,
       browsers.data() ? text.browsersNote(browsers.data()!.length) : '',
       'browser',
+    ],
+    [
+      'conflictSettings',
+      text.conflicts,
+      settings.data() ? text.conflictsNote(settings.data()!.conflictDays) : '',
+      'conflicts',
     ],
     ['backup', text.backup, text.backupNote, 'backup'],
     ['about', text.about, text.aboutNote, 'info'],
@@ -299,6 +331,73 @@ export function Browsers() {
             text={text.stayText}
             action={<Link to={address('devices')}>{text.devices}</Link>}
           />
+        </>
+      )}
+    </Ready>
+  );
+}
+
+export function ConflictSettings() {
+  const app = useApplication();
+  const settings = useResource((call) => call('GET /settings'));
+  const task = useTask();
+  /** A shorter time, which has to be confirmed because it can delete at once. */
+  const [shorter, setShorter] = createSignal<number | null>(null);
+
+  async function save(conflictDays: number): Promise<void> {
+    await task.run(async () => {
+      settings.accept(
+        await app.call('PUT /settings', { body: { conflictDays } }),
+      );
+      return text.daysSaved(conflictDays);
+    });
+    setShorter(null);
+  }
+
+  return (
+    <Ready of={settings}>
+      {(data) => (
+        <>
+          <Heading title={text.deletion} back={back()} />
+          <Panel
+            title={text.automatic}
+            tool={<Link to={address('conflicts')}>{text.viewConflicts}</Link>}
+          >
+            <Form
+              task={task.state()}
+              submit={text.saveChanges}
+              cancel={address('settings')}
+              onSubmit={(value) => {
+                const days = Number(value('conflictDays'));
+                if (days < data().conflictDays) setShorter(days);
+                else void save(days);
+              }}
+            >
+              <Field
+                label={text.days}
+                name='conflictDays'
+                type='number'
+                value={String(data().conflictDays)}
+                hint={text.daysHint}
+                wrong={text.daysWrong}
+              />
+              <p>{text.deletionText}</p>
+              <small>{text.deletionNow}</small>
+            </Form>
+          </Panel>
+          <Show when={shorter()}>
+            {(days) => (
+              <ConfirmDialog
+                title={text.shorterTitle(days())}
+                text={text.shorterText(days())}
+                action={text.saveChanges}
+                danger
+                task={task.state()}
+                onConfirm={() => void save(days())}
+                onClose={() => setShorter(null)}
+              />
+            )}
+          </Show>
         </>
       )}
     </Ready>

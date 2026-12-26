@@ -31,6 +31,7 @@ export function createFormats(hour12: boolean, zone?: string) {
   const dayKey = format({ year: 'numeric', month: '2-digit', day: '2-digit' });
   const shortDay = format({ month: 'short', day: 'numeric' });
   const longDay = format({ month: 'short', day: 'numeric', year: 'numeric' });
+  const fullDay = format({ month: 'long', day: 'numeric', year: 'numeric' });
   const heading = format({ weekday: 'long', month: 'short', day: 'numeric' });
   const wallShort = format({ month: 'short', day: 'numeric' }, 'UTC');
   const wallLong = format({
@@ -56,6 +57,13 @@ export function createFormats(hour12: boolean, zone?: string) {
   const stamp = (at: Timestamp, now: Timestamp) =>
     `${day(at, now)}, ${time(at)}`;
 
+  /** In a sentence: `today at 9:58 AM`, `on Dec 24 at 9:03 AM` */
+  function past(at: Timestamp, now: Timestamp): string {
+    const on = day(at, now);
+    const near = on === 'Today' || on === 'Yesterday';
+    return `${near ? on.toLowerCase() : `on ${on}`} at ${time(at)}`;
+  }
+
   const wall = (at: LocalTime) =>
     new Date(`${at.date}T${at.time ?? '00:00'}:00Z`);
 
@@ -64,8 +72,11 @@ export function createFormats(hour12: boolean, zone?: string) {
     day,
     moment,
     stamp,
+    past,
     /** `Dec 27, 2026` */
     date: longDay,
+    /** `June 24, 2027` */
+    fullDate: fullDay,
     /** `Saturday, Dec 26 / 10:42 AM` */
     heading: (at: Timestamp) => `${heading(at)} / ${time(at)}`,
     /** The time that is written in an event, with nothing converted. */
@@ -128,6 +139,12 @@ export const contentsName: Record<Contents, string> = {
   events: 'Events',
   tasks: 'Tasks',
   contacts: 'Address book',
+};
+
+export const itemNoun: Record<Contents, string> = {
+  events: 'event',
+  tasks: 'task',
+  contacts: 'contact',
 };
 
 /** `calendar` or `address book` */

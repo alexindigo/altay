@@ -27,7 +27,10 @@ export type VersionWords = {
   summary: string;
   facts: Fact[];
   recorded: string;
-  action: string;
+  /** What the button says. Without it there is none. */
+  action: string | null;
+  /** Instead of `Other version`. */
+  label?: string;
 };
 
 export function VersionChoice(props: {
@@ -38,7 +41,10 @@ export function VersionChoice(props: {
   return (
     <article class={{ current: props.version.shown }}>
       <h3 class={{ good: props.version.shown }}>
-        <Show when={props.version.shown} fallback='Other version'>
+        <Show
+          when={props.version.shown}
+          fallback={props.version.label ?? 'Other version'}
+        >
           <Icon name='ok' /> Shown now
         </Show>
       </h3>
@@ -54,13 +60,19 @@ export function VersionChoice(props: {
         </For>
       </div>
       <small>{props.version.recorded}</small>
-      <Button
-        style={props.version.shown ? 'primary' : 'secondary'}
-        busy={props.busy}
-        onPress={() => props.onChoose(props.version.id)}
-      >
-        {props.version.action}
-      </Button>
+      <Show when={props.version.action}>
+        {(action) => (
+          <Button
+            style={props.version.shown ? 'primary' : 'secondary'}
+            busy={props.busy}
+            label={props.version.label &&
+              `${action()} ${props.version.headline}`}
+            onPress={() => props.onChoose(props.version.id)}
+          >
+            {action()}
+          </Button>
+        )}
+      </Show>
     </article>
   );
 }

@@ -6,6 +6,7 @@ import {
   headlines,
   itemTitle,
   lengthOf,
+  refusedEdits,
   seenIds,
   shownVersion,
   summary,
@@ -27,6 +28,10 @@ Deno.test('the shown version and its competitors', () => {
   assertEquals(competing(both).map(({ id }) => id), ['a', 'b']);
   assertEquals(seenIds(both), ['b', 'a']);
   assertEquals(competing(item([five, old])), []);
+  const late = version('d', 'refused', '18:00');
+  assertEquals(refusedEdits(item([five, late, old])), [late]);
+  assertEquals(seenIds(item([five, late, old])), ['a']);
+  assertEquals(competing(item([five, late])), []);
   assertEquals(shownVersion(item([old])), null);
 });
 

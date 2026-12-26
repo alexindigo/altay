@@ -369,6 +369,7 @@ export type Overview = {
 
 export type Attention =
   | { kind: 'conflict'; item: ConflictItem; clockDifference: number | null }
+  | { kind: 'refused'; edit: RefusedEdit }
   | { kind: 'unreadable'; edit: UnreadableEdit }
   | { kind: 'removal'; removal: Removal }
   | { kind: 'certificate'; certificate: Certificate & { state: 'failed' } }
@@ -457,20 +458,33 @@ export type ItemRef = {
 export type ItemCollection = CollectionRef & { removed: boolean };
 
 export type Conflicts = {
-  /** Items with a competing version, a refused edit, or both. */
+  /** Items with competing versions. An item can be in both lists. */
   conflicts: ConflictItem[];
+  /** One for each edit, the latest first. */
+  refused: RefusedEdit[];
   unreadable: UnreadableEdit[];
   /** The first page of route 34. */
   recent: HistoryPage;
 };
 
 export type ConflictItem = ItemRef & {
-  /** How many versions compete with the one that is shown. */
+  /** How many versions compete with the one that is shown, at least 1. */
   competing: number;
-  /** How many edits were refused. At least one of the two numbers is not 0. */
-  refused: number;
-  /** The earliest `deletedAt` of all of them. */
+  /** The earliest `deletedAt` of these. */
   deletedAt: Timestamp;
+};
+
+/** What a list says about an edit that was not applied. The whole of it is among the versions of its item. */
+export type RefusedEdit = {
+  item: ItemRef;
+  version: string;
+  /** The start that the edit wanted, or the due time of a task. `null` for a contact. */
+  time: LocalTime | null;
+  refusedAt: Timestamp;
+  deletedAt: Timestamp;
+  /** As in `Version`. */
+  person: PersonRef | null;
+  device: { id: Id; name: string } | null;
 };
 
 /**

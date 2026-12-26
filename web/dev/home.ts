@@ -15,6 +15,7 @@ import {
   type PersonRef,
   type PersonView,
   type Recovery,
+  type RefusedEdit,
   type Routes,
   type SignedIn,
   USERNAME,
@@ -143,23 +144,30 @@ export function createHome(home: Household) {
   const clockDifference = () =>
     home.link.state === 'none' ? null : home.link.clockDifference;
 
-  /** The items that somebody has to decide about. */
   function conflicts(): ConflictItem[] {
     return home.items.flatMap((item) => {
-      const open = item.versions.flatMap((version) =>
-        version.state === 'competing' || version.state === 'refused'
-          ? [version]
-          : []
-      );
-      if (!open.length) return [];
-      const refused = open.filter(({ state }) => state === 'refused').length;
+      const others = item.versions.filter((one) => one.state === 'competing');
+      if (!others.length) return [];
       return [{
         ...itemRef(item, home),
-        refused,
-        competing: open.length - refused,
-        deletedAt: Math.min(...open.map(({ deletedAt }) => deletedAt)),
+        competing: others.length,
+        deletedAt: Math.min(...others.map(({ deletedAt }) => deletedAt)),
       }];
     });
+  }
+
+  function refusedEdits(): RefusedEdit[] {
+    return home.items.flatMap((item) =>
+      item.versions.filter((one) => one.state === 'refused').map((one) => ({
+        item: itemRef(item, home),
+        version: one.id,
+        time: one.content.start ?? one.content.end,
+        refusedAt: one.recordedAt,
+        deletedAt: one.deletedAt,
+        person: one.person,
+        device: one.device,
+      }))
+    );
   }
 
   const itemView = (item: StoredItem): ItemView => ({
@@ -196,6 +204,7 @@ export function createHome(home: Household) {
         item,
         clockDifference: clockDifference(),
       })),
+      ...refusedEdits().map((edit) => ({ kind: 'refused' as const, edit })),
       ...home.unreadable.map((edit) => ({ kind: 'unreadable' as const, edit })),
       ...home.removals.map((removal) => ({
         kind: 'removal' as const,
@@ -541,6 +550,7 @@ export function createHome(home: Household) {
     },
     'GET /conflicts': () => ({
       conflicts: conflicts(),
+      refused: refusedEdits(),
       unreadable: home.unreadable,
       recent: historyPage(null),
     }),
