@@ -35,6 +35,7 @@ import {
   viewRecovery,
 } from '#altay/store/admin/restores.ts';
 import { browsersOf, endSession } from '#altay/store/admin/sessions.ts';
+import { changeSettings, readSettings } from '#altay/store/admin/settings.ts';
 import type { Database } from '#altay/store/database.ts';
 import type { Administration, Visitor } from './administration.ts';
 import { endedCookie, sessionCookie } from './browser.ts';
@@ -337,5 +338,11 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
   'POST /recovery/finish': admin(nothing, async ({ home }) => {
     await finishReview(home.store, home.exchange);
     return await recovery(home);
+  }),
+
+  'GET /settings': admin(nothing, ({ home }) => look(home, readSettings)),
+  'PUT /settings': admin(shapes.settings, async ({ home, body }) => {
+    await changeSettings(home.store, body);
+    return await look(home, readSettings);
   }),
 };

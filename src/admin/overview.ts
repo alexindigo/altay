@@ -103,7 +103,7 @@ async function attentionOf(
     if (clockDifference !== null && all.length < MAX_ATTENTION) isSaid = true;
     all.push(async () => ({
       kind: 'conflict',
-      item: await reader.ref(group),
+      item: await reader.conflict(group),
       clockDifference,
     }));
   }

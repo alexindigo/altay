@@ -1,6 +1,7 @@
 // The requests of `types.ts`, checked. A wrong shape is a mistake of the page. A value that cannot be used is found
 // later, and named.
 import {
+  BadShape,
   list,
   nullable,
   object,
@@ -20,6 +21,7 @@ import type {
   PersonChange,
   RemovePerson,
   RestoreVersion,
+  Settings,
   Setup,
   SetupCode,
   ShareChange,
@@ -78,4 +80,10 @@ export const restoreVersion = object<RestoreVersion>({
   seen: list(any),
 });
 export const pairingCode = object<PairingCode>({ code: any });
+/** Which numbers are days is said later. */
+const number: Shape<number> = (value) => {
+  if (typeof value !== 'number') throw new BadShape();
+  return value;
+};
+export const settings = object<Settings>({ conflictDays: number });
 export const acceptLoss = object<AcceptLoss>({ collections: list(any) });

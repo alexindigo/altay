@@ -600,6 +600,23 @@ Deno.test('conflicts and history over the web', async () => {
   await browser.refused('GET /unreadable/:edit', 'not_found', { path: ['x'] });
 });
 
+Deno.test('the admin sets after how many days conflicts are deleted', async () => {
+  const { web, mara } = await household();
+  await using _ = web;
+  const { browser } = mara;
+  assertEquals(await browser.call('GET /settings'), { conflictDays: 180 });
+  const body = { conflictDays: 30 };
+  assertEquals(await browser.call('PUT /settings', { body }), body);
+  assertEquals(await browser.call('GET /settings'), body);
+  const { field } = await browser.refused('PUT /settings', 'invalid', {
+    body: { conflictDays: 0 },
+  });
+  assertEquals(field, 'conflictDays');
+  await browser.refused('PUT /settings', 'bad_request', {
+    body: { conflictDays: '30' },
+  });
+});
+
 Deno.test('an error inside tells nobody anything, also not the log', async () => {
   const { web, mara } = await household();
   await using _ = web;
