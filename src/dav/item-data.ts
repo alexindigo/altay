@@ -55,10 +55,8 @@ export function dataReader(
     const isOwn = (entry.ns === CALDAV) === (type === 'calendar');
     if (!isOwn) return null;
     const { body } = resource.item;
-    return el(
-      entry.ns,
-      entry.name,
-      range === null ? body : content.expand(body, range),
-    );
+    const text = range === null ? body : content.expand(body, range);
+    if (text === null) throw new DavError(403, el(CALDAV, 'max-instances'));
+    return el(entry.ns, entry.name, text);
   };
 }

@@ -433,3 +433,15 @@ Deno.test('expand-property puts answers in the place of links', async () => {
     );
   });
 });
+
+Deno.test('an event with too many dates to expand', async () => {
+  await withServer(async (world) => {
+    await put(world, `${WORK}a.ics`, event('a', undefined, ' TOO-MANY'));
+    const range = 'start="20260101T000000Z" end="20260201T000000Z"';
+    const data = `<C:calendar-data><C:expand ${range}/></C:calendar-data>`;
+    assertEquals(resultOf(await report(world, WORK, eventQuery('', data))), [
+      403,
+      'max-instances',
+    ]);
+  });
+});

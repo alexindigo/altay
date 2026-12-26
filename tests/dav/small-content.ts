@@ -6,6 +6,7 @@ import type {
   Content,
   Inspection,
   TextMatch,
+  TimeRange,
 } from '#altay/contract/content.ts';
 import { parseUtc } from '#altay/dav/filters.ts';
 
@@ -26,6 +27,21 @@ function matchesText(value: string, match: TextMatch): boolean {
     ? a.endsWith(b)
     : a.includes(b);
   return found !== match.negate;
+}
+
+function timeOf(body: string, name: string): number | null {
+  const value = lineOf(body, name);
+  return value === null ? null : parseUtc(`${value.replace(/Z$/, '')}Z`) ?? 0;
+}
+
+/** RFC 4791, section 9.9, for DTSTART and DTEND. A task without a date is always found. */
+function overlaps(body: string, range: TimeRange | null): boolean {
+  const start = timeOf(body, 'DTSTART');
+  if (range === null || start === null) return true;
+  const end = timeOf(body, 'DTEND');
+  const isLate = range.start === null ||
+    (end === null ? start >= range.start : end > range.start);
+  return isLate && (range.end === null || start < range.end);
 }
 
 export class SmallContent implements Content {
@@ -55,12 +71,7 @@ export class SmallContent implements Content {
       const exists = body.includes(`BEGIN:${comp.name}`);
       if (comp.absent) return !exists;
       if (!exists) return false;
-      const when = lineOf(body, 'DTSTART');
-      // RFC 4791, section 9.9: a task without a date is always found.
-      if (when === null) return true;
-      const start = parseUtc(`${when.replace(/Z$/, '')}Z`) ?? 0;
-      if (comp.range?.end != null && start >= comp.range.end) return false;
-      if (comp.range?.start != null && start < comp.range.start) return false;
+      if (!overlaps(body, comp.range)) return false;
       return comp.props.every((prop) => {
         const value = lineOf(body, prop.name);
         if (prop.absent || value === null) return prop.absent && value === null;
@@ -85,7 +96,8 @@ export class SmallContent implements Content {
       : !checks.includes(false);
   }
 
-  expand(body: string, range: { start: number; end: number }): string {
+  expand(body: string, range: { start: number; end: number }): string | null {
+    if (body.includes('TOO-MANY')) return null;
     return body.replace(
       'END:VEVENT',
       `X-EXPANDED:${range.start}-${range.end}\r\nEND:VEVENT`,
