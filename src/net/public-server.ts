@@ -3,9 +3,10 @@ import { Buffer } from 'node:buffer';
 import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
-import type { AddressInfo } from 'node:net';
-import { type Duplex, Readable } from 'node:stream';
+import type { AddressInfo, Socket } from 'node:net';
+import { Readable } from 'node:stream';
 import type { Credential } from './certificate.ts';
+import { settled } from './settled.ts';
 
 export type PublicHandler = (
   request: Request,
@@ -16,6 +17,7 @@ export type PublicServer = {
   port: number;
   /** For new connections. The open ones stay as they are. */
   setCredential(credential: Credential): void;
+  /** Lets running requests finish for a moment. A handler that hangs is left behind. */
   close(): Promise<void>;
 };
 
@@ -24,6 +26,8 @@ const HEADERS_MS = 30_000;
 const REQUEST_MS = 5 * 60_000;
 /** For requests that are running when the server closes, so an accepted write is also answered. */
 const FINISH_MS = 5_000;
+/** For handlers whose connection was cut then, so they do not find their store closed. */
+const LAST_MS = 1_000;
 
 /** `null` when the request does not say a usable host, or its target is not a path. */
 export function requestUrl(
@@ -67,6 +71,16 @@ function toRequest(message: IncomingMessage, signal: AbortSignal) {
   }
 }
 
+/** Ends the answer, and waits until it has left or the connection is gone. */
+async function endResponse(target: ServerResponse): Promise<void> {
+  if (target.destroyed) return;
+  await new Promise<void>((resolve) => {
+    target.once('finish', () => resolve());
+    target.once('close', () => resolve());
+    target.end();
+  });
+}
+
 async function writeResponse(
   target: ServerResponse,
   response: Response,
@@ -82,12 +96,12 @@ async function writeResponse(
   if (!target.req.complete) target.setHeader('connection', 'close');
   if (target.req.method === 'HEAD' || !response.body) {
     await response.body?.cancel();
-    target.end();
-    return;
+    return await endResponse(target);
   }
   const reader = response.body.getReader();
   const stop = () => void reader.cancel().catch(() => {});
   signal.addEventListener('abort', stop, { once: true });
+  if (signal.aborted) stop();
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -97,7 +111,7 @@ async function writeResponse(
         await once(target, 'drain', { signal });
       }
     }
-    target.end();
+    await endResponse(target);
   } finally {
     signal.removeEventListener('abort', stop);
   }
@@ -111,8 +125,11 @@ export async function startPublicServer(options: {
   handler: PublicHandler;
   /** Told about failures of the handler. The app only gets a 500. */
   report?: (error: unknown) => void;
+  /** How long `close` lets running requests finish. */
+  finishMs?: number;
 }): Promise<PublicServer> {
-  const sockets = new Set<Duplex>();
+  const { finishMs = FINISH_MS } = options;
+  const sockets = new Set<Socket>();
   const active = new Set<Promise<void>>();
   const closing = new AbortController();
 
@@ -131,7 +148,10 @@ export async function startPublicServer(options: {
     } catch (error) {
       if (!signal.aborted) options.report?.(error);
       if (target.headersSent) target.destroy();
-      else target.writeHead(500, { connection: 'close' }).end();
+      else {
+        target.writeHead(500, { connection: 'close' });
+        await endResponse(target);
+      }
     }
   }
 
@@ -149,9 +169,11 @@ export async function startPublicServer(options: {
     active.add(work);
     void work.finally(() => active.delete(work));
   });
-  server.on('connection', (socket) => {
+  server.on('connection', (socket: Socket) => {
     sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
+    socket.once('close', () => {
+      sockets.delete(socket);
+    });
   });
   server.on('tlsClientError', (_error, socket) => socket.destroy());
   await new Promise<void>((resolve, reject) => {
@@ -173,10 +195,10 @@ export async function startPublicServer(options: {
           server.close(() => resolve())
         );
         server.closeIdleConnections();
-        const timer = setTimeout(() => closing.abort(), FINISH_MS);
-        await Promise.all(active);
-        clearTimeout(timer);
+        await settled(active, finishMs);
+        closing.abort();
         for (const socket of sockets) socket.destroy();
+        await settled(active, LAST_MS);
         await stopped;
       })(),
   };
