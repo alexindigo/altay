@@ -2,6 +2,7 @@
 // section 6.
 import type { Id, Position } from '#altay/contract/ids.ts';
 import type { Keyring, KeyringEntry, Plain } from '#altay/contract/revision.ts';
+import { NotNowError } from '#altay/contract/vault.ts';
 import type { Bytes } from '#altay/crypto/bytes.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
 import { type CollectionKeys, collectionKeys } from '#altay/crypto/keys.ts';
@@ -31,7 +32,7 @@ export type Open = {
  * The device or its access was taken away during the request. Never answer with an empty list then, and
  * never as if the item did not exist: the app would delete what it has, or forget an edit.
  */
-export class AccessLostError extends Error {
+export class AccessLostError extends NotNowError {
   override name = 'AccessLostError';
   constructor() {
     super('access was taken away');

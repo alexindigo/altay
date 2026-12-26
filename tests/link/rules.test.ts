@@ -28,6 +28,7 @@ import { Budget } from '#altay/store/link/limits.ts';
 import { requireOrder } from '#altay/store/link/link-store.ts';
 import { StorageFullError } from '#altay/store/store.ts';
 import { newEntry } from '../store/setup.ts';
+import { replay } from './simulate.ts';
 import { shrink, type Step } from './steps.ts';
 
 const A = 'a'.repeat(26);
@@ -178,6 +179,11 @@ Deno.test('shortening a failing run also tries to leave out the last step', asyn
   assertEquals(await shrink([], always), []);
   const some = ['a', 'x', 'b', 'c'].map(step);
   assertEquals(await shrink(some, needs), [step('x')]);
+});
+
+Deno.test('a run that fails says how to repeat it', () => {
+  assertEquals(replay(7, 80, false), '--runs 1 --steps 80 --seed 7');
+  assertEquals(replay(7, 80, true), '--runs 1 --steps 80 --seed 7 --stress');
 });
 
 Deno.test('each failure leads to what the table of 8.4 says', () => {

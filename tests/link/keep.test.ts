@@ -1,5 +1,10 @@
 // What the link keeps in the database, and pairing.
-import { assert, assertEquals, assertNotEquals } from '@std/assert';
+import {
+  assert,
+  assertEquals,
+  assertNotEquals,
+  assertRejects,
+} from '@std/assert';
 import { pinOfCertificate } from '#altay/net/certificate.ts';
 import { noCertificate } from '#altay/net/public-certificate.ts';
 import { Pairing } from '#altay/net/pairing.ts';
@@ -69,10 +74,14 @@ Deno.test('certificates for apps are kept', async () => {
 
   await using home = new TestNode();
   const own = new StoredHomeCertificate(home.store);
-  assertEquals(own.read(), { wanted: null, served: null });
+  const nothing = { wanted: null, served: null, revoke: [], exposed: [] };
+  assertEquals(own.read(), nothing);
   const wanted = { name: 'dav.example.org', key: 'key', mode: 'staging' };
-  own.write({ wanted, served: null } as ReturnType<typeof own.read>);
-  assertEquals(own.read().wanted?.name, 'dav.example.org');
+  own.change((state) => ({ ...state, wanted } as typeof state));
+  assertEquals(own.read(), { ...nothing, wanted } as unknown);
+  // From before there were the other two.
+  await home.sql('UPDATE link SET certificate = ?', JSON.stringify({ wanted }));
+  assertEquals(own.read(), { ...nothing, wanted } as unknown);
 });
 
 type Shared = { shared: number | null };
@@ -98,7 +107,16 @@ Deno.test('pairing Home begins a log and shares nothing; unpairing ends both', a
   assertEquals(link.outgoing(null), 'full-needed');
   await node.restart();
   assertEquals(pairedPeer(node.store), PEER);
+  const { cert } = await linkCredential(node.store);
+  // What belongs to it fails or happens together with it.
+  const fails = () => {
+    throw new Error('no');
+  };
+  await assertRejects(() => new LinkStore(node.store).unpair(fails));
+  assertEquals(pairedPeer(node.store), PEER);
+  assertEquals((await linkCredential(node.store)).cert, cert);
   await new LinkStore(node.store).unpair();
+  assert((await linkCredential(node.store)).cert !== cert);
   assertEquals(pairedPeer(node.store), null);
   assertEquals([await shared(), await logged()], [[true, true, true], 0]);
 });

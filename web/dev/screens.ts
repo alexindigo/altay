@@ -7,7 +7,7 @@ export type Screen = {
   as?: string;
   hash: string;
   /** What has to be done on the page to get there. */
-  steps?: 'sign-in' | 'code' | 'person' | 'expired' | {
+  steps?: 'sign-in' | 'code' | 'person' | 'expired' | 'exposed' | {
     connect: 'iPhone' | 'Mac' | 'DAVx5' | 'Thunderbird';
   };
   /** Not one of the pictures of the design. */
@@ -142,6 +142,15 @@ export const screens: Screen[] = [
   screen('about', 'About Altay', '#/settings/about'),
   extra('x-restarted', 'Home was restarted, link down', '#/', 'restarted'),
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
+  extra('x-false-marks', 'False information', '#/server', 'false-marks'),
+  extra('x-home-full', 'Home full', '#/', 'home-full'),
+  extra('x-keys-left', 'Keys not replaced yet', '#/', 'keys-left'),
+  extra(
+    'x-expired-files',
+    'Certificate files have expired',
+    '#/server',
+    'expired-files',
+  ),
   extra('x-restored', 'Restore waits for a review', '#/', 'restored'),
   extra('x-many', 'Many conflicts', '#/', 'many'),
   extra(
@@ -184,6 +193,19 @@ export const screens: Screen[] = [
     '#/recovery',
     'restored-unpaired',
   ),
+  extra(
+    'x-unpair-exposed',
+    'Remove a public server that somebody had access to',
+    '#/server/remove',
+    'everyday',
+    { steps: 'exposed' },
+  ),
+  extra(
+    'x-all-commands',
+    'Backup, installation not known',
+    '#/settings/backup',
+    'unknown-installation',
+  ),
   extra('x-no-review', 'Nothing to review', '#/recovery', 'everyday'),
   extra('x-missing', 'No such page', '#/nothing', 'everyday'),
   extra('x-gone', 'Something that was removed', '#/devices/none', 'everyday'),
@@ -204,6 +226,48 @@ export const screens: Screen[] = [
     'A version that waits for another one',
     '#/history/filed-twice',
     'undeletable',
+  ),
+  extra(
+    'x-refused-title',
+    'Same time: refused, title',
+    '#/refused/titles',
+    'alike',
+  ),
+  extra(
+    'x-refused-place',
+    'Same time: refused, place',
+    '#/refused/places',
+    'alike',
+  ),
+  extra(
+    'x-refused-notes',
+    'Same time: refused, notes',
+    '#/refused/notes',
+    'alike',
+  ),
+  extra(
+    'x-conflict-title',
+    'Same time: conflict, title',
+    '#/conflicts/titles',
+    'alike',
+  ),
+  extra(
+    'x-conflict-place',
+    'Same time: conflict, place',
+    '#/conflicts/places',
+    'alike',
+  ),
+  extra(
+    'x-conflict-notes',
+    'Same time: conflict, notes',
+    '#/conflicts/notes',
+    'alike',
+  ),
+  extra(
+    'x-history-title',
+    'Same time: history, title',
+    '#/history/titles',
+    'alike',
   ),
   extra('x-odd-home', 'Odd text: overview', '#/', 'odd'),
   extra('x-odd-devices', 'Odd text: devices', '#/devices', 'odd'),

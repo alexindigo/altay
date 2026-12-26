@@ -18,8 +18,8 @@ export interface PublicServer {
   certificate(): Certificate;
   /** Throws the `LinkError` or `LinkFailure` of `enroll`. Home is unchanged then. */
   pair(code: PairingCode): Promise<void>;
-  /** Also works when the server does not answer. */
-  unpair(): Promise<void>;
+  /** Also works when the server does not answer. `isExposed`: replaces everything secret that it had. */
+  unpair(isExposed: boolean): Promise<void>;
 }
 
 /** What the full exchange after a restore has found (Home-Facade API, 10.1). */

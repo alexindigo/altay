@@ -1,7 +1,7 @@
 // `calendar-data` and `address-data` in reports.
 import type { CollectionType } from '#altay/contract/revision.ts';
-import type { Content } from '#altay/contract/content.ts';
 import { parseTimeRange } from './filters.ts';
+import type { Dav } from './handler.ts';
 import { DavError } from './http.ts';
 import { type DataReader, isData, type PropRequest } from './multistatus.ts';
 import { CALDAV } from './names.ts';
@@ -39,9 +39,9 @@ function readExpand(request: Element): Range | null {
  * whole, also when the app names single properties.
  */
 export function dataReader(
+  { content, reads, session }: Dav,
   type: CollectionType,
   request: PropRequest,
-  content: Content,
 ): DataReader {
   const asked = request.kind === 'named' ? request.names.find(isData) : null;
   if (asked && !isSupported(type, asked)) {
@@ -54,7 +54,14 @@ export function dataReader(
     }
     const isOwn = (entry.ns === CALDAV) === (type === 'calendar');
     if (!isOwn) return null;
-    const { body } = resource.item;
+    const { body, name, etag } = resource.item;
+    if (range === null) {
+      reads.note(
+        session.device,
+        { path: resource.collection.path, name },
+        etag,
+      );
+    }
     const text = range === null ? body : content.expand(body, range);
     if (text === null) throw new DavError(403, el(CALDAV, 'max-instances'));
     return el(entry.ns, entry.name, text);

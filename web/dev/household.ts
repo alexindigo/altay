@@ -6,6 +6,7 @@ import type {
   Collection,
   Contents,
   DeviceKind,
+  Installation,
   ItemContent,
   ItemRef,
   Link,
@@ -63,6 +64,7 @@ export type Household = {
   setupDone: boolean;
   /** Who is signed in. */
   session: string | null;
+  installation: Installation | null;
   failures: number;
   pausedUntil: number | null;
   people: Member[];
@@ -73,6 +75,10 @@ export type Household = {
   removals: Removal[];
   link: Link;
   certificate: Certificate;
+  /** The disk of Home. */
+  isFull: boolean;
+  /** Collections with a key that a removed server knew. */
+  keysLeft: number;
   browsers: Browser[];
   settings: Settings;
   recovery:
@@ -232,6 +238,21 @@ function withLate(item: StoredItem): StoredItem {
   return { ...item, versions: item.versions.toSpliced(at, 0, late()) };
 }
 
+/** Versions at one time that differ in something else. */
+function alike(id: string, change: Partial<ItemContent>): StoredItem {
+  const [shown, other] = concert(true).versions;
+  const content = { ...rehearsal('17:00', '18:00'), ...change };
+  return {
+    ...concert(true),
+    id,
+    versions: [shown, { ...other, content } as Version, {
+      ...late(),
+      id: `${id}-late`,
+      content,
+    } as Version],
+  };
+}
+
 const deletedConcert = (): StoredItem => {
   const [shown, , first] = concert(false).versions;
   return {
@@ -381,6 +402,7 @@ function everyday(): Household {
     publicName: 'sync.vale.example',
     setupDone: true,
     session: 'mara',
+    installation: 'compose',
     failures: 0,
     pausedUntil: null,
     people: people.map((one) => ({ ...one })),
@@ -395,6 +417,8 @@ function everyday(): Household {
       validUntil: Date.UTC(2027, 2, 24, 12),
       source: 'server',
     },
+    isFull: false,
+    keysLeft: 0,
     browsers: [
       { id: 'mac', name: 'Safari on Mac', lastUsed: NOW, current: true },
       {
@@ -419,6 +443,13 @@ const unreadable = (): UnreadableEdit => ({
   },
   receivedAt: today(10, 33),
 });
+
+const expiredFiles: Certificate = {
+  state: 'failed',
+  source: 'files',
+  reason: null,
+  validUntil: null,
+};
 
 const localOnly = (): Partial<Household> => ({
   link: { state: 'none' },
@@ -518,6 +549,13 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     unreadable: [unreadable()],
   }),
   undeletable: () => ({ items: undeletable() }),
+  alike: () => ({
+    items: [
+      alike('titles', { title: 'Winter concert' }),
+      alike('places', { place: 'Town hall' }),
+      alike('notes', { details: [] }),
+    ],
+  }),
   'edit-to-deleted': () => ({ items: [deletedConcert()] }),
   local: localOnly,
   first: () => ({
@@ -541,6 +579,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     browsers: [],
   }),
   'signed-out': () => ({ session: null }),
+  'unknown-installation': () => ({ installation: null }),
   paused: () => ({
     session: null,
     failures: 10,
@@ -550,6 +589,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   failed: () => ({
     certificate: {
       state: 'failed',
+      source: 'server',
       reason: null,
       validUntil: Date.UTC(2027, 0, 4, 17),
     },
@@ -557,14 +597,18 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   'no-certificate': () => ({
     certificate: {
       state: 'failed',
+      source: 'server',
       reason: `DNS problem: NXDOMAIN ${HOSTILE}`,
       validUntil: null,
     },
   }),
   'local-no-certificate': () => ({
     ...localOnly(),
-    certificate: { state: 'failed', reason: null, validUntil: null },
+    certificate: expiredFiles,
   }),
+  'expired-files': () => ({ certificate: expiredFiles }),
+  'home-full': () => ({ isFull: true }),
+  'keys-left': () => ({ ...localOnly(), keysLeft: 2 }),
   'storage-full': () => ({
     link: {
       ...healthy(),
@@ -573,6 +617,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
       clockDifference: -90_000,
     },
   }),
+  'false-marks': () => ({ link: { ...healthy(), problem: 'false-marks' } }),
   restarted: () => ({
     link: {
       ...healthy(),

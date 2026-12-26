@@ -28,6 +28,8 @@ type Parts = {
   /** Makes the next calls of this name fail. */
   failWith: (name: string, error: unknown) => void;
   reports: unknown[];
+  /** Also what was sent long after it was asked for. */
+  arrive: () => Promise<void>;
 };
 
 async function withHome(
@@ -54,6 +56,12 @@ async function withHome(
   const inner = network.transport();
   const calls: string[] = [];
   const failures = new Map<string, unknown>();
+  const arrive = async () => {
+    while (network.queue.length > 0) {
+      network.deliver(network.take(0)!);
+      await idle();
+    }
+  };
   /** Everything arrives at once. */
   const deliver = <T>(name: string, send: () => Promise<T>): Promise<T> => {
     calls.push(name);
@@ -61,12 +69,7 @@ async function withHome(
     if (error instanceof Promise) return error;
     if (error) return Promise.reject(error);
     const answer = send();
-    void (async () => {
-      while (network.queue.length > 0) {
-        network.deliver(network.take(0)!);
-        await idle();
-      }
-    })();
+    void arrive();
     return answer;
   };
   const transport: LinkTransport = {
@@ -90,6 +93,7 @@ async function withHome(
       link,
       time,
       reports,
+      arrive,
       calls: () => calls.splice(0),
       failWith: (name, error) =>
         error === null ? failures.delete(name) : failures.set(name, error),
@@ -250,6 +254,31 @@ Deno.test('while something waits to be pushed, Home does not say that all is in 
     answer.reject(new LinkFailure('unreachable'));
     await rest();
     assertEquals(now, [false, [false]]);
+  }, ({ inSync }) => seen.push(inSync));
+});
+
+Deno.test('while the Facade waits for an answer, Home does not say that all is in sync', async () => {
+  const seen: boolean[] = [];
+  await withHome(async ({ facade, link, failWith, arrive }) => {
+    link.start();
+    await rest();
+    assertEquals(link.status.inSync, true);
+    const answer = Promise.withResolvers<never>(); // none yet
+    failWith('push', answer.promise);
+    seen.length = 0;
+    const asking = facade.store.catchUps.now();
+    await idle();
+    await arrive();
+    await rest();
+    const now = [link.status.inSync, seen.includes(true)];
+    answer.reject(new LinkFailure('unreachable'));
+    await rest();
+    failWith('push', null);
+    link.retry();
+    await rest();
+    await arrive();
+    await asking;
+    assertEquals(now, [false, false]);
   }, ({ inSync }) => seen.push(inSync));
 });
 

@@ -2,11 +2,21 @@
 // See the Home-Facade API, section 12.1.
 import type { Access, CollectionType, Props } from './revision.ts';
 
+/**
+ * Any call can fail with it: there is no answer now, but later there will be one. An app must not take that for
+ * a wrong password or an empty list, because it would then delete what it has.
+ */
+export class NotNowError extends Error {
+  override name = 'NotNowError';
+}
+
 export interface Vault {
   unlock(username: string, password: string): Promise<Session | null>;
 }
 
 export interface Session {
+  /** One app on one device, with a password of its own. */
+  readonly device: string;
   readonly account: string;
   readonly username: string;
   collections(): Promise<Collection[]>;

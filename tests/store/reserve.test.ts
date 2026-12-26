@@ -1,5 +1,5 @@
-import { assert, assertEquals } from '@std/assert';
-import { NO_RESERVE, ReserveFile } from '#altay/store/reserve.ts';
+import { assert, assertEquals, assertThrows } from '@std/assert';
+import { ReserveFile, ROOM_BYTES } from '#altay/store/reserve.ts';
 import { withPath } from './temporary.ts';
 
 const MIB = 1024 * 1024;
@@ -24,15 +24,35 @@ Deno.test('the reserve is a private file that gives space back in steps', async 
   });
 });
 
+Deno.test('asking for room takes nothing', async () => {
+  await withPath((path) => {
+    const reserve = new ReserveFile(path, MIB);
+    assert(reserve.hasRoom());
+    assertEquals(sizeOf(path), MIB);
+    // A process that ended while it asked has left more.
+    Deno.truncateSync(path, MIB + ROOM_BYTES);
+    assert(new ReserveFile(path, MIB).refill());
+    assertEquals(sizeOf(path), MIB);
+  });
+});
+
 Deno.test('a reserve that cannot be written says so', async () => {
   await withPath((path) => {
     const reserve = new ReserveFile(`${path}/no/folder`, MIB);
     assert(!reserve.refill());
     assert(!reserve.release());
+    assert(!reserve.hasRoom());
   });
 });
 
-Deno.test('without a reserve there is nothing to give', () => {
-  assert(NO_RESERVE.refill());
-  assert(!NO_RESERVE.release());
+Deno.test('without a reserve there is nothing to give, but the disk is asked for room', async () => {
+  await withPath((path) => {
+    const none = new ReserveFile(path, 0);
+    assert(none.refill());
+    assert(!none.release());
+    assertThrows(() => sizeOf(path), Deno.errors.NotFound);
+    assert(none.hasRoom());
+    assertEquals(sizeOf(path), 0);
+    assert(!new ReserveFile(`${path}-no/folder`, 0).hasRoom());
+  });
 });

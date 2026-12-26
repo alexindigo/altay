@@ -82,7 +82,7 @@ export type Truth = {
   wasLost: boolean;
   /** The present Facade removed it because of its age. */
   cleaned: boolean;
-  /** Some Facade once did. */
+  /** The clean-up of some Facade once removed it. */
   expired: boolean;
   mark: Mark;
   uid: string | null;
@@ -400,7 +400,9 @@ export class World implements Names {
         const t = this.truth.get(rev);
         // One that a mark names is not gone because of its age.
         if (t === undefined || now.has(rev) || named.has(t.mark)) continue;
-        t.cleaned = t.expired = true;
+        t.expired = true;
+        // Each node has a clock of its own.
+        t.cleaned = this.clock - t.written >= KEEP - 2 * DAY;
       }
     }
     this.#present[role] = now;

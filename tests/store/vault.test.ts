@@ -10,6 +10,7 @@ import { MAX_ITEM_BYTES } from '#altay/contract/vault.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { storeDevice, writeAccess } from '#altay/store/access.ts';
 import { importRevisions } from '#altay/store/import.ts';
+import { NotNowError } from '#altay/contract/vault.ts';
 import { AccessLostError } from '#altay/store/place.ts';
 import { NotFilledError } from '#altay/store/vault.ts';
 import {
@@ -43,6 +44,7 @@ Deno.test('unlock takes only the right name and password', async () => {
   const session = await login(node, phone);
   assertEquals(session.username, USER);
   assertEquals(session.account, phone.account);
+  assertEquals(session.device, phone.record.device);
   const typed = phone.password.toUpperCase().replaceAll('-', ' ');
   assert(await node.vault.unlock(USER, typed) !== null);
   assertEquals(await node.vault.unlock('somebody', phone.password), null);
@@ -58,6 +60,11 @@ Deno.test('a Facade that was never filled answers nobody', async () => {
     () => node.vault.unlock(USER, phone.password),
     NotFilledError,
   );
+});
+
+Deno.test('apps are told to ask again when there is no answer now', () => {
+  assert(new NotFilledError() instanceof NotNowError);
+  assert(new AccessLostError() instanceof NotNowError);
 });
 
 Deno.test('an item is stored as sent, listed, read and deleted', async () => {

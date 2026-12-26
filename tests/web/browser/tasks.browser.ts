@@ -361,8 +361,33 @@ Deno.test('tasks', async (t) => {
     }, async (page) => {
       await page.click('See certificate');
       await page.title('Public server');
-      await page.sees('There is no valid certificate');
+      await page.sees('The certificate files have expired');
       await page.sees('One address, at home and away');
+    });
+
+    await task('expired files are named also with a public server', {
+      scenario: 'expired-files',
+    }, async (page) => {
+      await page.sees('The certificate files have expired');
+      await page.click('Public server');
+      await page.sees('Replace the certificate files on the home machine.');
+      assertEquals(await page.has('port 80'), false);
+    });
+
+    await task('Home is full until there is room', {
+      scenario: 'home-full',
+    }, async (page) => {
+      await page.sees('Home has no room left');
+      await page.sees('Deletions still work.');
+      await page.evaluate(`(() => {
+        const real = fetch;
+        window.fetch = async (...asked) => {
+          const answer = await (await real(...asked)).json();
+          return Response.json({ ...answer, attention: [], attentionTotal: 0 });
+        };
+        document.dispatchEvent(new Event('visibilitychange'));
+      })()`);
+      await page.sees('Nothing needs attention');
     });
 
     await task('an edit that was not applied is deleted', {
@@ -509,11 +534,48 @@ Deno.test('tasks', async (t) => {
       await page.click('Restore 4:30 PM');
       await page.sees('Restore 4:30 PM?');
       await page.click('Restore');
-      await page.sees('There is no such edit any more');
+      await page.title('Edit restored');
+      assertEquals(await page.focused(), 'Edit restored');
+      await page.sees('The edit was restored');
+      await page.sees('Everyone gets 4:30 PM on their next sync.');
+      assertEquals(await page.has('There is no such edit any more'), false);
+      await page.click('View event');
+      await page.title('Event history');
+      assertEquals(
+        await page.evaluate(
+          `document.querySelector('.row strong').textContent`,
+        ),
+        '4:30 PM / Cedar Hall / 1 hour',
+      );
       await page.click('Conflicts');
       await page.title('Conflicts and history');
       assertEquals(await page.has('Edit not applied'), false);
       assertEquals(await page.has('Two versions'), false);
+    });
+
+    await task('versions at one time are told apart by what differs', {
+      scenario: 'alike',
+      hash: '#/refused/titles',
+    }, async (page) => {
+      await page.sees('"Winter concert rehearsal" stays.');
+      await page.click('Delete edit "Winter concert"');
+      await page.sees('Delete the edit "Winter concert"?');
+      await page.click('Cancel');
+      await page.click('Restore "Winter concert"');
+      await page.sees('Restore "Winter concert"?');
+      await page.click('Restore');
+      await page.sees('Everyone gets "Winter concert" on their next sync.');
+      await page.evaluate(`location.hash = '#/conflicts/places'`);
+      await page.title('One conflict');
+      await page.sees('Altay shows "Cedar Hall" because Home recorded');
+      await page.sees('delete "Town hall" on June 24, 2027');
+      await page.click('Keep "Cedar Hall"');
+      await page.sees('Everyone gets "Cedar Hall" on their next sync.');
+      await page.evaluate(`location.hash = '#/refused/notes'`);
+      await page.title('Edit not applied');
+      await page.sees('the version shown now stays.');
+      await page.click('Restore this version');
+      await page.sees('Restore this version?');
     });
 
     await task('an edit brings a deleted event back', {
@@ -529,7 +591,7 @@ Deno.test('tasks', async (t) => {
       await page.title('Edit not applied');
       await page.click('Restore 4:30 PM');
       await page.click('Restore');
-      await page.click('View history');
+      await page.click('View event');
       await page.sees('Shown now');
     });
 
@@ -626,6 +688,40 @@ Deno.test('tasks', async (t) => {
       await page.click('Remove public server');
       await page.title('Overview');
       await page.sees('Home only');
+    });
+
+    await task('see that a removed server still knows keys', {
+      scenario: 'keys-left',
+    }, async (page) => {
+      await page.sees('Some keys are not replaced yet');
+      await page.sees('2 calendars or address books still have');
+    });
+
+    await task('what a restore says of deletions, also with an old backup', {
+      scenario: 'restored',
+      hash: '#/recovery',
+    }, async (page) => {
+      await page.sees('Deleted items may reappear.');
+      await page.sees('Most of what was deleted since the backup stays');
+      await page.sees('deletions of the last 180 days');
+    });
+
+    await task('remove a public server that somebody broke into', {
+      hash: '#/server/remove',
+    }, async (page) => {
+      const left = 'remove each device and add it again';
+      assertEquals(await page.has(left), false);
+      await page.click('Somebody may have had access to it.');
+      await page.sees(left);
+      await page.click('Somebody may have had access to it.');
+      assertEquals(await page.has(left), false);
+      await page.click('Somebody may have had access to it.');
+      await page.click(
+        'I understand that changes still waiting to reach Home will be lost.',
+      );
+      await page.click('Remove public server');
+      await page.title('Devices');
+      await page.sees(`Now ${left}.`);
     });
 
     await task('remove a person and hand a calendar over', {

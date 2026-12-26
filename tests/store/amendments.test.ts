@@ -172,8 +172,10 @@ Deno.test('2 a path that has arrived by the time of the failure is not refused',
 Deno.test('3 a full disk refuses edits, but never a deletion', async () => {
   let grow: (() => void) | null = null;
   let whole = true;
+  let hasRoom = true;
   const reserve: Reserve = {
     refill: () => whole,
+    hasRoom: () => whole && hasRoom,
     release: () => {
       whole = false;
       grow?.();
@@ -194,9 +196,12 @@ Deno.test('3 a full disk refuses edits, but never a deletion', async () => {
     return Promise.resolve();
   });
   const big = event('u', 'a'.repeat(200000));
+  hasRoom = false;
+  assertEquals(node.store.isFull(), false);
   assertEquals(await calendar.put('x', big, {}), { kind: 'storage-full' });
   assertEquals(await shownIn(calendar), before);
   assert(whole);
+  assertEquals(node.store.isFull(), true);
   // Enough deletions to need the reserve.
   const session = await login(node, phone);
   for (let i = 0; whole && i < 200; i++) {
@@ -215,7 +220,9 @@ Deno.test('3 a full disk refuses edits, but never a deletion', async () => {
   assertEquals(small, { kind: 'storage-full' });
   assertEquals((await session.removeCollection('work')).kind, 'ok');
   // There is space again.
-  whole = true;
+  assertEquals(node.store.isFull(), true);
+  whole = hasRoom = true;
+  assertEquals(node.store.isFull(), false);
   const { props } = calendar;
   assertEquals((await session.create('calendar', 'new', props)).kind, 'ok');
   const next = await open(node, phone, 'new');

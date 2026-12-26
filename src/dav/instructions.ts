@@ -27,6 +27,13 @@ export type Plan = { change: Change; outcomes: Outcome[]; failed: boolean };
 
 type Verdict = { change: Change } | { status: number; condition?: Element };
 
+/** iOS makes a task list by itself and can send the key of its name instead of the name. */
+const IOS_TASK_LIST = 'DEFAULT_TASK_CALENDAR_NAME';
+
+function nameOf(sent: string): string {
+  return sent === IOS_TASK_LIST ? 'Reminders' : sent;
+}
+
 /** What an app may set. `null` as text means `remove`, and as type a place that keeps nothing. */
 function changeOf(
   type: CollectionType | null,
@@ -36,7 +43,7 @@ function changeOf(
   if (type === null) return null;
   const key = propertyKey(ns, name);
   if (key === propertyKey(DAV, 'displayname')) {
-    return { change: { displayName: text ?? '' } };
+    return { change: { displayName: nameOf(text ?? '') } };
   }
   const description = type === 'calendar'
     ? propertyKey(CALDAV, 'calendar-description')

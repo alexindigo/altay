@@ -365,17 +365,26 @@ export class LinkStore {
     });
   }
 
-  /** The log begins now, and this peer has nothing yet. */
-  async pair(peer: Peer): Promise<void> {
+  /** The log begins now, and this peer has nothing yet. `also` is a part of the same transaction. */
+  async pair(
+    peer: Peer,
+    also: (db: Database) => void = () => {},
+  ): Promise<void> {
     await this.#changePeer(peer, (db) => {
+      also(db);
       run(db, 'UPDATE revisions SET shared = NULL');
       run(db, 'UPDATE node SET paired = 1');
     });
   }
 
-  /** Without a peer there is no log, and every revision counts as shared (7.4). */
-  async unpair(): Promise<void> {
+  /**
+   * Without a peer there is no log, and every revision counts as shared (7.4). The next pairing makes a new link key.
+   * `also` is a part of the same transaction.
+   */
+  async unpair(also: (db: Database) => void = () => {}): Promise<void> {
     await this.#changePeer(null, (db) => {
+      writeLink(db, 'credential', null);
+      also(db);
       run(
         db,
         'UPDATE revisions SET shared = ? WHERE shared IS NULL',

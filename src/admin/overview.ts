@@ -12,6 +12,7 @@ import {
 } from '#altay/store/admin/items.ts';
 import { countPeople } from '#altay/store/admin/people.ts';
 import { recoveryState } from '#altay/store/admin/restores.ts';
+import { countExposed } from '#altay/store/link/keep.ts';
 import { minutesOf } from './link-minutes.ts';
 import type { Found, LinkStatus, PublicServer } from './ports.ts';
 import type { Address } from './profile.ts';
@@ -63,8 +64,15 @@ export async function viewOverview(
   db: Database,
   { now, publicName, link, certificate }: Server,
   found: Found,
+  isFull: boolean,
 ): Promise<Overview> {
-  const { first, total } = await attentionOf(db, link, certificate, found);
+  const { first, total } = await attentionOf(
+    db,
+    link,
+    certificate,
+    found,
+    isFull,
+  );
   const seen = listDevices(db).filter(({ lastSeen }) => lastSeen !== null);
   const unseen = listDevices(db).filter(({ lastSeen }) => lastSeen === null);
   return {
@@ -84,8 +92,12 @@ async function attentionOf(
   link: Link,
   certificate: Certificate,
   found: Found,
+  isFull: boolean,
 ): Promise<{ first: Attention[]; total: number }> {
   const all: (() => Attention | Promise<Attention>)[] = [];
+  if (isFull) all.push(() => ({ kind: 'home-full' }));
+  const exposed = countExposed(db);
+  if (exposed > 0) all.push(() => ({ kind: 'keys', collections: exposed }));
   const recovery = recoveryState(db, found);
   if (recovery !== 'none') {
     all.push(() => ({ kind: 'recovery', state: recovery }));

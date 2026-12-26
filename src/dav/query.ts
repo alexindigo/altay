@@ -77,7 +77,7 @@ export async function query(
   const { collection } = scope;
   const request: PropRequest = readPropRequest(root) ??
     { kind: 'named', names: [el(DAV, 'getetag')] };
-  const data = dataReader(collection.type, request, dav.content);
+  const data = dataReader(dav, collection.type, request);
   const matches = matcher(dav, scope, root);
   const limit = collection.type === 'contacts'
     ? readLimit(root, CARDDAV)

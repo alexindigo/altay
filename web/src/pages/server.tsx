@@ -1,10 +1,10 @@
-import { Show } from 'solid-js';
+import { createSignal, Show } from 'solid-js';
 import type { Certificate, Server } from '../../../src/admin/types.ts';
 import type { Problem } from '../client/api.ts';
 import { describeLink, problemWords } from '../client/link.ts';
 import { address } from '../client/routes.ts';
 import { Confirmation } from '../components/Confirmation.tsx';
-import { Form, LongField } from '../components/Form.tsx';
+import { CheckBox, Form, LongField } from '../components/Form.tsx';
 import { Heading, Section } from '../components/Heading.tsx';
 import { Button, Link } from '../components/Link.tsx';
 import { Notice } from '../components/Notice.tsx';
@@ -67,7 +67,9 @@ const text = {
   mustWait: 'Phones cannot be set up until there is one.',
   checkName:
     'Check that the public name points to this server and that port 80 is reachable from the internet.',
-  checkFiles: 'Check the certificate files on the home machine.',
+  filesEnded: 'The certificate files have expired',
+  renewFiles:
+    'Replace the certificate files on the home machine. Phones cannot be set up until then. Altay reads the files again within 10 minutes.',
   reason: (words: string) => `The certificate service said: ${words}`,
   again: 'Check again',
   name: 'Public name',
@@ -82,6 +84,11 @@ const text = {
   removeAction: 'Remove public server',
   accept: 'I understand that changes still waiting to reach Home will be lost.',
   removed: 'The public server was removed.',
+  exposed: 'Somebody may have had access to it.',
+  exposedText:
+    'Altay then replaces its keys and has its certificate revoked at once. Phones at home may not connect until you pair a new public server. Afterwards, remove each device and add it again, because its password may be known.',
+  removedExposed:
+    'The public server was removed. Now remove each device and add it again.',
 };
 
 const back = () => ({ to: address('home'), label: text.overview });
@@ -128,7 +135,6 @@ function WhyPage(props: { server: Server; resource: PageResource<Server> }) {
         <Section title={text.secure}>
           <CertificateState
             certificate={props.server.certificate}
-            local
             onCheck={() => void props.resource.load()}
           />
         </Section>
@@ -192,8 +198,6 @@ function Paired(props: { server: Server; resource: PageResource<Server> }) {
 
 function CertificateState(props: {
   certificate: Certificate;
-  /** From files, because there is no public server. */
-  local?: boolean;
   onCheck(): void;
 }) {
   const { formats } = useApplication();
@@ -216,8 +220,8 @@ function CertificateState(props: {
       return (
         <Notice
           tone='warn'
-          title={now.validUntil === null ? text.failedNew : text.failed}
-          text={failedWords(now, formats.date, props.local ?? false)}
+          title={failedTitle(now)}
+          text={failedWords(now, formats.date)}
           action={check()}
         />
       );
@@ -242,14 +246,21 @@ function CertificateState(props: {
   return <>{state()}</>;
 }
 
+type Failed = Certificate & { state: 'failed' };
+
+export function failedTitle({ source, validUntil }: Failed): string {
+  if (source === 'files') return text.filesEnded;
+  return validUntil === null ? text.failedNew : text.failed;
+}
+
 export function failedWords(
-  { validUntil, reason }: Certificate & { state: 'failed' },
+  { source, validUntil, reason }: Failed,
   date: (at: number) => string,
-  local: boolean,
 ): string {
+  if (source === 'files') return text.renewFiles;
   return [
     validUntil === null ? text.mustWait : text.works(date(validUntil)),
-    local ? text.checkFiles : text.checkName,
+    text.checkName,
     reason && text.reason(reason),
   ].filter(Boolean).join(' ');
 }
@@ -324,11 +335,13 @@ export function Unpair() {
   const go = useGo();
   const server = useResource((call) => call('GET /server'));
   const task = useTask();
+  const [exposed, setExposed] = createSignal(false);
   function remove(): void {
     void task.run(async () => {
-      await app.call('DELETE /server');
-      app.announce(text.removed);
-      go(address('home'));
+      const isExposed = exposed();
+      await app.call('DELETE /server', { body: { exposed: isExposed } });
+      app.announce(isExposed ? text.removedExposed : text.removed);
+      go(address(isExposed ? 'devices' : 'home'));
     });
   }
   return (
@@ -342,7 +355,14 @@ export function Unpair() {
           accept={text.accept}
           task={task.state()}
           onConfirm={remove}
-        />
+        >
+          <CheckBox name='exposed' onChange={setExposed}>
+            {text.exposed}
+          </CheckBox>
+          <Show when={exposed()}>
+            <p>{text.exposedText}</p>
+          </Show>
+        </Confirmation>
       )}
     </Ready>
   );

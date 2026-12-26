@@ -122,25 +122,80 @@ function yearsDiffer(versions: Version[]): boolean {
   return new Set(years).size > 1;
 }
 
-/** The large words of each version: the time, with the day only where the days differ, or the title. */
-export function headlines(versions: Version[], formats: Formats): string[] {
+/** What the large words are about. */
+export type Lead = 'time' | 'title' | 'place';
+
+export type Headline = {
+  lead: Lead;
+  words: string;
+  /** The same inside a sentence. `null` when it does not tell the version apart, or is too long for that. */
+  name: string | null;
+  /** The time, also when something else leads. `null` for a contact and a deletion. */
+  when: string | null;
+};
+
+const LONGEST_NAME = 40;
+
+/** The time of each version, with the day only where the days differ. */
+function timesOf(versions: Version[], formats: Formats): (string | null)[] {
   const times = versions.map(({ content }) => content && keyTime(content));
-  const oneDay = new Set(times.flatMap((at) => at ? [at.date] : [])).size === 1;
+  const known = times.filter((at) => at !== null);
+  const oneDay = new Set(known.map(({ date }) => date)).size === 1 &&
+    versions.every(({ content }, index) => !content || times[index]);
   const withYear = yearsDiffer(versions);
   return versions.map(({ content }, index) => {
-    if (!content) return 'Deleted';
     const at = times[index];
-    if (!at) return content.title?.trim() || 'No title';
+    if (!at) return content && known.length ? 'No date' : null;
     const time = formats.eventTime(at);
     if (time === null) return formats.eventDay(at.date, withYear);
     return oneDay ? time : dayAndTime(at, formats, withYear);
   });
 }
 
-/** `1 hour / Cedar Hall` */
-export function summary(content: ItemContent | null): string {
+/** Leads with what differs: the time, else the title, else the place. */
+export function headlines(versions: Version[], formats: Formats): Headline[] {
+  const times = timesOf(versions, formats);
+  const title = ({ content }: Version) => content?.title?.trim() || null;
+  const place = ({ content }: Version) => content?.place?.trim() || null;
+  const found: Record<Lead, (string | null)[]> = {
+    time: times,
+    title: versions.map(title),
+    place: versions.map(place),
+  };
+  const kinds = (lead: Lead) =>
+    new Set(found[lead].filter((_, index) => versions[index].content)).size;
+  const leads: Lead[] = times.some((time) => time !== null)
+    ? ['time', 'title', 'place']
+    : ['title', 'place'];
+  const some = versions.filter(({ content }) => content).length;
+  const lead = leads.find((one) => some > 1 && kinds(one) === some) ??
+    leads.find((one) => kinds(one) > 1) ?? leads[0];
+  const missing = { time: 'No date', title: 'No title', place: 'No place' };
+  const all = found[lead];
+  return versions.map(({ content }, index) => {
+    const own = all[index];
+    const isOnly = all.filter((one) => one === own).length === 1;
+    const fits = own !== null && isOnly && own.length <= LONGEST_NAME;
+    return {
+      lead,
+      words: content ? own ?? missing[lead] : 'Deleted',
+      name: !fits ? null : lead === 'time' ? own : `"${own}"`,
+      when: times[index],
+    };
+  });
+}
+
+/** `1 hour / Cedar Hall`, and what else the headline does not say. */
+export function summary(
+  content: ItemContent | null,
+  { lead, when }: Pick<Headline, 'lead' | 'when'>,
+): string {
   if (!content) return 'The event was deleted';
-  return [lengthOf(content), content.place].filter(Boolean).join(' / ');
+  return [
+    lead !== 'time' && when,
+    lengthOf(content),
+    lead !== 'place' && content.place,
+  ].filter(Boolean).join(' / ');
 }
 
 function factsOf(
@@ -182,7 +237,9 @@ export function differences(versions: Version[], formats: Formats): Fact[][] {
     content ? factsOf(content, formats, { withEnd, withYear }) : null
   );
   const known = all.filter((facts) => facts !== null);
-  const labels = [...new Set(known.flat().map(({ label }) => label))];
+  const leads = new Set(headlines(versions, formats).map(({ lead }) => lead));
+  const labels = [...new Set(known.flat().map(({ label }) => label))]
+    .filter((label) => label !== 'Title' || !leads.has('title'));
   const valueIn = (facts: Fact[], label: string) =>
     facts.find((fact) => fact.label === label)?.value ?? 'None';
   const differing = labels.filter((label) =>

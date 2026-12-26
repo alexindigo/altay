@@ -86,6 +86,7 @@ async function targets(
     '/unreadable/:edit': one([`${newId()}.1`]),
     '/unreadable/:edit/checked': one([`${newId()}.1`]),
     'POST /server': one([], { code: 'x' }),
+    'DELETE /server': one([], { exposed: false }),
     'PUT /settings': one([], { conflictDays: 1 }),
     'POST /recovery/accept-loss': one([], { collections: [] }),
   };

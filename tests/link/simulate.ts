@@ -42,6 +42,11 @@ export function shorten(
   });
 }
 
+/** The arguments that repeat one run. */
+export function replay(seed: number, steps: number, stress: boolean): string {
+  return `--runs 1 --steps ${steps} --seed ${seed}${stress ? ' --stress' : ''}`;
+}
+
 function flag(name: string, fallback: number): number {
   const at = Deno.args.indexOf(`--${name}`);
   return at < 0 ? fallback : Number(Deno.args[at + 1]);

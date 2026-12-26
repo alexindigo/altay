@@ -1,5 +1,6 @@
 // The web API on a real port, with a public server that tests move.
 import { assertEquals } from '@std/assert';
+import type { Reserve } from '#altay/store/reserve.ts';
 import type { Id } from '#altay/contract/ids.ts';
 import { Administration } from '#altay/admin/administration.ts';
 import { createApi } from '#altay/admin/app.ts';
@@ -27,6 +28,8 @@ export class FakeServer implements PublicServer {
   status: LinkStatus | null = null;
   state: Certificate;
   readonly paired: PairingCode[] = [];
+  /** What was said at each unpairing. */
+  readonly exposed: boolean[] = [];
   problem: Error | null = null;
 
   constructor(private readonly node: TestNode) {
@@ -49,7 +52,8 @@ export class FakeServer implements PublicServer {
     this.status = linkUp(this.node.clock.time);
   }
 
-  async unpair(): Promise<void> {
+  async unpair(isExposed: boolean): Promise<void> {
+    this.exposed.push(isExposed);
     this.status = null;
     await this.node.sql('DELETE FROM log');
     await this.node.sql('UPDATE node SET paired = 0');
@@ -176,10 +180,16 @@ export class Browser {
   }
 }
 
-export type WebOptions = { rounds?: number; name?: string | null };
+export type WebOptions = {
+  rounds?: number;
+  name?: string | null;
+  reserve?: Reserve;
+};
 
 export class Web implements AsyncDisposable {
   readonly #http: Deno.HttpServer<Deno.NetAddr>;
+  /** How often a clean-up was asked for. */
+  cleanUps = 0;
 
   private constructor(
     readonly node: TestNode,
@@ -193,11 +203,11 @@ export class Web implements AsyncDisposable {
   }
 
   static async open(
-    { rounds = 1, name = 'sync.vale.example' }: WebOptions = {},
+    { rounds = 1, name = 'sync.vale.example', reserve }: WebOptions = {},
   ): Promise<Web> {
     // Until everything is there, nobody else can close what is open.
     await using parts = new AsyncDisposableStack();
-    const node = parts.use(new TestNode());
+    const node = parts.use(new TestNode({ reserve }));
     const server = new FakeServer(node);
     const exchange = new FakeExchange();
     const home = await Administration.open({
@@ -206,10 +216,18 @@ export class Web implements AsyncDisposable {
       exchange,
       address: name === null ? null : { name, port: 443 },
       version: '1.2.3',
+      installation: 'docker',
       rounds,
+      cleanUp: () => web.cleanUps++,
     });
     parts.defer(() => home.close());
-    const web = new Web(node, home, server, exchange, await createApi(home));
+    const web: Web = new Web(
+      node,
+      home,
+      server,
+      exchange,
+      await createApi(home),
+    );
     parts.move();
     return web;
   }

@@ -20,6 +20,7 @@ type Difference = { token: string; changed: Listed[]; removed: string[] };
 
 /** An empty token asks for everything. */
 async function difference(
+  dav: Dav,
   collection: Collection,
   token: string,
 ): Promise<Difference> {
@@ -30,6 +31,8 @@ async function difference(
   const changes = await collection.changes(token);
   if (changes.kind === 'behind') throw behind(changes.retryAfter);
   if (changes.kind === 'invalid-token') {
+    // Perhaps a token of the other node, where the device may have read newer versions. After a restart it looks the same.
+    dav.reads.forget(dav.session.device, collection.path);
     throw new DavError(403, el(DAV, 'valid-sync-token'));
   }
   return changes;
@@ -53,6 +56,7 @@ export async function syncCollection(
     { kind: 'named', names: [el(DAV, 'getetag')] };
   const token = child(root, DAV, 'sync-token');
   const { token: next, changed, removed } = await difference(
+    dav,
     collection,
     token === null ? '' : textOf(token).trim(),
   );

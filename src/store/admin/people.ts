@@ -124,6 +124,17 @@ async function addPerson(
 /** What someone who changes their own password has proven, and the session that goes on. */
 export type Proof = { password: string | null; session: Id };
 
+/** Part of a transaction. Nobody stays signed in with the old one, except the session `keep`. */
+export function replacePassword(
+  db: Database,
+  id: Id,
+  password: string,
+  keep: Id | null = null,
+): void {
+  run(db, 'UPDATE people SET password = ? WHERE id = ?', password, id);
+  endSessions(db, id, keep);
+}
+
 /** A new password ends the sessions of this person, except the one in `own`. */
 export async function changePerson(
   store: Store,
@@ -132,19 +143,18 @@ export async function changePerson(
   own: Proof | null = null,
 ): Promise<void> {
   await store.write((db) => {
-    const person = personById(db, id);
-    if (person === undefined) throw new Refusal('not_found');
-    // The admin may have set another one since it was checked.
-    if (own !== null && own.password !== person.password) {
-      throw new Refusal('bad_password', { field: 'current' });
-    }
     store.commit(() => {
+      const person = personById(db, id);
+      if (person === undefined) throw new Refusal('not_found');
+      // The admin or `altay password` may have set another one since it was checked.
+      if (own !== null && own.password !== person.password) {
+        throw new Refusal('bad_password', { field: 'current' });
+      }
       if (name !== undefined) {
         run(db, 'UPDATE people SET name = ? WHERE id = ?', name, id);
       }
       if (password !== undefined) {
-        run(db, 'UPDATE people SET password = ? WHERE id = ?', password, id);
-        endSessions(db, id, own?.session ?? null);
+        replacePassword(db, id, password, own?.session);
       }
     });
     return Promise.resolve();

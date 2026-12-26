@@ -134,6 +134,7 @@ Deno.test('a start without an answer says so', async () => {
     state: 'signed-in',
     person: { id: 'a', name: 'A', username: 'a', role: 'admin' },
     version: '1',
+    installation: null,
   });
   assertEquals(session.store.get().state, 'signed-in');
 });

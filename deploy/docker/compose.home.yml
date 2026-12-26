@@ -1,0 +1,20 @@
+# Home, on a machine in your own network. See docs/INSTALL.md.
+# With a certificate of your own, together with compose.certificate.yml: name both in COMPOSE_FILE in the file .env.
+services:
+  altay:
+    build: ../..
+    image: altay
+    restart: unless-stopped
+    environment:
+      ALTAY_INSTALLATION: compose
+      ALTAY_ROLE: home
+      ALTAY_NAME: ${ALTAY_NAME:?the name that apps use, such as sync.example.com}
+      TZ: ${TZ:-UTC}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - altay-data:/data
+
+volumes:
+  altay-data:

@@ -2,10 +2,14 @@
 import { assert, assertEquals, assertMatch } from '@std/assert';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import { encodePairingCode } from '#altay/net/pairing-code.ts';
-import { newId } from '#altay/crypto/ids.ts';
 import { beginReview } from '#altay/store/admin/restores.ts';
 import { event } from '../store/setup.ts';
 import { openNamed } from './family.ts';
+import { newId } from '#altay/crypto/ids.ts';
+import { changeHomeCertificate } from '#altay/store/link/keep.ts';
+import { Passwords } from '#altay/admin/passwords.ts';
+import { replacePassword } from '#altay/store/admin/people.ts';
+import { openWriter, transaction } from '#altay/store/database.ts';
 import { DAY, household, linkUp, PASSWORD, Web } from './web.ts';
 
 const SETUP = {
@@ -92,6 +96,7 @@ Deno.test('signing in, staying signed in, and signing out', async () => {
     state: 'signed-in',
     person: { id: mara.id, name: 'Mara Vale', username: 'mara', role: 'admin' },
     version: '1.2.3',
+    installation: 'docker',
   });
   assertEquals(await browser.call('GET /session'), signedIn);
   const { headers, status } = await browser.raw('GET /session');
@@ -142,6 +147,52 @@ Deno.test('a wrong sign-in never says what was wrong, and ends in a pause', asyn
     body: { password: 'new one' },
   });
   await browser.signIn('jun', 'new one');
+});
+
+Deno.test('a password that another process sets ends pauses, sessions and what began before', async () => {
+  const { web, jun } = await household();
+  await using _ = web;
+  const { store } = web.node;
+  const browser = web.browser();
+  const wrong = { body: { username: 'jun', password: 'wrong' } };
+  for (let i = 0; i < 9; i++) await browser.raw('POST /session', wrong);
+  await browser.refused('POST /session', 'paused', wrong);
+  const set = async (password: string) => {
+    const hash = await new Passwords(1).hash(password);
+    const db = openWriter(web.node.path);
+    transaction(db, () => replacePassword(db, jun.id, hash));
+    db.close();
+  };
+  await set('second');
+  await jun.browser.refused('GET /my/devices', 'signed_out');
+  await browser.refused('POST /session', 'bad_login', wrong);
+  await browser.signIn('jun', 'second');
+
+  // The same at the last moment, when everything has been checked.
+  const { commit } = store;
+  const hash = await new Passwords(1).hash('third');
+  const interrupt = () => {
+    store.commit = (change, options) => {
+      store.commit = commit;
+      const db = openWriter(web.node.path);
+      transaction(db, () => replacePassword(db, jun.id, hash));
+      db.close();
+      return commit.call(store, change, options) as never;
+    };
+  };
+  interrupt();
+  await web.browser().refused('POST /session', 'bad_login', {
+    body: { username: 'jun', password: 'second' },
+  });
+  await browser.signIn('jun', 'third');
+  await set('fourth');
+  await browser.signIn('jun', 'fourth');
+  interrupt();
+  await browser.refused('PUT /my/password', 'bad_password', {
+    body: { current: 'fourth', next: 'fifth' },
+  });
+  await browser.refused('GET /my/devices', 'signed_out');
+  await browser.signIn('jun', 'third');
 });
 
 Deno.test('many tries at the same moment are counted too', async () => {
@@ -348,7 +399,11 @@ Deno.test('no device without a certificate that apps accept', async () => {
   await using _ = web;
   const { now } = await mara.browser.call('GET /server');
   const body = { person: jun.id, kind: 'davx5' };
-  const failed = { state: 'failed', reason: null } as const;
+  const failed = {
+    state: 'failed',
+    source: 'server',
+    reason: null,
+  } as const;
   for (
     const [state, ready] of [
       [{ state: 'none' }, false],
@@ -465,7 +520,9 @@ Deno.test('pairing: every way it can fail has its own answer', async () => {
     pin,
     secret,
   });
-  await browser.refused('DELETE /server', 'not_paired');
+  await browser.refused('DELETE /server', 'not_paired', {
+    body: { exposed: false },
+  });
   await browser.refused('POST /server', 'bad_pairing_code', {
     body: { code: code.slice(0, -8) },
   });
@@ -489,7 +546,14 @@ Deno.test('pairing: every way it can fail has its own answer', async () => {
   assertEquals(paired.link.state, 'up');
   assertEquals(web.server.paired.map((one) => one.secret), [secret]);
   await browser.refused('POST /server', 'already_paired', { body: { code } });
-  assertEquals((await browser.call('DELETE /server')).link, { state: 'none' });
+  await browser.refused('DELETE /server', 'bad_request');
+  for (const exposed of [true, false]) {
+    const body = { exposed };
+    const { link } = await browser.call('DELETE /server', { body });
+    assertEquals(link, { state: 'none' });
+    if (exposed) await browser.call('POST /server', { body: { code } });
+  }
+  assertEquals(web.server.exposed, [true, false]);
 });
 
 Deno.test('the overview: what needs the admin, the most urgent first', async () => {
@@ -521,7 +585,12 @@ Deno.test('the overview: what needs the admin, the most urgent first', async () 
     problem: 'storage-full',
     clockDifference: -120_000,
   };
-  server.state = { state: 'failed', reason: 'no answer', validUntil: time + 1 };
+  server.state = {
+    state: 'failed',
+    source: 'server',
+    reason: 'no answer',
+    validUntil: time + 1,
+  };
   exchange.result = { ...exchange.result, lostDevices: 1 };
   const busy = await browser.call('GET /overview');
   assertEquals(busy.attention.map(({ kind }) => kind), [
@@ -534,6 +603,60 @@ Deno.test('the overview: what needs the admin, the most urgent first', async () 
   assertEquals(busy.attentionTotal, 5);
   assertEquals(busy.link.state === 'up' && busy.link.minutes.length, 30);
   assertEquals(busy.publicName, 'sync.vale.example');
+});
+
+Deno.test('the overview says that Home is full, until there is room', async () => {
+  const disk = { isFull: false, hasRoom: true };
+  const { web, mara } = await household({
+    reserve: {
+      refill: () => !disk.isFull,
+      release: () => false,
+      hasRoom: () => disk.hasRoom,
+    },
+  });
+  await using _ = web;
+  const { browser } = mara;
+  const kinds = async () =>
+    (await browser.call('GET /overview')).attention.map(({ kind }) => kind);
+  const create = {
+    body: {
+      name: 'New',
+      color: '#2f7d6b',
+      owner: mara.id,
+      contents: 'events',
+    },
+  };
+  web.server.state = {
+    state: 'failed',
+    source: 'files',
+    reason: null,
+    validUntil: null,
+  };
+  assertEquals(await kinds(), ['certificate']);
+  Object.assign(disk, { isFull: true, hasRoom: false });
+  await browser.refused('POST /collections', 'storage_full', create);
+  assertEquals(await kinds(), ['home-full', 'certificate']);
+  // A little space is not enough yet.
+  disk.isFull = false;
+  assertEquals(await kinds(), ['home-full', 'certificate']);
+  disk.hasRoom = true;
+  assertEquals(await kinds(), ['certificate']);
+});
+
+Deno.test('the admin sees that a removed server still knows keys', async () => {
+  const { web, mara, family } = await household();
+  await using _ = web;
+  const attention = async () =>
+    (await mara.browser.call('GET /overview')).attention;
+  const left = (exposed: string[]) =>
+    web.node.store.commitNow((db) =>
+      changeHomeCertificate(db, (state) => ({ ...state, exposed }))
+    );
+  assertEquals(await attention(), []);
+  left([family, newId()]);
+  assertEquals(await attention(), [{ kind: 'keys', collections: 2 }]);
+  left([]);
+  assertEquals(await attention(), []);
 });
 
 Deno.test('after a restore the admin sees every difference, and ends the review', async () => {
@@ -641,6 +764,7 @@ Deno.test('the admin sets after how many days conflicts are deleted', async () =
   assertEquals(await browser.call('GET /settings'), { conflictDays: 180 });
   const body = { conflictDays: 30 };
   assertEquals(await browser.call('PUT /settings', { body }), body);
+  assertEquals(web.cleanUps, 1);
   assertEquals(await browser.call('GET /settings'), body);
   const { field } = await browser.refused('PUT /settings', 'invalid', {
     body: { conflictDays: 0 },
@@ -649,6 +773,7 @@ Deno.test('the admin sets after how many days conflicts are deleted', async () =
   await browser.refused('PUT /settings', 'bad_request', {
     body: { conflictDays: '30' },
   });
+  assertEquals(web.cleanUps, 1);
 });
 
 Deno.test('an error inside tells nobody anything, also not the log', async () => {

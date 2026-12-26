@@ -13,6 +13,7 @@ import {
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import type { Greeting } from '#altay/store/link/exchange.ts';
 import type { Guard, LinkStore } from '#altay/store/link/link-store.ts';
+import { safely } from '#altay/store/report.ts';
 import { type LinkProblem, reactTo, StartAgain } from './failure.ts';
 import { Needs } from './needs.ts';
 import { Bell, realTiming, ringOrTime, type Timing } from './timing.ts';
@@ -95,7 +96,7 @@ export class HomeLink {
     this.#transport = options.transport;
     this.#timing = options.timing ?? realTiming;
     this.#onStatus = options.onStatus ?? (() => {});
-    this.#report = options.report ?? (() => {});
+    this.#report = safely(options.report);
     this.#status = {
       up: false,
       since: this.#timing.now(),
@@ -293,6 +294,7 @@ export class HomeLink {
       await this.#store.apply(page, after, guard);
       if (page.ask > this.#askSeen) {
         this.#askSeen = page.ask;
+        this.#pushed = false; // Not before it has its answer.
         this.#news.ring();
       }
       more = page.through !== page.head;

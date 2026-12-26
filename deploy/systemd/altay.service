@@ -1,0 +1,37 @@
+[Unit]
+Description=Altay calendar and contacts server
+Documentation=https://github.com/alexindigo/altay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=altay
+Group=altay
+# The settings are in /etc/altay/altay.toml.
+WorkingDirectory=/etc/altay
+# The pages show the commands for it.
+Environment=ALTAY_INSTALLATION=service
+StateDirectory=altay
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/altay serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

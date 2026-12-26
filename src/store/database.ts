@@ -10,7 +10,9 @@ import type { Migration } from './schema.ts';
 export type Database = DatabaseSync;
 type Param = SQLInputValue;
 
+const SQLITE_CORRUPT = 11;
 const SQLITE_FULL = 13;
+const SQLITE_NOTADB = 26;
 const SQLITE_IOERR_SHMSIZE = 4874;
 
 const statements = new WeakMap<Database, Map<string, StatementSync>>();
@@ -58,6 +60,14 @@ export function transaction<T>(db: Database, work: () => T): T {
 export function isFull(error: unknown): boolean {
   const code = (error as { errcode?: unknown } | null)?.errcode;
   return code === SQLITE_FULL || code === SQLITE_IOERR_SHMSIZE;
+}
+
+/** The file is not a database, or not a whole one. */
+export function isDamaged(error: unknown): boolean {
+  const code = (error as { errcode?: unknown } | null)?.errcode;
+  // The kind of an error is in its lowest byte.
+  return typeof code === 'number' &&
+    [SQLITE_CORRUPT, SQLITE_NOTADB].includes(code & 0xff);
 }
 
 /**

@@ -193,6 +193,10 @@ export function createHome(home: Household, now: () => number = () => NOW) {
   function attention(): Attention[] {
     const all: Attention[] = [];
     const { certificate, link, recovery } = home;
+    if (home.isFull) all.push({ kind: 'home-full' });
+    if (home.keysLeft > 0) {
+      all.push({ kind: 'keys', collections: home.keysLeft });
+    }
     if (recovery.state !== 'none') {
       all.push({ kind: 'recovery', state: recovery.state });
     }
@@ -270,6 +274,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       state: 'signed-in',
       person: { ...ref(one), role: one.role },
       version: '1.0.0',
+      installation: home.installation,
     };
   }
 
