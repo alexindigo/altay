@@ -1,0 +1,452 @@
+// Real stores in temporary folders, with a clock that tests move.
+import type { Content } from '#altay/contract/content.ts';
+import type { Position } from '#altay/contract/ids.ts';
+import type {
+  Access,
+  CollectionType,
+  KeyringEntry,
+  Props,
+  Revision,
+} from '#altay/contract/revision.ts';
+import type {
+  Collection,
+  Item,
+  Listing,
+  NewItem,
+  Result,
+  Session,
+} from '#altay/contract/vault.ts';
+import { type Bytes, toBase64 } from '#altay/crypto/bytes.ts';
+import { newId } from '#altay/crypto/ids.ts';
+import { sealKeyring } from '#altay/crypto/keyring.ts';
+import { deviceKeys, newRoot } from '#altay/crypto/keys.ts';
+import { formatPassword, newPassword } from '#altay/crypto/password.ts';
+import {
+  type HomeDevice,
+  storeDevice,
+  writeAccess,
+} from '#altay/store/access.ts';
+import type { CatchUp } from '#altay/store/catch-up.ts';
+import { choose, type Held } from '#altay/store/choose.ts';
+import { type Database, rows, run } from '#altay/store/database.ts';
+import { importRevisions } from '#altay/store/import.ts';
+import type { Role } from '#altay/store/log.ts';
+import type { Reserve } from '#altay/store/reserve.ts';
+import { loadRevision, splitMarks } from '#altay/store/revisions.ts';
+import { Store } from '#altay/store/store.ts';
+import { StoreVault } from '#altay/store/vault.ts';
+
+export const DAY = 24 * 60 * 60 * 1000;
+export const USER = 'zo\u00eb';
+
+export class Clock {
+  time = Date.UTC(2026, 11, 26);
+  readonly now = () => this.time;
+  tick(ms = 1000): void {
+    this.time += ms;
+  }
+}
+
+/** Enough for the texts of `event`. The real one is another part of Altay. */
+export const plainContent = {
+  inspect(contentType: string, body: string) {
+    if (!body.startsWith('BEGIN:')) return { kind: 'invalid', reason: 'no' };
+    const contact = contentType.startsWith('text/vcard');
+    return {
+      kind: 'ok',
+      type: contact ? 'contacts' : 'calendar',
+      uid: /^UID:(.*)$/m.exec(body)?.[1] ?? null,
+      component: contact ? 'VCARD' : 'VEVENT',
+    };
+  },
+} as Content;
+
+export function event(uid: string | null, text = ''): NewItem {
+  const line = uid === null ? '' : `UID:${uid}\n`;
+  return {
+    contentType: 'text/calendar; charset=utf-8',
+    body: `BEGIN:X\n${line}SUMMARY:${text}\nEND:X\n`,
+  };
+}
+
+export function propsNamed(displayName: string): Props {
+  return {
+    displayName,
+    color: null,
+    order: null,
+    description: null,
+    timezone: null,
+    components: ['VEVENT'],
+  };
+}
+
+export type NodeOptions = {
+  role?: Role;
+  clock?: Clock;
+  reserve?: Reserve | null;
+  catchUpLimit?: number;
+  dir?: string;
+  /** As in real use. Otherwise nothing waits for the disk, which only a power cut could tell. */
+  durable?: boolean;
+};
+
+/** One store, its vault and its folder. Without a reserve unless a test wants one. */
+export class TestNode {
+  readonly dir: string;
+  readonly clock: Clock;
+  readonly role: Role;
+  store: Store;
+  readonly #options: NodeOptions;
+  #disposed = false;
+
+  constructor(options: NodeOptions = {}) {
+    this.#options = options;
+    this.dir = options.dir ?? Deno.makeTempDirSync();
+    this.clock = options.clock ?? new Clock();
+    this.role = options.role ?? 'home';
+    this.store = this.#open();
+  }
+
+  #open(): Store {
+    const store = new Store({
+      path: this.path,
+      role: this.role,
+      clock: this.clock.now,
+      reserve: this.#options.reserve ?? null,
+      catchUpLimit: this.#options.catchUpLimit,
+    });
+    if (!this.#options.durable) {
+      store.write((db) => {
+        db.exec('PRAGMA synchronous = OFF');
+        return Promise.resolve();
+      });
+    }
+    return store;
+  }
+
+  get path(): string {
+    return `${this.dir}/altay.sqlite`;
+  }
+
+  get vault(): StoreVault {
+    return new StoreVault(this.store, plainContent);
+  }
+
+  /** As after the process ended and started again. */
+  async restart(): Promise<void> {
+    await this.store.close();
+    this.store = this.#open();
+  }
+
+  /** Changes the database behind the back of the rules. */
+  async sql(text: string, ...params: (string | number)[]): Promise<void> {
+    await this.store.write((db) =>
+      Promise.resolve(
+        this.store.commit(() => {
+          run(db, text, ...params);
+        }),
+      )
+    );
+  }
+
+  read<T>(work: (db: Database) => T): Promise<T> {
+    return this.store.read((db) => Promise.resolve(work(db)));
+  }
+
+  /** Pairing belongs to the link. This is what it leaves behind, on a new store. */
+  async pair(catchUp: CatchUp | null = null): Promise<void> {
+    await this.sql('UPDATE node SET paired = 1, filled = 1, pruned = seq');
+    this.store.setCatchUp(catchUp);
+  }
+
+  async held(collection?: string): Promise<Revision[]> {
+    return await this.read((db) =>
+      rows<{ rev: Position }>(
+        db,
+        `SELECT rev FROM revisions
+         WHERE place = 'held' AND collection = coalesce(?, collection)
+         ORDER BY id`,
+        collection ?? null,
+      ).map(({ rev }) => loadRevision(db, rev)!)
+    );
+  }
+
+  /** The peer has processed the log of this node up to `seq`. */
+  async confirm(seq = Number.MAX_SAFE_INTEGER): Promise<void> {
+    await this.store.write((db) =>
+      Promise.resolve(this.store.commit(() => {
+        run(
+          db,
+          `UPDATE revisions SET shared = ? WHERE shared IS NULL AND rev IN
+             (SELECT rev FROM log WHERE seq <= ? AND rev IS NOT NULL)`,
+          this.clock.now(),
+          seq,
+        );
+        run(db, 'DELETE FROM log WHERE seq <= ?', seq);
+      }))
+    );
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    await this.store.close();
+    if (this.#options.dir === undefined) {
+      Deno.removeSync(this.dir, { recursive: true });
+    }
+  }
+}
+
+export type Phone = { password: string; account: string } & HomeDevice;
+
+export function newEntry(
+  path: string,
+  access: Access = 'write',
+  type: CollectionType = 'calendar',
+): KeyringEntry {
+  return {
+    path,
+    id: newId(),
+    type,
+    access,
+    index: toBase64(newRoot()),
+    seals: [{ key: newId(), root: toBase64(newRoot()) }],
+  };
+}
+
+export async function newPhone(
+  collections: KeyringEntry[],
+  account = newId(),
+  username = USER,
+): Promise<Phone> {
+  const secret = newPassword();
+  const { verifier, unlock } = await deviceKeys(secret);
+  const fields = { device: newId(), version: 1, verifier };
+  const record = await sealKeyring(unlock, fields, {
+    account,
+    username,
+    collections,
+  });
+  return { password: formatPassword(secret), account, record, unlock };
+}
+
+/** The next version of a phone's record. */
+export async function withCollections(
+  phone: Phone,
+  collections: KeyringEntry[],
+): Promise<Phone> {
+  const { account, unlock } = phone;
+  const { device, version, verifier } = phone.record;
+  const record = await sealKeyring(
+    unlock,
+    { device, version: version + 1, verifier },
+    { account, username: USER, collections },
+  );
+  return { ...phone, record };
+}
+
+export async function addToHome(
+  node: TestNode,
+  entries: KeyringEntry[],
+  phones: Phone[],
+): Promise<void> {
+  await writeAccess(node.store, {
+    collections: entries.map(({ access: _, ...entry }) => ({
+      ...entry,
+      props: propsNamed(entry.path),
+    })),
+    devices: phones,
+  });
+}
+
+/** What the link does with a device record of Home. */
+export async function giveDevice(
+  node: TestNode,
+  { record }: Phone,
+): Promise<void> {
+  await node.store.write((db) =>
+    Promise.resolve(node.store.commit(() => {
+      storeDevice(db, record, null);
+    }))
+  );
+}
+
+export async function login(node: TestNode, phone: Phone): Promise<Session> {
+  const session = await node.vault.unlock(USER, phone.password);
+  if (session === null) throw new Error('the password was refused');
+  return session;
+}
+
+export async function open(
+  node: TestNode,
+  phone: Phone,
+  path: string,
+): Promise<Collection> {
+  const found = await (await login(node, phone)).collection(path);
+  if (typeof found === 'string' || 'kind' in found) {
+    throw new Error('no such collection');
+  }
+  return found;
+}
+
+export type Single = {
+  node: TestNode;
+  phone: Phone;
+  entry: KeyringEntry;
+  work: () => Promise<Collection>;
+};
+
+/** A Home without a Facade, with one phone and one calendar. */
+export async function single(options: NodeOptions = {}): Promise<Single> {
+  const node = new TestNode(options);
+  const entry = newEntry('work');
+  const phone = await newPhone([entry]);
+  await addToHome(node, [entry], [phone]);
+  return { node, phone, entry, work: () => open(node, phone, 'work') };
+}
+
+export type Pair = {
+  home: TestNode;
+  facade: TestNode;
+  clock: Clock;
+  phone: Phone;
+  entry: KeyringEntry;
+  atHome: () => Promise<Collection>;
+  atFacade: () => Promise<Collection>;
+} & AsyncDisposable;
+
+/** Home and Facade that know each other, with the link down and one calendar on both. */
+export async function pair(): Promise<Pair> {
+  const clock = new Clock();
+  const home = new TestNode({ clock });
+  const facade = new TestNode({ clock, role: 'facade' });
+  await home.pair();
+  await facade.pair();
+  const entry = newEntry('work');
+  const phone = await newPhone([entry]);
+  await addToHome(home, [entry], [phone]);
+  await giveDevice(facade, phone);
+  await send(home, facade);
+  return {
+    home,
+    facade,
+    clock,
+    phone,
+    entry,
+    atHome: () => open(home, phone, 'work'),
+    atFacade: () => open(facade, phone, 'work'),
+    [Symbol.asyncDispose]: async () => {
+      await home[Symbol.asyncDispose]();
+      await facade[Symbol.asyncDispose]();
+    },
+  };
+}
+
+/** Everything `from` holds arrives at `to`, and `from` learns that. */
+export async function send(from: TestNode, to: TestNode): Promise<void> {
+  await importRevisions(to.store, await from.held());
+  await from.confirm();
+}
+
+export async function exchange({ home, facade }: Pair): Promise<void> {
+  await send(home, facade);
+  await send(facade, home);
+}
+
+/** Fails when the answer is not `ok`. Returns the ETag. */
+export function etagOf(result: Result): string {
+  if (result.kind !== 'ok') throw new Error(`refused: ${result.kind}`);
+  return result.etag ?? '';
+}
+
+export async function listOf(collection: Collection): Promise<Listing> {
+  const listing = await collection.list();
+  if (listing.kind === 'behind') throw new Error('behind');
+  return listing;
+}
+
+/** Name and ETag of everything apps see. */
+export async function shownIn(
+  collection: Collection,
+): Promise<Record<string, string>> {
+  const { items } = await listOf(collection);
+  return Object.fromEntries(
+    items.map(({ name, etag }) => [name, etag] as const).sort(),
+  );
+}
+
+export async function allOf(collection: Collection): Promise<Item[]> {
+  const items = await collection.all();
+  if ('kind' in items) throw new Error('behind');
+  return await Array.fromAsync(items);
+}
+
+type HeldRow = Omit<Held, 'replaces' | 'uidTag'> & {
+  replaces: string;
+  uid_tag: string | null;
+};
+
+export function heldIn(db: Database, collection: string): Held[] {
+  return rows<HeldRow>(
+    db,
+    `SELECT object, rev, mark, kind, time, replaces, uid_tag FROM revisions
+     WHERE collection = ? AND place = 'held'`,
+    collection,
+  ).map(({ replaces, uid_tag: uidTag, ...rest }) => ({
+    ...rest,
+    uidTag,
+    replaces: splitMarks(replaces),
+  }));
+}
+
+/** The conflicts of a collection by the pure rules, as positions. */
+export async function conflictsIn(
+  node: TestNode,
+  collection: string,
+): Promise<string[]> {
+  const { conflicts } = await node.read((db) => choose(heldIn(db, collection)));
+  return conflicts.map(({ rev }) => rev).sort();
+}
+
+/** What the store keeps beside the revisions must be what the pure rules say. */
+export async function requireConsistent(node: TestNode): Promise<void> {
+  await node.read((db) => {
+    type Row = { object: string; shown: string | null; visible: number };
+    const ids = rows<{ id: string }>(db, 'SELECT id FROM collections');
+    for (const { id } of ids) {
+      const { shown, visible } = choose(heldIn(db, id));
+      const stored = rows<Row>(
+        db,
+        'SELECT object, shown, visible FROM objects WHERE collection = ?',
+        id,
+      );
+      const byObject = new Map(stored.map((one) => [one.object, one]));
+      for (const object of new Set([...shown.keys(), ...byObject.keys()])) {
+        const one = byObject.get(object);
+        const wants = shown.get(object)?.rev ?? null;
+        const seen = visible.has(object) ? 1 : 0;
+        if ((one?.shown ?? null) !== wants || (one?.visible ?? 0) !== seen) {
+          throw new Error('the stored choice is not the right one');
+        }
+      }
+    }
+    if (rows(db, 'PRAGMA foreign_key_check').length > 0) {
+      throw new Error('a broken reference');
+    }
+  });
+}
+
+/** Every table as text, to see that nothing changed. */
+export function dump(node: TestNode): Promise<string> {
+  return node.read((db) => {
+    const names = rows<{ name: string }>(
+      db,
+      "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name",
+    );
+    return JSON.stringify(
+      names.map(({ name }) => [name, rows(db, `SELECT * FROM ${name}`)]),
+    );
+  });
+}
+
+export type { Bytes };
