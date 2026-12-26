@@ -125,10 +125,7 @@ export function receiveHello(
     return null;
   }
   // In order: whatever was restored had everything that the Facade knows. Nobody may refer to that restore later.
-  writeExchange(
-    db,
-    back ? { asked: false } : { asked: false, expected: false, noticed: null },
-  );
+  writeExchange(db, { asked: false, expected: expected && back });
   let newView = wasApplied && resumed(db, theirs.runs, now);
   const mine = stateOf(db, now);
   if (back && noticed?.processed !== processed) {

@@ -287,3 +287,25 @@ Deno.test('a restore that Home has dealt with cannot be used again', async () =>
     assertEquals(w.home.home!.status.problem, 'false-marks');
   });
 });
+
+Deno.test('the admin hears of each thing that Home never removed', async () => {
+  await withWorld(async (w) => {
+    await fill(w);
+    const { devices, paths } = w.home.picture;
+    const [device] = devices.keys();
+    const lies: ((page: AllPage) => void)[] = [
+      ({ removed }) => removed.devices.push(device),
+      ({ removed }) => removed.collections.push(paths.get('p1')!),
+      ({ devices }) => devices.push({ ...devices[0], device: newId() }),
+    ];
+    const problem = () => w.home.home!.status.problem;
+    for (const all of lies) {
+      w.attack = { hello: claimEmpty, all };
+      await again(w);
+      assertEquals(problem(), 'false-marks');
+      w.attack = { hello: claimEmpty, all: () => {} };
+      await again(w);
+      assertEquals(problem(), null);
+    }
+  });
+});

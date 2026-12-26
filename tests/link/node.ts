@@ -24,6 +24,7 @@ import {
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import type { FalseRemovals } from '#altay/store/link/take-over.ts';
 import { markRestored } from '#altay/store/admin/restores.ts';
+import type { AllPage } from '#altay/net/link-calls.ts';
 import type { PageLimits } from '#altay/store/link/limits.ts';
 import {
   type Cuts,
@@ -95,9 +96,9 @@ export interface Names {
   greeted(greeting: Greeting, told: boolean): void;
   /** Home asks the admin whether it was restored, because of this answer. */
   asked(theirs: State): void;
-  /** Home has imported everything of the Facade, with these marks. It says that `wrong` is not its own. */
+  /** Home has imported everything of the Facade, which said this. It says that `wrong` is not its own. */
   tookOver(
-    marks: readonly ClearedMark[],
+    said: AllPage['removed'] & { records: Id[] },
     wrong: FalseRemovals,
     restored: boolean,
   ): void;
@@ -269,9 +270,15 @@ export class SimNode {
 
   #watchExchange(link: LinkStore): void {
     const { takeOver, greeted, putAside } = link;
-    let marks: ClearedMark[] = [];
+    const nothing = () => ({
+      devices: [] as Id[],
+      collections: [] as Id[],
+      cleared: [] as ClearedMark[],
+      records: [] as Id[],
+    });
+    let said = nothing();
     link.greeted = async (theirs, filled, guard) => {
-      marks = [];
+      said = nothing();
       const told = rolledBack(link.state(), theirs);
       try {
         const greeting = await greeted.call(link, theirs, filled, guard);
@@ -285,13 +292,17 @@ export class SimNode {
     };
     link.putAside = async (page, guard) => {
       await putAside.call(link, page, guard);
-      if ('removed' in page) marks.push(...page.removed.cleared);
+      if (!('removed' in page)) return;
+      said.devices.push(...page.removed.devices);
+      said.collections.push(...page.removed.collections);
+      said.cleared.push(...page.removed.cleared);
+      said.records.push(...page.devices.map(({ device }) => device));
     };
     link.takeOver = async (exchange, guard) => {
       const result = await takeOver.call(link, exchange, guard);
       if (this.link === link && 'merged' in result) {
         const { falseRemovals } = result;
-        this.#setup.names.tookOver(marks, falseRemovals, exchange.restored);
+        this.#setup.names.tookOver(said, falseRemovals, exchange.restored);
       }
       return result;
     };

@@ -688,7 +688,7 @@ export class World implements Names {
   }
 
   tookOver(
-    marks: readonly ClearedMark[],
+    said: AllPage['removed'] & { records: Id[] },
     wrong: FalseRemovals,
     restored: boolean,
   ): void {
@@ -700,7 +700,14 @@ export class World implements Names {
       if (this.#slandered.has(id)) continue;
       this.fail('9-ignored', `Home ignores ${id}, which is true`);
     }
-    const { cleared, removedCollections } = this.home.picture;
+    const { cleared, removedCollections, devices } = this.home.picture;
+    const strangers = said.records.filter((id) => !devices.has(id));
+    const all = [...said.devices, ...said.collections, ...strangers];
+    for (const id of restored ? [] : all) {
+      if (this.#removedAtHome.includes(id)) continue;
+      if ([...wrong.devices, ...wrong.collections].includes(id)) continue;
+      this.fail('9-silent', `nobody hears of the false removal of ${id}`);
+    }
     for (const id of restored ? [] : this.#removedAtHome) {
       if (this.#removedBefore.has(id)) continue;
       if (this.removedDevices.has(id) || this.given.has(id)) continue;
@@ -712,7 +719,7 @@ export class World implements Names {
       if (this.#forged.has(rev)) continue;
       this.fail('8-ignored', `Home ignores the mark of ${rev}, which is true`);
     }
-    for (const { rev, collection } of marks) {
+    for (const { rev, collection } of said.cleared) {
       const isKnown = cleared.get(collection)?.has(rev) ?? false;
       if (restored && !isKnown && !removedCollections.has(collection)) {
         this.fail('8-not-taken', `Home lacks ${rev} after a rollback`);
