@@ -1,7 +1,11 @@
 import { assert, assertEquals } from '@std/assert';
 import { type Credential, pinOfPrivateKey } from '#altay/net/certificate.ts';
 import type { PutTlsRequest, TlsStatus } from '#altay/net/link-calls.ts';
-import { CertificateAtHome } from '#altay/program/certificate-at-home.ts';
+import {
+  CertificateAtHome,
+  type CertificateAtHomeOptions,
+} from '#altay/program/certificate-at-home.ts';
+import { validUntil } from '#altay/program/certificate-files.ts';
 import type { HomeCertificate } from '#altay/store/link/keep.ts';
 import { authority, NAME } from './setup.ts';
 
@@ -21,11 +25,14 @@ class World {
     },
   };
 
-  certificate(name = NAME): CertificateAtHome {
+  certificate(
+    name = NAME,
+    files: CertificateAtHomeOptions['files'] = null,
+  ): CertificateAtHome {
     const { stored } = this;
     const made = new CertificateAtHome({
       stored,
-      files: null,
+      files,
       name,
       now: () => this.now,
     });
@@ -110,4 +117,23 @@ Deno.test('the pages see a failure, and until when the old one still works', asy
   assertEquals(certificate.view(true), { ...failed, validUntil: null });
   certificate.forget();
   assertEquals(certificate.view(false), { state: 'none' });
+});
+
+Deno.test('certificate files are ready until they end', async () => {
+  const world = new World();
+  const credential = await authority.server({ dns: NAME });
+  const files = { credential, watch: () => {} };
+  const certificate = world.certificate(
+    NAME,
+    files as unknown as CertificateAtHomeOptions['files'],
+  );
+  const end = validUntil(credential);
+  const ready = { state: 'ready', validUntil: end, source: 'files' } as const;
+  const ended = { state: 'failed', reason: null, validUntil: null } as const;
+  for (const isPaired of [true, false]) {
+    world.now = end - 1;
+    assertEquals(certificate.view(isPaired), ready);
+    world.now = end;
+    assertEquals(certificate.view(isPaired), ended);
+  }
 });

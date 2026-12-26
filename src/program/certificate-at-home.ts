@@ -60,7 +60,9 @@ export class CertificateAtHome {
     const { files, stored, name } = this.#options;
     if (files !== null) {
       const until = validUntil(files.credential);
-      return { state: 'ready', validUntil: until, source: 'files' };
+      return until > this.#now()
+        ? { state: 'ready', validUntil: until, source: 'files' }
+        : { state: 'failed', reason: null, validUntil: null };
     }
     const { served } = stored.read();
     const end = served === null ? 0 : lifetime(served.cert).to;
