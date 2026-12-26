@@ -5,10 +5,16 @@ import type {
   PathfinderRequest,
 } from '@pathfinder/pathfinder';
 import type { Content } from '#altay/contract/content.ts';
-import type { Condition, Session, Vault } from '#altay/contract/vault.ts';
+import {
+  type Condition,
+  NotNowError,
+  type Session,
+  type Vault,
+} from '#altay/contract/vault.ts';
 import { authenticate, challenge, MAX_SKIPPED_BYTES } from './auth.ts';
 import { COMPLIANCE, DavError, skipBody } from './http.ts';
 import { checkIf } from './if-header.ts';
+import { behind } from './resources.ts';
 import { parsePath, ROOT, type Target } from './paths.ts';
 
 export type Services = {
@@ -28,9 +34,12 @@ export type Dav = Services & {
 
 export type Run = (dav: Dav) => Response | Promise<Response>;
 
+const RETRY_SECONDS = 60;
+
 /** No content, names or paths go to the log. */
 function failure(error: unknown): Response {
   if (error instanceof DavError) return error.toResponse();
+  if (error instanceof NotNowError) return behind(RETRY_SECONDS).toResponse();
   console.error(
     `dav: internal error (${error instanceof Error ? error.name : 'unknown'})`,
   );

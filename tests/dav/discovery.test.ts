@@ -1,4 +1,5 @@
 import { assertEquals, assertStringIncludes } from '@std/assert';
+import { NotNowError } from '#altay/contract/vault.ts';
 import { isDavRequest } from '#altay/dav/app.ts';
 import {
   namesIn,
@@ -260,4 +261,30 @@ Deno.test('an error of the store says nothing to the app or the log', async () =
     console.error = original;
   }
   assertEquals(lines, ['dav: internal error (Error)']);
+});
+
+Deno.test('what the store cannot answer now is asked again, not taken for empty', async () => {
+  await withServer(async ({ send, vault }) => {
+    const unlock = vault.unlock.bind(vault);
+    const later = () => Promise.reject(new NotNowError());
+    const ask = async () => {
+      for (const path of ['/dav/', '/dav/calendars/anna/work/']) {
+        const { status, headers } = await send('PROPFIND', path, {
+          headers: { depth: '0' },
+        });
+        const wait = headers.get('retry-after');
+        if (status !== 207) assertEquals([status, wait], [503, '60']);
+        else assertEquals(path, '/dav/');
+      }
+    };
+    // Nothing can be told yet, not even whether the password is right.
+    vault.unlock = later;
+    await ask();
+    // The access is taken away during the request.
+    vault.unlock = async (username, password) => {
+      const session = await unlock(username, password);
+      return session && Object.assign(session, { collection: later });
+    };
+    await ask();
+  });
 });
