@@ -491,14 +491,19 @@ Deno.test('an object with an old deletion stays while its event was just replace
   await using both = await pair();
   const { home, facade, clock, entry } = both;
   home.store.setCatchUp(() => Promise.resolve(true));
-  const { here, there, old, won } = await clash(both);
-  // Somebody at the Facade deletes an old copy. That loses at once, and nobody sees it.
-  await there.remove('x', { match: [old] });
+  const [here, there] = [await both.atHome(), await both.atFacade()];
+  await here.put('x', event('u', 'first'), {});
+  await exchange(both);
+  // The deletion loses against an edit that it did not know, and nobody sees it.
+  assertEquals((await there.remove('x', {})).kind, 'ok');
+  const deleted = (await facade.held()).at(-1)!.rev;
+  const won = etagOf(await here.put('x', event('u', 'home'), {}));
   await here.put('y', event('v', 'other'), {});
   await exchange(both);
   clock.tick(KEEP_MS);
-  await clean(home.store);
+  for (const node of [home, facade]) await clean(node.store);
   assertEquals(Object.keys(await shownIn(here)), ['x', 'y']);
+  assertEquals(await holds(home, deleted), true);
   const good = parseEtag(won)!.rev;
   await forge(facade, entry, 'y', event('v', 'lie'), [await markOf(good)]);
   await exchange(both);
@@ -513,38 +518,111 @@ Deno.test('an object with an old deletion stays while its event was just replace
 });
 
 Deno.test('a forged version that names later edits of Home does not end their history', async () => {
+  for (const edited of ['before', 'after'] as const) {
+    await using both = await pair();
+    const { home, facade, clock, entry } = both;
+    const here = await both.atHome();
+    const before = parseEtag(etagOf(await here.put('x', event('u', '1'), {})))!;
+    await here.put('y', event('v', 'other'), {});
+    await exchange(both);
+    // The positions that Home will use next. The Facade knows its run and its counter.
+    const [run, seq] = before.rev.split('.');
+    const next = await Promise.all(
+      Array.from(
+        { length: 9 },
+        (_, i) => markOf(`${run}.${Number(seq) + i + 2}`),
+      ),
+    );
+    await forge(facade, entry, 'y', event('v', 'lie'), next);
+    await exchange(both);
+    // Home can delete it before or after it gets to these positions.
+    clock.tick();
+    if (edited === 'after') assertEquals(await clear(home), 1);
+    clock.tick(KEEP_MS);
+    const later = parseEtag(etagOf(await here.put('x', event('u', '2'), {})))!;
+    await exchange(both);
+    if (edited === 'before') assertEquals(await clear(home), 1);
+    for (const time of [0, KEEP_MS - 1]) {
+      clock.tick(time);
+      await clean(home.store);
+      for (const { rev } of [before, later]) {
+        assertEquals(await holds(home, rev), true, edited);
+      }
+    }
+    clock.tick(1);
+    await clean(home.store);
+    assertEquals(await holds(home, later.rev), false);
+    await requireConsistent(home);
+  }
+});
+
+/** Five versions that lose. Each one names only the one before it, as if the others were more than 100 edits ago. */
+async function longRow({ facade, entry }: Pair): Promise<string[]> {
+  const row: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const last = await Promise.all(row.slice(-1).map(markOf));
+    row.push(await forge(facade, entry, 'x', event('u', `${i}`), last));
+  }
+  return row;
+}
+
+Deno.test('nothing of a long row comes back when all of it has left the history', async () => {
   await using both = await pair();
   const { home, facade, clock, entry } = both;
-  const here = await both.atHome();
-  const before = parseEtag(etagOf(await here.put('x', event('u', '1'), {})))!;
-  await here.put('y', event('v', 'other'), {});
-  await exchange(both);
-  // The positions that Home will use next. The Facade knows its run and its counter.
-  const [run, seq] = before.rev.split('.');
-  const next = await Promise.all(
-    Array.from(
-      { length: 9 },
-      (_, i) => markOf(`${run}.${Number(seq) + i + 2}`),
-    ),
-  );
-  await forge(facade, entry, 'y', event('v', 'lie'), next);
+  const row = await longRow(both);
+  const everything = await facade.held();
+  const won = etagOf(await (await both.atHome()).put('x', event('u'), {}));
   await exchange(both);
   clock.tick();
+  assertEquals(await conflictsIn(home, entry.id), row.slice(-1));
   assertEquals(await clear(home), 1);
-  clock.tick(KEEP_MS);
-  const later = parseEtag(etagOf(await here.put('x', event('u', '2'), {})))!;
-  await exchange(both);
-  for (const time of [0, KEEP_MS - 1]) {
-    clock.tick(time);
-    await clean(home.store);
-    for (const { rev } of [before, later]) {
-      assertEquals(await holds(home, rev), true);
-    }
+  await tell(facade, await marksOf(home));
+  for (const node of [home, facade]) {
+    clock.tick(KEEP_MS);
+    await clean(node.store);
+    for (const rev of row) assertEquals(await holds(node, rev), false);
+    // From an old backup of the other one, for example.
+    await importRevisions(node.store, everything.slice(0, 2));
+    assertEquals(await conflictsIn(node, entry.id), []);
+    await requireConsistent(node);
   }
-  clock.tick(1);
+  assertEquals(await shownIn(await both.atHome()), { x: won });
+});
+
+Deno.test('a long row that arrives after its mark does not come back either', async () => {
+  await using both = await pair();
+  const { home, facade, clock, entry } = both;
+  const row = await longRow(both);
+  const everything = await facade.held();
+  await (await both.atHome()).put('x', event('u'), {});
+  await home.confirm();
+  // The other node knows of no more than this.
+  const replaces = [await markOf(row[3])];
+  const mark = { collection: entry.id, rev: row[4], replaces };
+  await takeAll(home, [mark], true);
+  await importRevisions(home.store, everything);
+  const [{ replaces: all }] = await marksOf(home);
+  const older = await Promise.all(row.slice(0, 4).map(markOf));
+  assertEquals(all, older.toSorted());
+  clock.tick(KEEP_MS);
   await clean(home.store);
-  assertEquals(await holds(home, later.rev), false);
+  await importRevisions(home.store, everything.slice(0, 2));
+  assertEquals(await conflictsIn(home, entry.id), []);
   await requireConsistent(home);
+});
+
+Deno.test('a node counts from its own day for what only the other one names', async () => {
+  await using both = await pair();
+  const { home, facade, clock, entry } = both;
+  const { rev } = await clash(both);
+  const learned = clock.time - 1000; // Home confirmed it before the last tick
+  await send(home, facade);
+  clock.tick(50 * DAY);
+  const more = await markOf(`${newId()}.1`);
+  await tell(facade, [{ collection: entry.id, rev, replaces: [more] }]);
+  for (const { mark, since } of await namedBy(facade, rev)) {
+    assertEquals(since, mark === more ? clock.time : learned);
+  }
 });
 
 Deno.test('after more than 100 edits in a row the oldest stay away too', async () => {
