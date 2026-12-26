@@ -120,3 +120,21 @@ Deno.test('why a version is shown', () => {
   );
   assertEquals(whyShown([five], 'x'), '');
 });
+
+Deno.test('another year and another time zone of the end are seen', () => {
+  const next = structuredClone(four);
+  next.content.start!.date = '2027-12-27';
+  next.content.end!.date = '2027-12-27';
+  assertEquals(headlines([five, next], formats), [
+    'Dec 27, 2026, 5:00 PM',
+    'Dec 27, 2027, 4:00 PM',
+  ]);
+  const away = structuredClone(five);
+  away.content.end!.zone = 'America/Los_Angeles';
+  const further = structuredClone(five);
+  further.content.end!.zone = 'America/Denver';
+  assertEquals(differences([away, further], formats), [
+    [{ label: 'Ends', value: 'Dec 27, 8:00 PM (America/Los_Angeles)' }],
+    [{ label: 'Ends', value: 'Dec 27, 8:00 PM (America/Denver)' }],
+  ]);
+});

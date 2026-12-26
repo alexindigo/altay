@@ -2,6 +2,15 @@
 import { assert } from '@std/assert';
 import { findBrowser } from './which.ts';
 
+const CALL = 60_000;
+
+/** Anything but this machine. */
+export function isOutside(address: string): boolean {
+  const { protocol, hostname } = new URL(address);
+  if (protocol === 'data:' || protocol === 'about:') return false;
+  return protocol !== 'http:' || hostname !== '127.0.0.1';
+}
+
 type Reply = { id?: number; sessionId?: string; method?: string } & {
   result?: unknown;
   error?: { message: string };
@@ -27,8 +36,9 @@ async function readPort(folder: string): Promise<string> {
   throw new Error('Chromium did not start');
 }
 
-export async function startChromium() {
-  const folder = await Deno.makeTempDir({ prefix: 'altay-chromium-' });
+type Started = { process: Deno.ChildProcess; socket: WebSocket };
+
+async function launch(folder: string): Promise<Started> {
   const process = new Deno.Command(findBrowser(), {
     args: [
       '--headless=new',
@@ -44,10 +54,26 @@ export async function startChromium() {
     stdout: 'null',
     stderr: 'null',
   }).spawn();
-  const socket = new WebSocket(await readPort(folder));
-  await new Promise((open, fail) => {
-    socket.onopen = open;
-    socket.onerror = fail;
+  try {
+    const socket = new WebSocket(await readPort(folder));
+    await new Promise((open, fail) => {
+      socket.onopen = open;
+      socket.onerror = () => fail(new Error('Chromium does not answer'));
+    });
+    return { process, socket };
+  } catch (error) {
+    process.kill('SIGKILL');
+    await process.status;
+    throw error;
+  }
+}
+
+export async function startChromium() {
+  const folder = await Deno.makeTempDir({ prefix: 'altay-chromium-' });
+  const removeFolder = () => Deno.remove(folder, { recursive: true });
+  const { process, socket } = await launch(folder).catch(async (error) => {
+    await removeFolder();
+    throw error;
   });
 
   let count = 0;
@@ -56,6 +82,17 @@ export async function startChromium() {
     PromiseWithResolvers<Record<string, unknown>>
   >();
   const listeners = new Map<string, (reply: Reply) => void>();
+  let gone = false;
+  /** Nobody answers any more: every call that waits has failed. */
+  function lose(): void {
+    gone = true;
+    for (const call of waiting.values()) {
+      call.reject(new Error('Chromium is gone'));
+    }
+    waiting.clear();
+  }
+  socket.onclose = lose;
+  socket.onerror = lose;
   socket.onmessage = ({ data }) => {
     const reply = JSON.parse(data) as Reply;
     if (reply.id === undefined) {
@@ -68,11 +105,16 @@ export async function startChromium() {
     else call?.resolve(reply.result as Record<string, unknown>);
   };
   const sender = (sessionId?: string): Send => (method, params = {}) => {
+    if (gone) return Promise.reject(new Error('Chromium is gone'));
     const id = ++count;
     const call = Promise.withResolvers<Record<string, unknown>>();
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      call.reject(new Error(`Chromium did not answer ${method}`));
+    }, CALL);
     waiting.set(id, call);
     socket.send(JSON.stringify({ id, method, params, sessionId }));
-    return call.promise;
+    return call.promise.finally(() => clearTimeout(timer));
   };
   const browser = sender();
 
@@ -96,7 +138,7 @@ export async function startChromium() {
     listeners.set(sessionId as string, ({ method, params }) => {
       if (method === 'Page.javascriptDialogOpening') {
         // The browser's own question before a page with unsaved work is closed.
-        void send('Page.handleJavaScriptDialog', { accept: true });
+        send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
       }
       if (method === 'Runtime.exceptionThrown') {
         const details = params?.exceptionDetails as {
@@ -126,9 +168,7 @@ export async function startChromium() {
       }
       if (method === 'Network.requestWillBeSent') {
         const { url } = (params as { request: { url: string } }).request;
-        if (!/^(http:\/\/127\.0\.0\.1|data:|about:)/.test(url)) {
-          outside.push(url);
-        }
+        if (isOutside(url)) outside.push(url);
       }
     });
     await Promise.all([
@@ -150,9 +190,12 @@ export async function startChromium() {
     open,
     async close(): Promise<void> {
       await browser('Browser.close').catch(() => {});
+      lose();
       socket.close();
+      const timer = setTimeout(() => process.kill('SIGKILL'), WAIT);
       await process.status;
-      await Deno.remove(folder, { recursive: true });
+      clearTimeout(timer);
+      await removeFolder();
     },
   };
 }
@@ -237,7 +280,12 @@ export class Page {
   async waitFor(expression: string, what = expression): Promise<void> {
     const end = Date.now() + WAIT;
     while (Date.now() < end) {
-      const value = await this.evaluate(`!!(${expression})`).catch(() => false);
+      const value = await this.evaluate(
+        `(async () => !!(await (${expression})))()`,
+      ).catch((error) => {
+        if (error.message.startsWith('Chromium')) throw error;
+        return false;
+      });
       if (value) return;
       await pause(20);
     }
@@ -373,6 +421,41 @@ export class Page {
       return (el.getAttribute('aria-label') ??
         (el.labels?.length ? el.labels[0].textContent : el.textContent))
         .trim().replace(/\\s+/g, ' ');
+    })()`);
+  }
+
+  /** The next call to Home does not leave the page before `release`. */
+  async hold(): Promise<void> {
+    await this.evaluate(`(() => {
+      const real = fetch;
+      window.fetch = (...asked) => new Promise((done) => {
+        window.fetch = real;
+        window.letGo = () => done(real(...asked));
+      });
+    })()`);
+  }
+
+  async release(): Promise<void> {
+    await this.evaluate('window.letGo()');
+  }
+
+  /** The next call is answered with this and never reaches Home. */
+  async answerNext(status: number, body: unknown): Promise<void> {
+    await this.evaluate(`(() => {
+      const real = fetch;
+      window.fetch = async () => {
+        window.fetch = real;
+        return Response.json(${JSON.stringify(body)}, { status: ${status} });
+      };
+    })()`);
+  }
+
+  async failPeople(): Promise<void> {
+    await this.evaluate(`(() => {
+      const real = fetch;
+      window.fetch = async (url, init) => url.endsWith('/people')
+        ? Response.json({ error: 'internal', message: 'No people now.' }, { status: 500 })
+        : real(url, init);
     })()`);
   }
 

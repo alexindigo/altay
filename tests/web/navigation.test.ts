@@ -6,11 +6,19 @@ import {
   parseRoute,
 } from '../../web/src/client/routes.ts';
 
-/** The history of a browser: entries, a present one, and an event after each move. */
+/**
+ * The history of a browser. A move happens at once, but the page is told later, as real browsers do it, so several
+ * moves can be over before it hears of the first.
+ */
 function fakeBrowser(hash = '') {
-  const entries: { hash: string; state: unknown }[] = [{ hash, state: null }];
+  type Entry = { hash: string; state: unknown };
+  const entries: Entry[] = [{ hash, state: null }];
   let at = 0;
-  let changed = () => {};
+  let untold = 0;
+  let moved = () => {};
+  const put = (entry: Entry) => {
+    entries.splice(++at, Infinity, entry);
+  };
   return {
     entries,
     at: () => at,
@@ -18,28 +26,34 @@ function fakeBrowser(hash = '') {
       get hash() {
         return entries[at].hash;
       },
-      set hash(next: string) {
-        if (next === entries[at].hash) return;
-        entries.splice(at + 1, Infinity, { hash: next, state: null });
-        at++;
-        changed();
-      },
     },
     history: {
       get state() {
         return entries[at].state;
       },
-      replaceState(state: unknown, _unused: string, url?: string) {
-        entries[at] = { hash: url ?? entries[at].hash, state };
-      },
-      go(delta: number) {
-        if (!entries[at + delta]) return;
-        at += delta;
-        changed();
+      pushState: (state: unknown, _: string, url: string) =>
+        put({ state, hash: url === '#' ? '' : url }),
+      replaceState(state: unknown, _?: string, url = entries[at].hash) {
+        entries[at] = { state, hash: url === '#' ? '' : url };
       },
     },
     listen(listener: () => void) {
-      changed = listener;
+      moved = listener;
+    },
+    /** Back or Forward. */
+    go(delta: number) {
+      if (!entries[at + delta]) return;
+      at += delta;
+      untold++;
+    },
+    /** An address that was typed. */
+    type(next: string) {
+      if (next === entries[at].hash) return;
+      put({ hash: next, state: null });
+      untold++;
+    },
+    tell() {
+      for (; untold; untold--) moved();
     },
   };
 }
@@ -52,13 +66,15 @@ Deno.test('links, Back and Forward are followed', () => {
   navigation.open('#/devices');
   navigation.open('#/people');
   assertEquals(navigation.place.get(), '#/people');
-  browser.history.go(-2);
+  browser.go(-2);
+  browser.tell();
   assertEquals(navigation.place.get(), '#/');
-  browser.history.go(1);
+  browser.go(1);
+  browser.tell();
   assertEquals(navigation.place.get(), '#/devices');
 });
 
-Deno.test('unsaved work holds a link until the person decides', () => {
+Deno.test('the browser does not move for a link before the answer', () => {
   const browser = fakeBrowser('#/a');
   const navigation = createNavigation(browser);
   navigation.protect(() => lost);
@@ -69,26 +85,70 @@ Deno.test('unsaved work holds a link until the person decides', () => {
   assertEquals(navigation.question.get(), lost);
   navigation.stay();
   assertEquals(navigation.question.get(), null);
-  assertEquals(navigation.place.get(), '#/a');
   navigation.open('#/b');
   navigation.leave();
   assertEquals(navigation.place.get(), '#/b');
-  assertEquals(browser.location.hash, '#/b');
+  assertEquals(browser.entries.map(({ hash }) => hash), ['#/a', '#/b']);
   assertEquals(navigation.guarded(), false);
 });
 
-Deno.test('unsaved work holds Back too, and leaving goes back', () => {
+Deno.test('after Back and "stay", Back leads to the same page again', () => {
   const browser = fakeBrowser('#/a');
   const navigation = createNavigation(browser);
   navigation.open('#/b');
   navigation.open('#/c');
   navigation.protect(() => lost);
-  browser.history.go(-2);
-  assertEquals(browser.location.hash, '#/c');
-  assertEquals(navigation.place.get(), '#/c');
+  for (let times = 0; times < 3; times++) {
+    browser.go(-1);
+    browser.tell();
+    assertEquals(navigation.place.get(), '#/c');
+    assertEquals(navigation.question.get(), lost);
+    navigation.stay();
+    assertEquals(browser.location.hash, '#/c');
+    assertEquals(browser.entries.map(({ hash }) => hash), [
+      '#/a',
+      '#/b',
+      '#/c',
+    ]);
+  }
+  browser.go(-1);
+  browser.tell();
   navigation.leave();
+  assertEquals(navigation.place.get(), '#/b');
+  assertEquals(browser.at(), 1);
+});
+
+Deno.test('two moves before the page hears of the first', () => {
+  const browser = fakeBrowser('#/a');
+  const navigation = createNavigation(browser);
+  navigation.protect(() => lost);
+  browser.type('#/b');
+  browser.type('#/c');
+  browser.tell();
   assertEquals(navigation.place.get(), '#/a');
-  assertEquals(browser.at(), 0);
+  navigation.stay();
+  assertEquals(browser.location.hash, '#/a');
+  browser.type('#/b');
+  browser.type('#/c');
+  browser.tell();
+  navigation.leave();
+  assertEquals(navigation.place.get(), '#/c');
+});
+
+Deno.test('anything that ends the page is asked about, and can fail', () => {
+  const navigation = createNavigation(fakeBrowser('#/a'));
+  let done = 0;
+  navigation.ask(() => done++);
+  assertEquals(done, 1);
+  navigation.protect(() => lost);
+  navigation.ask(() => done++);
+  navigation.stay();
+  assertEquals(done, 1);
+  navigation.ask(() => done++);
+  navigation.leave();
+  assertEquals(done, 2);
+  // The page is still there, and so is what was typed.
+  assertEquals(navigation.guarded(), true);
 });
 
 Deno.test('a guard that has nothing to say lets go', () => {
@@ -103,14 +163,115 @@ Deno.test('a guard that has nothing to say lets go', () => {
   assertEquals(navigation.place.get(), '#/c');
 });
 
+Deno.test('a question ends when there is nothing to lose any more', () => {
+  const browser = fakeBrowser('#/a');
+  const navigation = createNavigation(browser);
+  navigation.open('#/b');
+  navigation.protect(() => lost);
+  browser.go(-1);
+  browser.tell();
+  navigation.release();
+  assertEquals(navigation.question.get(), null);
+  assertEquals(navigation.place.get(), '#/a');
+});
+
 Deno.test('a replaced place is not a step of its own', () => {
   const browser = fakeBrowser('#/a');
   const navigation = createNavigation(browser);
   navigation.open('#/b');
   navigation.replace('#/c');
   assertEquals(browser.entries.length, 2);
-  browser.history.go(-1);
+  browser.go(-1);
+  browser.tell();
   assertEquals(navigation.place.get(), '#/a');
+});
+
+/** The same numbers for the same seed. */
+function dice(seed: number): (sides: number) => number {
+  let state = seed;
+  return (sides) => {
+    state = (state * 1664525 + 1013904223) % 4294967296;
+    return Math.floor(state / 4294967296 * sides);
+  };
+}
+
+Deno.test('any sequence of moves and answers keeps the page and its work', () => {
+  for (let seed = 1; seed <= 3000; seed++) {
+    const roll = dice(seed);
+    const browser = fakeBrowser('#/0');
+    const navigation = createNavigation(browser);
+    const { place, question } = navigation;
+    let typed = false;
+    const story: string[] = [];
+    const hash = () => `#/${roll(6)}`;
+    const check = (right: boolean, what: string) => {
+      if (!right) throw new Error(`Seed ${seed}: ${what}\n${story.join('\n')}`);
+    };
+    /** Something that must not lose typed work. */
+    const safely = (name: string, step: () => void) => {
+      const before = place.get();
+      step();
+      story.push(
+        `${name}: page ${place.get()}, browser ${browser.location.hash}, question ${!!question
+          .get()}`,
+      );
+      check(!typed || place.get() === before, 'typed work was lost');
+    };
+    for (let step = 0; step < 40; step++) {
+      const next = hash();
+      const steps: (() => void)[] = [
+        () => safely(`open ${next}`, () => navigation.open(next)),
+        () => safely('back', () => browser.go(-1 - roll(3))),
+        () => safely('forward', () => browser.go(1 + roll(3))),
+        () => safely(`type ${next}`, () => browser.type(next)),
+        () => safely('tell', browser.tell),
+        () => {
+          story.push('typed');
+          typed = true;
+          navigation.protect(() => typed ? lost : null);
+        },
+        () => {
+          if (!question.get()) return;
+          const before = place.get();
+          safely('stay', navigation.stay);
+          check(place.get() === before, 'stay changed the page');
+          check(browser.location.hash === before, 'stay left the address');
+          check(!question.get(), 'the question stayed');
+        },
+        () => {
+          if (!question.get()) return;
+          typed = false;
+          navigation.leave();
+          story.push(`leave: page ${place.get()}`);
+          check(place.get() === browser.location.hash, 'leave went elsewhere');
+          check(!question.get() && !navigation.guarded(), 'still guarded');
+        },
+        () => {
+          typed = false;
+          navigation.release();
+          story.push('saved');
+        },
+      ];
+      steps[roll(steps.length)]();
+      if (roll(3)) continue;
+      safely('tell', browser.tell);
+      check(
+        !!question.get() || place.get() === browser.location.hash,
+        'page and address differ, and nobody asks',
+      );
+      check(!question.get() || typed, 'a question about nothing');
+    }
+    // Whatever has happened: it still goes where it is told to.
+    typed = false;
+    navigation.release();
+    browser.tell();
+    navigation.open('#/end');
+    check(place.get() === '#/end', 'stuck');
+    const below = browser.entries[browser.at() - 1].hash;
+    browser.go(-1);
+    browser.tell();
+    check(place.get() === below, 'Back is stuck');
+  }
 });
 
 Deno.test('addresses and pages belong together', () => {

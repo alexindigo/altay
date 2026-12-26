@@ -7,6 +7,7 @@ export type SetupStep = 'code' | 'person' | 'calendar';
 export function createSetup() {
   let code: string | null = null;
   let person: Setup['person'] | null = null;
+  let problem: Problem | null = null;
 
   return {
     person: () => person,
@@ -26,6 +27,16 @@ export function createSetup() {
         throw new Error('The setup is not complete');
       }
       return { code, person, calendar };
+    },
+    /** What Home refused at the end, for the step where it is corrected. */
+    setProblem(value: Problem): void {
+      problem = value;
+    },
+    /** Once. */
+    takeProblem(): Problem | null {
+      const taken = problem;
+      problem = null;
+      return taken;
     },
     clear(): void {
       code = null;

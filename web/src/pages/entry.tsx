@@ -161,7 +161,7 @@ function go(app: ReturnType<typeof useApplication>, step: SetupStep): void {
 
 function CodeStep() {
   const app = useApplication();
-  const task = useTask();
+  const task = useTask(app.setup.takeProblem());
   return (
     <Entry
       title={text.welcome}
@@ -188,7 +188,7 @@ function CodeStep() {
 
 function PersonStep() {
   const app = useApplication();
-  const task = useTask();
+  const task = useTask(app.setup.takeProblem());
   const before = app.setup.person();
   return (
     <Entry
@@ -257,7 +257,7 @@ function CalendarStep() {
           if (worked || !problem) return;
           const at = stepOfProblem(problem);
           if (at !== 'calendar') {
-            app.announce(problem.message);
+            app.setup.setProblem(problem);
             go(app, at);
           }
         }}
