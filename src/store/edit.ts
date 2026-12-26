@@ -229,27 +229,40 @@ export function changeProps(
   path: string,
   change: Partial<Props>,
 ): Promise<Result> {
-  return writing(store, device, [path], async (db, place) => {
-    const { entry: { id }, keys } = place;
-    const old = await openContent(db, place, place.propsRev, 'props');
-    const props = {
-      ...old.props,
-      ...change,
-      components: old.props.components,
-    };
-    const plain = { kind: 'props', props } as const;
-    if (!isSealable(plain)) return { kind: 'invalid-data' };
-    const time = store.clock();
-    const draft = new Draft(store.run, db);
-    await draft.seal(keys, {
-      collection: id,
-      key: sealingKey(db, place.entry),
-      replaces: joinBases(basisOfShown(db, id, place.propsObject)),
-      time,
-    }, plain);
-    store.commit(() => applyDraft(store, db, draft, time));
-    return { kind: 'ok', etag: null, created: false };
-  });
+  return writing(
+    store,
+    device,
+    [path],
+    (db, place) => writeProps(store, db, place, change),
+  );
+}
+
+/** Within a write, by someone who may do it. The components never change. */
+export async function writeProps(
+  store: Store,
+  db: Database,
+  place: Open,
+  change: Partial<Props>,
+): Promise<Result> {
+  const { entry: { id }, keys } = place;
+  const old = await openContent(db, place, place.propsRev, 'props');
+  const props = {
+    ...old.props,
+    ...change,
+    components: old.props.components,
+  };
+  const plain = { kind: 'props', props } as const;
+  if (!isSealable(plain)) return { kind: 'invalid-data' };
+  const time = store.clock();
+  const draft = new Draft(store.run, db);
+  await draft.seal(keys, {
+    collection: id,
+    key: sealingKey(db, place.entry),
+    replaces: joinBases(basisOfShown(db, id, place.propsObject)),
+    time,
+  }, plain);
+  store.commit(() => applyDraft(store, db, draft, time));
+  return { kind: 'ok', etag: null, created: false };
 }
 
 /** Between collections: the new item, then the deletion. Within one it is a rename: the other way round. */
