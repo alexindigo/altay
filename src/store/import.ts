@@ -6,6 +6,7 @@ import { fromBase64 } from '#altay/crypto/bytes.ts';
 import { type CollectionKeys, collectionKeys } from '#altay/crypto/keys.ts';
 import { openRevision } from '#altay/crypto/revision.ts';
 import { rootsOf } from './access.ts';
+import { noteConflicts } from './conflicts.ts';
 import { type Database, row, run } from './database.ts';
 import { Draft } from './draft.ts';
 import { appendEntries } from './log.ts';
@@ -96,7 +97,8 @@ export function applyImport(
   }
   quarantine(store, db, refused, now);
   for (const [collection, added] of held) {
-    holdRevisions(db, collection, added, now);
+    const touched = holdRevisions(db, collection, added, now);
+    noteConflicts(store, db, collection, touched, now);
   }
 }
 

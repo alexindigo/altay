@@ -197,6 +197,18 @@ CREATE TABLE removals (
 -- 1: the admin has seen that this edit could not be read.
 ALTER TABLE rejected ADD COLUMN checked INTEGER NOT NULL DEFAULT 0 CHECK (checked IN (0, 1));
 
+-- Versions that lost, and since when Home knows that. The setting below counts from then.
+CREATE TABLE conflicts (
+  rev TEXT PRIMARY KEY REFERENCES revisions (rev) ON DELETE CASCADE,
+  since INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
+-- What the admin has set. Without the row everything has its default.
+CREATE TABLE settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  conflict_days INTEGER NOT NULL CHECK (conflict_days >= 1)
+) STRICT;
+
 -- The one restore that the admin has not finished reviewing.
 CREATE TABLE restores (
   id INTEGER PRIMARY KEY CHECK (id = 1),

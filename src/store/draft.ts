@@ -4,6 +4,7 @@ import type { Entry, OtherEntry, Plain } from '#altay/contract/revision.ts';
 import { formatPosition } from '#altay/crypto/ids.ts';
 import type { CollectionKeys } from '#altay/crypto/keys.ts';
 import { type Edit, sealRevision } from '#altay/crypto/revision.ts';
+import { noteConflicts } from './conflicts.ts';
 import type { Database } from './database.ts';
 import { appendEntries, readNode, setLatest } from './log.ts';
 import { holdRevisions, type Marked, withMark } from './revisions.ts';
@@ -59,7 +60,8 @@ export function applyDraft(
     ({ revision }) => revision.collection,
   );
   for (const [collection, added] of byCollection) {
-    holdRevisions(db, collection, added, shared);
+    const touched = holdRevisions(db, collection, added, shared);
+    noteConflicts(store, db, collection, touched, now);
     setLatest(db, collection, store.role, added.at(-1)!.revision.rev);
   }
   appendEntries(db, store.run, draft.entries);

@@ -208,4 +208,10 @@ export function forgetCollection(db: Database, collection: Id): void {
   );
   run(db, 'DELETE FROM collections WHERE id = ?', collection);
   run(db, 'DELETE FROM grants WHERE collection = ?', collection);
+  run(
+    db,
+    `DELETE FROM conflicts WHERE rev IN
+       (SELECT rev FROM revisions WHERE collection = ?)`,
+    collection,
+  );
 }
