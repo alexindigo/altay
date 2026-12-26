@@ -236,7 +236,8 @@ The data from before is kept beside the database as
 `before-restore-<time>.sqlite`. Remove it when you do not need it any more.
 **After every restore, check the list of devices and who can see what:** changes
 from after the backup are not in it, so a device that you had removed since then
-is back.
+is back. With a Facade, Home gets back the calendars and contacts that crossed,
+but not edits that were listed as not applied after the backup.
 
 ## 9. Health
 
@@ -275,8 +276,12 @@ The codes of the first setup and of the pairing are the only secrets in it.
   then open the pages with `https://` before you add devices.
 - The way to the certificate was tested only with a stand-in for Let's Encrypt.
 - If someone changes an event elsewhere, and you then edit and move it on a
-  phone that has just come home and has not refreshed yet, the phone can drop
-  the edit that you made together with the move.
+  phone that has just come home or has not refreshed since a restart of Altay,
+  the phone can drop the edit that you made together with the move. Home keeps
+  it under Conflicts, where you can restore it.
+- An iPhone that moves an event writes its own copy of it. If that copy is from
+  before a change that Altay got before its last restart, or from the other
+  server, the change is undone. It stays in the history of the event.
 - During an outage between Home and Facade, a phone that has seen something
   newer on one of them waits with its refresh on the other. It can still send
   changes.
