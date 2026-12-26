@@ -1,0 +1,127 @@
+// What the link itself must keep: keys, the peer, pairing and the HTTPS certificate. All of it is secret, and
+// all of it is in the database, so that a backup of Home has it. See the Home-Facade API, 8.1, 8.2 and 8.6.
+import type { Id } from '#altay/contract/ids.ts';
+import {
+  createLinkCredential,
+  type Credential,
+} from '#altay/net/certificate.ts';
+import type { PutTlsRequest } from '#altay/net/link-calls.ts';
+import type { LinkPeer } from '#altay/net/pairing-code.ts';
+import type { PairingState, PairingStore } from '#altay/net/pairing.ts';
+import {
+  type CertificateState,
+  type CertificateStore,
+  noCertificate,
+} from '#altay/net/public-certificate.ts';
+import { type Database, row, run } from '../database.ts';
+import type { Store } from '../store.ts';
+
+type Column = 'credential' | 'peer' | 'pairing' | 'certificate';
+
+export function readLink<T>(db: Database, column: Column): T | null {
+  const found = row<Record<Column, string | null>>(
+    db,
+    'SELECT credential, peer, pairing, certificate FROM link',
+  )?.[column] ?? null;
+  return found === null ? null : JSON.parse(found);
+}
+
+/** Part of a transaction. */
+export function writeLink(db: Database, column: Column, value: unknown): void {
+  run(db, 'INSERT OR IGNORE INTO link (id) VALUES (1)');
+  run(
+    db,
+    `UPDATE link SET ${column} = ?`,
+    value === null ? null : JSON.stringify(value),
+  );
+}
+
+/** The value now. The calls of `src/net/` do not wait. */
+function look<T>(store: Store, column: Column): T | null {
+  const { db, close } = store.openSnapshot();
+  try {
+    return readLink<T>(db, column);
+  } finally {
+    close();
+  }
+}
+
+/** This node's certificate and key for the link. Made once. */
+export async function linkCredential(store: Store): Promise<Credential> {
+  const known = look<Credential>(store, 'credential');
+  if (known !== null) return known;
+  const made = await createLinkCredential();
+  return store.commitNow((db) => {
+    const other = readLink<Credential>(db, 'credential');
+    if (other !== null) return other;
+    writeLink(db, 'credential', made);
+    return made;
+  });
+}
+
+export type Peer = LinkPeer & { node: Id };
+
+/** Home: the Facade it is paired with. */
+export function pairedPeer(store: Store): Peer | null {
+  return look<Peer>(store, 'peer');
+}
+
+/**
+ * The Facade's side of pairing. A new Home begins a log here. After `unpair` this database must not be used
+ * again: a Facade then starts as a new one (10.3).
+ */
+export class StoredPairing implements PairingStore {
+  constructor(private readonly store: Store) {}
+
+  read(): PairingState {
+    return look<PairingState>(this.store, 'pairing') ??
+      { secret: null, peer: null };
+  }
+
+  write(state: PairingState): void {
+    const begins = this.store.commitNow((db) => {
+      const old = readLink<PairingState>(db, 'pairing');
+      writeLink(db, 'pairing', state);
+      if (state.peer === null) {
+        run(db, 'UPDATE node SET paired = 0');
+        return false;
+      }
+      if (old?.peer) return false;
+      run(db, 'UPDATE node SET paired = 1, pruned = seq');
+      return true;
+    });
+    if (begins) this.store.newView();
+  }
+}
+
+/** The Facade's certificate for apps. */
+export class StoredCertificate implements CertificateStore {
+  constructor(private readonly store: Store) {}
+
+  read(): CertificateState {
+    return look<CertificateState>(this.store, 'certificate') ?? noCertificate();
+  }
+
+  write(state: CertificateState): void {
+    this.store.commitNow((db) => writeLink(db, 'certificate', state));
+  }
+}
+
+/** Home's part: the keys it made, and the last chain from the Facade with its key. */
+export type HomeCertificate = {
+  wanted: PutTlsRequest | null;
+  served: Credential | null;
+};
+
+export class StoredHomeCertificate {
+  constructor(private readonly store: Store) {}
+
+  read(): HomeCertificate {
+    return look<HomeCertificate>(this.store, 'certificate') ??
+      { wanted: null, served: null };
+  }
+
+  write(state: HomeCertificate): void {
+    this.store.commitNow((db) => writeLink(db, 'certificate', state));
+  }
+}

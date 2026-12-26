@@ -1,0 +1,137 @@
+// Pages of a full exchange that have no effect yet, and what a Facade answers to `all`. See the Home-Facade
+// API, section 8.5.
+import type { Id, Position } from '#altay/contract/ids.ts';
+import type { DeviceRecord, Revision } from '#altay/contract/revision.ts';
+import type { AllPage } from '#altay/net/link-calls.ts';
+import { type Database, row, rows, run } from '../database.ts';
+import { loadRevision } from '../revisions.ts';
+import { Budget, type PageLimits } from './limits.ts';
+
+export function putAside(db: Database, page: unknown): void {
+  run(db, 'INSERT INTO aside (page) VALUES (?)', JSON.stringify(page));
+}
+
+export function dropAside(db: Database): void {
+  run(db, 'DELETE FROM aside');
+}
+
+export function hasAside(db: Database): boolean {
+  return row(db, 'SELECT 1 FROM aside') !== undefined;
+}
+
+/** One page in memory at a time. */
+export function* asidePages<Page>(db: Database): Generator<Page> {
+  const ids = rows<{ id: number }>(db, 'SELECT id FROM aside ORDER BY id');
+  for (const { id } of ids) {
+    const { page } = row<{ page: string }>(
+      db,
+      'SELECT page FROM aside WHERE id = ?',
+      id,
+    )!;
+    yield JSON.parse(page);
+  }
+}
+
+const CHUNK = 500;
+
+/** Every revision in one of these places, in order of arrival. */
+export function* storedRevisions(
+  db: Database,
+  places: readonly ('held' | 'removed')[],
+  after = 0,
+): Generator<{ id: number; revision: Revision }> {
+  let last = after;
+  while (true) {
+    const found = rows<{ id: number; rev: Position }>(
+      db,
+      `SELECT id, rev FROM revisions
+       WHERE id > ? AND place IN (?, ?) ORDER BY id LIMIT ${CHUNK}`,
+      last,
+      places[0],
+      places.at(-1)!,
+    );
+    for (const { id, rev } of found) {
+      last = id;
+      yield { id, revision: loadRevision(db, rev)! };
+    }
+    if (found.length < CHUNK) return;
+  }
+}
+
+export function* storedDevices(
+  db: Database,
+  after: Id = '',
+): Generator<DeviceRecord> {
+  const found = rows<DeviceRecord>(
+    db,
+    `SELECT device, version, verifier, keyring FROM devices
+     WHERE device > ? ORDER BY device`,
+    after,
+  );
+  for (const { device, version, verifier, keyring } of found) {
+    yield { device, version, verifier, keyring };
+  }
+}
+
+export function removedIds(db: Database, kind: 'device' | 'collection'): Id[] {
+  return rows<{ id: Id }>(
+    db,
+    'SELECT id FROM removed WHERE kind = ? ORDER BY id',
+    kind,
+  ).map(({ id }) => id);
+}
+
+type Cursor = { kind: 'd'; device: Id } | { kind: 'r'; id: number };
+
+export function parseCursor(text: string | null): Cursor {
+  if (text === null) return { kind: 'd', device: '' };
+  const [, kind, rest] = /^([dr])\.([a-z0-9]{1,26})$/.exec(text) ?? [];
+  if (kind === 'd') return { kind, device: rest };
+  const id = Number(rest);
+  if (kind !== 'r' || !Number.isSafeInteger(id)) {
+    throw new TypeError('not a cursor');
+  }
+  return { kind, id };
+}
+
+/** First the removals and devices, then every revision the Facade has, also those that only its log keeps. */
+export function allPage(
+  db: Database,
+  cursor: string | null,
+  limits: PageLimits,
+): AllPage {
+  const from = parseCursor(cursor);
+  const page: AllPage = {
+    devices: [],
+    removed: { devices: [], collections: [] },
+    revisions: [],
+    next: null,
+  };
+  const budget = new Budget(limits);
+  if (cursor === null) {
+    page.removed = {
+      devices: removedIds(db, 'device'),
+      collections: removedIds(db, 'collection'),
+    };
+    budget.take(page.removed, 0);
+  }
+  if (from.kind === 'd') {
+    let last = from.device;
+    for (const record of storedDevices(db, last)) {
+      if (!budget.take(record, 0)) {
+        // Without any device on this page the next one would begin at the same place.
+        return { ...page, next: last === '' ? 'd.0' : `d.${last}` };
+      }
+      page.devices.push(record);
+      last = record.device;
+    }
+  }
+  let last = from.kind === 'r' ? from.id : 0;
+  const all = storedRevisions(db, ['held', 'removed'], last);
+  for (const { id, revision } of all) {
+    if (!budget.take(revision)) return { ...page, next: `r.${last}` };
+    page.revisions.push(revision);
+    last = id;
+  }
+  return page;
+}
