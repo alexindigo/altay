@@ -1,10 +1,11 @@
 // What may be removed, and when. See the Home-Facade API, section 7.4 and amendment 6.
-import type { Id, Mark, Position } from '#altay/contract/ids.ts';
+import type { Id, Mark } from '#altay/contract/ids.ts';
 import { deleteOldConflicts } from './admin/settings.ts';
-import { noteConflicts } from './conflicts.ts';
-import { type Database, row, rows, run } from './database.ts';
-import { nextPos, readNode } from './log.ts';
-import { affectedBy, splitMarks, updateShown } from './revisions.ts';
+import { dropSetAside, sweepCleared } from './cleared.ts';
+import { type Database, row, rows } from './database.ts';
+import { readNode } from './log.ts';
+import { type Going, removeRevisions } from './removal.ts';
+import { splitMarks } from './revisions.ts';
 import type { Store } from './store.ts';
 
 export const KEEP_MS = 180 * 24 * 60 * 60 * 1000;
@@ -14,13 +15,7 @@ export type CleanOptions = {
   history?: number;
 };
 
-type Old = {
-  rev: Position;
-  object: string;
-  replaces: string;
-  shared: number | null;
-  logged: 0 | 1;
-};
+type Old = Going & { shared: number | null };
 
 export async function clean(
   store: Store,
@@ -42,9 +37,17 @@ function cleanOnce(store: Store, history: number): Promise<boolean> {
       const caughtUp = readNode(db).paired ? store.catchUps.since : Infinity;
       let waiting = false;
       if (store.role === 'home') deleteOldConflicts(db, now);
+      dropSetAside(db);
       for (const { id } of rows<{ id: Id }>(db, 'SELECT id FROM collections')) {
+        sweepCleared(store, db, id);
         if (removeDeleted(store, db, id, now, caughtUp)) waiting = true;
-        remove(store, db, id, oldHistory(db, id, now - history));
+        removeRevisions(
+          store,
+          db,
+          id,
+          oldHistory(db, id, now - history),
+          'clean-up',
+        );
       }
       return waiting;
     };
@@ -71,8 +74,9 @@ function removeDeleted(
     const all = wholeObject(db, collection, object);
     const last = lastShared(all);
     if (last === null || now - last < KEEP_MS) continue;
-    if (caughtUp > last) remove(store, db, collection, all);
-    else waiting = true;
+    if (caughtUp > last) {
+      removeRevisions(store, db, collection, all, 'clean-up');
+    } else waiting = true;
   }
   return waiting;
 }
@@ -130,50 +134,4 @@ function oldHistory(db: Database, collection: Id, limit: number): Old[] {
     collection,
     limit,
   );
-}
-
-function remove(
-  store: Store,
-  db: Database,
-  collection: Id,
-  gone: readonly Old[],
-): void {
-  if (gone.length === 0) return;
-  for (const { rev } of gone) {
-    run(db, 'DELETE FROM revisions WHERE rev = ?', rev);
-  }
-  const removed = gone.map(({ object, replaces }) => ({
-    object,
-    replaces: splitMarks(replaces),
-  }));
-  const touched = updateShown(db, collection, new Set(), affectedBy(removed));
-  noteConflicts(store, db, collection, touched, store.clock());
-  const emptied = [...new Set(gone.map(({ object }) => object))]
-    .filter((object) => isEmpty(db, collection, object));
-  if (emptied.length === 0) return;
-  for (const object of emptied) {
-    run(
-      db,
-      'DELETE FROM objects WHERE collection = ? AND object = ?',
-      collection,
-      object,
-    );
-  }
-  // Nothing is left that has their names, so no older token can be answered (11.1).
-  run(
-    db,
-    'UPDATE collections SET floor = ? WHERE id = ?',
-    nextPos(db),
-    collection,
-  );
-}
-
-function isEmpty(db: Database, collection: Id, object: string): boolean {
-  return row(
-    db,
-    `SELECT 1 FROM revisions
-     WHERE collection = ? AND object = ? AND place = 'held'`,
-    collection,
-    object,
-  ) === undefined;
 }

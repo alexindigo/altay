@@ -399,12 +399,23 @@ export function heldIn(db: Database, collection: string): Held[] {
   }));
 }
 
+/** Every mark of the deleted conflicts of a collection. */
+export function clearedIn(db: Database, collection: string): string[] {
+  return rows<{ mark: string }>(
+    db,
+    'SELECT mark FROM cleared_marks WHERE collection = ?',
+    collection,
+  ).map(({ mark }) => mark);
+}
+
 /** The conflicts of a collection by the pure rules, as positions. */
 export async function conflictsIn(
   node: TestNode,
   collection: string,
 ): Promise<string[]> {
-  const { conflicts } = await node.read((db) => choose(heldIn(db, collection)));
+  const { conflicts } = await node.read((db) =>
+    choose(heldIn(db, collection), clearedIn(db, collection))
+  );
   return conflicts.map(({ rev }) => rev).sort();
 }
 
@@ -414,9 +425,12 @@ export async function requireConsistent(node: TestNode): Promise<void> {
     type Row = { object: string; shown: string | null; visible: number };
     const ids = rows<{ id: string }>(db, 'SELECT id FROM collections');
     for (const { id } of ids) {
-      const { shown, visible, hidden, conflicts } = choose(heldIn(db, id));
+      const { shown, visible, hidden, conflicts } = choose(
+        heldIn(db, id),
+        clearedIn(db, id),
+      );
       const lost = node.role === 'home'
-        ? [...hidden, ...conflicts].filter(({ kind }) => kind === 'item')
+        ? [...hidden, ...conflicts]
           .map(({ rev }) => rev).sort()
         : [];
       const noted = rows<{ rev: string }>(

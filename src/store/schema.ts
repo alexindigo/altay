@@ -197,7 +197,7 @@ CREATE TABLE removals (
 -- 1: the admin has seen that this edit could not be read.
 ALTER TABLE rejected ADD COLUMN checked INTEGER NOT NULL DEFAULT 0 CHECK (checked IN (0, 1));
 
--- Versions that lost, and since when Home knows that. The setting below counts from then.
+-- Versions that lost (7.5), and since when without a break. The setting below counts from then. The only place for it.
 CREATE TABLE conflicts (
   rev TEXT PRIMARY KEY REFERENCES revisions (rev) ON DELETE CASCADE,
   since INTEGER NOT NULL
@@ -237,5 +237,26 @@ CREATE TABLE refused (
 CREATE INDEX refused_object ON refused (collection, object);
 CREATE INDEX refused_uid ON refused (collection, uid_tag) WHERE uid_tag IS NOT NULL;
 CREATE INDEX refused_learned ON refused (learned);
+`,
+}, {
+  id: 5,
+  name: 'deleted conflicts',
+  sql: `
+-- Conflicts that Home deleted for good (section 7.5 of the API). Forever, or until the collection is removed.
+CREATE TABLE cleared (
+  rev TEXT PRIMARY KEY,
+  collection TEXT NOT NULL,
+  mark TEXT NOT NULL             -- of rev
+) STRICT, WITHOUT ROWID;
+CREATE INDEX cleared_collection ON cleared (collection, rev);
+
+-- What stays replaced because of them, each one's own mark too. The same shape as replaces.
+CREATE TABLE cleared_marks (
+  collection TEXT NOT NULL,
+  mark TEXT NOT NULL,
+  rev TEXT NOT NULL REFERENCES cleared (rev) ON DELETE CASCADE,
+  PRIMARY KEY (collection, mark, rev)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX cleared_marks_rev ON cleared_marks (rev);
 `,
 }];

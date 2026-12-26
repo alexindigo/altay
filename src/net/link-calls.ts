@@ -117,6 +117,12 @@ const otherEntries = {
   'device-removed': object({ type: oneOf('device-removed'), device: id }),
   'collection-removed': object({ type: oneOf('collection-removed'), id }),
   rejected: object({ type: oneOf('rejected'), rev: position }),
+  cleared: object({
+    type: oneOf('cleared'),
+    collection: id,
+    rev: position,
+    replaces: list(mark),
+  }),
 };
 const otherEntry = tagged<OtherEntry>(otherEntries);
 const entryBody = tagged<OtherEntry | { type: 'revision'; revision: Revision }>(

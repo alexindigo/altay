@@ -209,7 +209,7 @@ export function conflictGroups(db: Database): Group[] {
   const found = rows<ItemKey>(
     db,
     `SELECT DISTINCT r.collection, r.object FROM conflicts c
-     JOIN revisions r ON r.rev = c.rev`,
+     JOIN revisions r ON r.rev = c.rev WHERE r.kind = 'item'`,
   );
   const byItem = refusedByItem(db);
   const groups = new Map<string, Group>();
