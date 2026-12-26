@@ -79,13 +79,20 @@ function publish(from: string, to: string): void {
   } catch (error) {
     if (error instanceof Deno.errors.AlreadyExists) throw fileExists();
   }
-  // A memory stick may not know a second name for a file. Then the name is taken first, and only for a moment.
-  if (!claim(to)) throw fileExists();
+  // A memory stick may not know a second name for a file. A lock then keeps other backups from doing the same, so that
+  // nothing unfinished ever has the final name.
+  const marker = `${to}.unfinished`;
+  using lock = Deno.openSync(marker, {
+    write: true,
+    create: true,
+    mode: 0o600,
+  });
+  lock.lockSync(true);
   try {
+    if (exists(to)) throw fileExists();
     Deno.renameSync(from, to);
-  } catch (error) {
-    removeFile(to);
-    throw error;
+  } finally {
+    removeFile(marker);
   }
 }
 
@@ -142,7 +149,11 @@ export function restore(
   using folder = DataFolder.open(data);
   const { database } = folder;
   const next = `${database}-restoring`;
-  if (isIn(data, file) && basename(file).startsWith(basename(next))) {
+  const source = explained(
+    () => Deno.realPathSync(file),
+    'The backup file cannot be read.',
+  );
+  if (isIn(data, source) && basename(source).startsWith(basename(next))) {
     throw new StartError(
       'own-name',
       'This is what an interrupted restore has left. Give it another name first.',
@@ -151,13 +162,15 @@ export function restore(
   removeDatabase(next);
   try {
     explained(
-      () => copyFiles(file, next),
+      () => copyFiles(source, next),
       'The backup file cannot be read, or there is not enough space.',
     );
     check(next);
     markNext(next, now);
     flush(next);
-    const old = exists(database) ? keepOld(database, data, now) : null;
+    const old = exists(database)
+      ? keepOld(database, data, now)
+      : keepLog(database, data, now);
     Deno.renameSync(next, database);
     flush(data);
     return old;
@@ -249,6 +262,16 @@ function keepOld(database: string, data: string, now: number): string {
   return old;
 }
 
+/** A log without its database, such as from an interrupted removal, would become a part of the restored one. */
+function keepLog(database: string, data: string, now: number): string | null {
+  removeFile(`${database}-shm`);
+  if (!exists(`${database}-wal`)) return null;
+  const old = `${nameBeside(data, 'restore', now)}-wal`;
+  Deno.renameSync(`${database}-wal`, old);
+  flush(data);
+  return old;
+}
+
 /** With the write-ahead log, if there is one: it has the latest changes. */
 function copyFiles(from: string, to: string): void {
   for (const end of ['', '-wal']) {
@@ -294,9 +317,9 @@ function closing(db: Database): Disposable & { db: Database } {
   return { db, [Symbol.dispose]: () => db.close() };
 }
 
-function explained(work: () => void, help: string): void {
+function explained<T>(work: () => T, help: string): T {
   try {
-    work();
+    return work();
   } catch {
     throw new StartError('file', help);
   }

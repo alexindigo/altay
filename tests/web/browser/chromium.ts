@@ -43,16 +43,29 @@ export function argumentsFor(folder: string, isOnGitHub: boolean): string[] {
 /** The last of what it prints, which nobody wants to see unless it fails. */
 class Words {
   text = '';
-  readonly end: Promise<void>;
+  readonly #reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>;
+  readonly #end: Promise<void>;
 
   constructor(stream: ReadableStream<Uint8Array<ArrayBuffer>>) {
-    this.end = this.#read(stream);
+    this.#reader = stream.getReader();
+    this.#end = this.#read();
   }
 
-  async #read(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<void> {
-    for await (const part of stream.pipeThrough(new TextDecoderStream())) {
+  async #read(): Promise<void> {
+    const decoder = new TextDecoder();
+    while (true) {
+      const { done, value } = await this.#reader.read();
+      if (done) return;
+      const part = decoder.decode(value, { stream: true });
       this.text = (this.text + part).slice(-4000);
     }
+  }
+
+  /** After the browser has ended. Something that it has left behind may hold the stream for ever. */
+  async stop(): Promise<void> {
+    const timer = setTimeout(() => void this.#reader.cancel(), 1000);
+    await this.#end;
+    clearTimeout(timer);
   }
 }
 
@@ -102,8 +115,7 @@ async function launch(folder: string, browser: string): Promise<Started> {
     return { process, socket, words };
   } catch (error) {
     await kill(process);
-    // A process that it has left behind may still hold the stream.
-    await Promise.race([words.end, pause(1000)]);
+    await words.stop();
     throw new Error(`${(error as Error).message}. It said:\n${words.text}`);
   }
 }
@@ -237,7 +249,7 @@ export async function startChromium(browserFile = findBrowser()) {
       const timer = setTimeout(() => void kill(process), WAIT);
       await process.status;
       clearTimeout(timer);
-      await words.end;
+      await words.stop();
       await removeFolder();
     },
   };

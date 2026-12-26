@@ -73,3 +73,59 @@ Deno.test('data that does not say what it is is kept beside, not removed', async
     });
   }
 });
+
+type Change = 'linkSync' | 'renameSync' | 'removeSync' | 'copyFileSync';
+
+/** The disk or the machine stops at the change with this number. Returns whether it came to that. */
+function stoppingAt(number: number, work: () => void): boolean {
+  const names: Change[] = [
+    'linkSync',
+    'renameSync',
+    'removeSync',
+    'copyFileSync',
+  ];
+  const real = names.map((name) => [name, Deno[name]] as const);
+  let count = 0;
+  for (const [name, change] of real) {
+    Object.assign(Deno, {
+      [name]: (...args: [string, string]) => {
+        // From then on nothing works any more.
+        if (++count >= number) throw new Error('stopped');
+        change(...args);
+      },
+    });
+  }
+  try {
+    work();
+  } catch {
+    // It has stopped.
+  } finally {
+    Object.assign(Deno, Object.fromEntries(real));
+  }
+  return count >= number;
+}
+
+Deno.test('a stop at any moment leaves a damaged database and its log together', async () => {
+  let stops = 0;
+  for (let number = 1, isStopped = true; isStopped; number++) {
+    await withData('home', (data) => {
+      const database = databaseIn(data);
+      Deno.writeTextFileSync(database, 'broken');
+      Deno.writeTextFileSync(`${database}-wal`, 'the latest');
+      const pairs = () =>
+        [...Deno.readDirSync(data)].map(({ name }) => `${data}/${name}`)
+          .filter((path) =>
+            path.endsWith('.sqlite') && exists(`${path}-wal`) &&
+            Deno.readTextFileSync(path) === 'broken' &&
+            Deno.readTextFileSync(`${path}-wal`) === 'the latest'
+          );
+      isStopped = stoppingAt(number, () => forgetHome(data));
+      if (isStopped) stops++;
+      assert(pairs().length > 0, `nothing whole after ${number}`);
+      if (exists(database)) forgetHome(data);
+      assert(!exists(database));
+      assert(pairs().length > 0, `nothing whole after a second try`);
+    });
+  }
+  assert(stops > 2);
+});
