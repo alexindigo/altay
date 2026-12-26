@@ -674,7 +674,10 @@ export class World implements Names {
     // Whatever was put back had everything that the Facade knows.
     if (!told) this.#isPutBack = false;
     if (this.#exchange.asked) this.fail('9-stays', 'the question stays');
-    if (rollback !== null && !restored) {
+    // It is known until `merged`, and no longer than the first `hello` in order.
+    if (
+      restored !== this.#exchange.expected || rollback !== null && !restored
+    ) {
       this.fail('9-believes', 'Home goes on without knowing of a restore');
     }
     if (restored && !told) {
@@ -691,6 +694,7 @@ export class World implements Names {
   ): void {
     if (this.attack !== null) return; // Its test knows what is false, and this does not.
     if (restored) this.#isPutBack = false;
+    if (this.#exchange.expected) this.fail('9-stays', 'the restore is over');
     for (const id of [...wrong.devices, ...wrong.collections]) {
       this.count('false removal ignored and reported');
       if (this.#slandered.has(id)) continue;
