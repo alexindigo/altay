@@ -12,6 +12,9 @@ export interface Input {
 /** Far more than a password can have. */
 const MAX_BYTES = 8192;
 
+const CTRL_C = '\x03';
+const CTRL_D = '\x04';
+
 const NOTHING = 'Nothing was changed.';
 
 export function readNewPassword(
@@ -52,12 +55,21 @@ class Keys {
   readonly #input: Input;
   readonly #decoder = new TextDecoder();
   #waiting: string[] = [];
+  /** The last line ended with a return. A line feed after it is a part of that end. */
+  #hasReturned = false;
 
   constructor(input: Input) {
     this.#input = input;
   }
 
+  /** Whatever was begun, these two keys end it. */
   async #next(): Promise<string> {
+    const key = await this.#read();
+    if (key === CTRL_C || key === CTRL_D) throw cancelled();
+    return key;
+  }
+
+  async #read(): Promise<string> {
     const buffer = new Uint8Array(1024);
     while (this.#waiting.length === 0) {
       const length = await this.#input.read(buffer);
@@ -72,13 +84,13 @@ class Keys {
     let typed: string[] = [];
     while (true) {
       const key = await this.#next();
+      const isRest = key === '\n' && this.#hasReturned;
+      this.#hasReturned = key === '\r';
+      if (isRest) continue;
       switch (key) {
         case '\r':
         case '\n':
           return typed.join('');
-        case '\x03': // Ctrl+C
-        case '\x04': // Ctrl+D
-          throw cancelled();
         case '\x7f':
         case '\b':
           typed.pop();
@@ -96,12 +108,20 @@ class Keys {
     }
   }
 
-  /** An arrow or another key that is no character. */
+  /** An arrow or another key that is no character. Escape alone, before the end of a line, does not swallow that. */
   async #skipSequence(): Promise<void> {
-    const kind = await this.#next();
-    if (kind === 'O') await this.#next();
+    const kind = await this.#sequencePart();
+    if (kind === 'O') await this.#sequencePart();
     if (kind !== '[') return;
-    while (!/[@-~]/.test(await this.#next()));
+    while (/^[^@-~]$/.test(await this.#sequencePart() ?? ''));
+  }
+
+  /** `null` when it was no part of one, but a key of its own. */
+  async #sequencePart(): Promise<string | null> {
+    const key = await this.#next();
+    if (!/\p{Cc}/u.test(key)) return key;
+    this.#waiting.unshift(key);
+    return null;
   }
 }
 

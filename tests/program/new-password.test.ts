@@ -98,6 +98,28 @@ Deno.test('what cannot be done changes nothing', async () => {
   assertEquals(peopleIn(data), before);
 });
 
+Deno.test('somebody else who gets the username meanwhile keeps their own password', async () => {
+  await using folder = new HomeFolder();
+  const { data } = folder;
+  await folder.run(async (home) => {
+    const admin = await setUp(home);
+    const jun = { name: 'Jun', username: 'jun', password: PASSWORD };
+    const { id } = await admin.call('POST /people', { body: jun });
+    const failed = await eventOf(() =>
+      giveNewPassword(data, 'jun', async () => {
+        await admin.call('DELETE /people/:person', {
+          path: [id],
+          body: { handOver: [] },
+        });
+        await admin.call('POST /people', { body: jun });
+        return NEXT;
+      }, quick)
+    );
+    assertEquals(failed, 'no-person');
+    await browserAt(home).signIn('jun', PASSWORD);
+  });
+});
+
 Deno.test('whoever may not change the data folder cannot use it', async () => {
   await using folder = new HomeFolder();
   const { data } = folder;

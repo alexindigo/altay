@@ -28,7 +28,7 @@ export async function giveNewPassword(
 ): Promise<void> {
   const database = databaseIn(data);
   const name = foldUsername(username.trim());
-  within(() => {
+  const id = within(() => {
     // Opening it would make a new one.
     if (!exists(database)) {
       throw new StartError(
@@ -37,20 +37,28 @@ export async function giveNewPassword(
       );
     }
     using opened = closing(openReader(database));
-    findPerson(opened.db, name);
+    return findPerson(opened.db, name);
   });
   const hash = await passwords.hash(usable(await ask()));
   within(() => {
     using opened = closing(openWriter(database));
     const { db } = opened;
-    transaction(db, () => replacePassword(db, findPerson(db, name), hash));
+    transaction(db, () => {
+      // Somebody else can have the name by now.
+      if (findPerson(db, name) !== id) throw nobody();
+      replacePassword(db, id, hash);
+    });
   });
 }
 
 function findPerson(db: Database, name: string): string {
   const person = personByUsername(db, name);
-  if (person !== undefined) return person.id;
-  throw new StartError(
+  if (person === undefined) throw nobody();
+  return person.id;
+}
+
+function nobody(): StartError {
+  return new StartError(
     'no-person',
     'Nobody has this username. It is the one for signing in to the pages of Home.',
   );
@@ -69,9 +77,9 @@ function usable(typed: string): string {
 }
 
 /** Says in words what the operator can put right. */
-function within(work: () => void): void {
+function within<T>(work: () => T): T {
   try {
-    work();
+    return work();
   } catch (error) {
     if (isFull(error)) {
       throw new StartError('disk-full', 'There is not enough space.');

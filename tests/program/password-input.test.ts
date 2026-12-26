@@ -53,6 +53,11 @@ Deno.test('a password is typed twice, and never shown', async () => {
   const said = ['New web password: ', '\n', 'The same again: ', '\n'];
   assertEquals(input.said, said);
   assertEquals(await typing('a b\r\ra b\r').failure(), 'not-the-same');
+  // Some programs end a line with both, also in two parts.
+  assertEquals(await typing('one\r\none\r\n').password(), 'one');
+  assertEquals(await typing('one\r', '\none\r', '\n').password(), 'one');
+  assertEquals(await typing('one\none\n').password(), 'one');
+  assertEquals(await typing('one\r\n\r\n').failure(), 'not-the-same');
   // Both at once, and a character in two parts.
   assertEquals(await typing('one\rone\r').password(), 'one');
   const [first, second] = bytes('\u00e9');
@@ -68,6 +73,8 @@ Deno.test('keys that correct or are no characters', async () => {
   const typed = 'ab\x7fc\u{1f600}\x7f\x1b[A\x1b[1;5C\x1bOPd\t\r';
   assertEquals(await typing(typed, 'wrong\x15acd\r').password(), 'acd');
   assertEquals(await typing('\x7f\x7fa\r', 'a\r').password(), 'a');
+  // Escape alone does not swallow the end of the line.
+  assertEquals(await typing('a\x1b\r', 'a\r').password(), 'a');
 });
 
 Deno.test('two that differ, and somebody who stops', async () => {
@@ -75,6 +82,10 @@ Deno.test('two that differ, and somebody who stops', async () => {
   for (const end of ['\x03', '\x04']) {
     assertEquals(await typing(`on${end}`).failure(), 'cancelled');
     assertEquals(await typing('one\r', `one${end}`).failure(), 'cancelled');
+    for (const begun of ['\x1b', '\x1b[', '\x1b[1;', '\x1bO']) {
+      const input = typing(begun, end, 'one\r', 'one\r');
+      assertEquals(await input.failure(), 'cancelled');
+    }
   }
   assertEquals(await typing('one\r', 'on').failure(), 'cancelled');
 });
