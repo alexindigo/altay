@@ -78,9 +78,11 @@ sides, the later change is shown, and the other one is kept for you to look at.
 | 4 | In a Facade that is running | **Not protected from someone who controls the server.** The Facade can open the data of a person while one of their devices is syncing. Someone who breaks in can read it then, and learn the passwords of these devices. Phones sync often |
 | 5 | At Home, and in backups     | **Not protected.** The keys are stored with the data. Whoever has the machine or a backup can read everything                                                                                                                               |
 
-So choose a public server that you trust, or run only Home. The guide says
-[what to do after a break-in](docs/GUIDE.md#the-public-server-was-broken-into),
-and what Altay cannot repair yet.
+So choose a public server that you trust, or run only Home. After a break-in,
+Altay replaces the keys and has the certificate revoked, and you add the devices
+again. The guide has
+[the steps](docs/GUIDE.md#the-public-server-was-broken-into). What somebody has
+read by then stays read.
 
 ## Screenshots
 

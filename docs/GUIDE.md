@@ -51,8 +51,11 @@ address book that only they can see.
   anything else there. Apps never use the web password.
 - If a member forgets the web password, set a new one on the page of that
   person.
-- **If the admin forgets theirs, there is no way to reset it.** Keep it in a
-  safe place.
+- If the admin forgets theirs, `altay password <name>` on the machine at home
+  sets a new one, also while Altay runs. `<name>` is the username. The command
+  asks for the password and then signs out all browsers of that person.
+  [INSTALL.md](INSTALL.md#a-forgotten-web-password) has it for each kind of
+  installation.
 
 After 10 wrong web passwords for one username, signing in with that name is
 paused for 15 minutes.
@@ -159,7 +162,7 @@ may also change these.
 A calendar that was removed for everybody does not come back, also not when you
 make one with the same name. Its history can still be read, but nothing can be
 restored into it. The only way back is a [backup](#backup-and-restore). With a
-public server that needs an extra step, which is described there.
+public server that needs more steps, which are described there.
 
 ## Conflicts and edits that were not applied
 
@@ -196,8 +199,8 @@ is 180 days unless you change it.
   stays as it is. An older backup still has the version.
 - The days count from when Home first received the conflict, not from the date
   of the event.
-- If you make the time shorter, older ones are deleted with the next clean-up,
-  within about six hours. The page asks first.
+- If you make the time shorter, older ones are deleted right away. The page asks
+  first.
 - A version that the public server has not received yet waits until it has.
 
 When the name or color of a calendar is changed at home and away at the same
@@ -269,7 +272,9 @@ If the phone is found, add it as a new device. A removal cannot be undone.
 
 This can be a stolen disk, or a snapshot at the provider. Events, contacts and
 names in it are encrypted, and the passwords of the devices are not in it. But
-it has the key of your certificate: see the limit below.
+it has the key of your certificate. So do steps 1 to 3 of the next section. The
+devices need new passwords only if somebody may have used that key to pretend to
+be your server.
 
 ### The public server was broken into
 
@@ -278,23 +283,27 @@ the passwords of these devices, and change or delete events and contacts. They
 cannot add people or devices or give access: Home does not take that from the
 public server. Assume that everything which synced there has been read.
 
-1. Turn the server off.
-2. In the pages, under **Public server**, choose **Remove server**. Changes that
-   had not reached Home are lost.
-3. Remove every device that may have synced away from home, and add it again
-   with a new password. The pages only show when a device was last at home, so
-   if you are not sure, do this for all of them.
-4. For every calendar and address book, under **Manage**, choose **Replace the
-   encryption key**. The old key then opens nothing that is saved later.
+1. Turn the server off. As long as your public name leads to it, it could get a
+   new certificate.
+2. In the pages, under **Public server**, choose **Remove server** and tick
+   **Somebody may have had access to it**. Changes that had not reached Home are
+   lost.
+3. Set up a new server from nothing, and [pair it](INSTALL.md#6-add-a-facade).
+4. Remove every device that may have synced away from home, and add it again
+   with a new password. **Altay cannot do this for you.** The pages only show
+   when a device was last at home, so if you are not sure, do this for all of
+   them.
 5. Look through the conflicts and the history for changes that nobody of you
    made.
-6. Set up a new server from nothing, and pair it.
 
-**A limit that you should know:** Altay cannot replace the key of the
-certificate yet, and cannot revoke the certificate. A new pairing uses the same
-key again. Somebody who has copied it and can also redirect the traffic of your
-phones, for example in a Wi-Fi network, could pretend to be your server and
-learn the new passwords.
+After step 2, Home has the certificate revoked and gives every calendar and
+address book a new key. If something of that fails, Home tries again until it
+has worked. The new server gets a new key for its certificate too. Until it has
+that certificate, phones may not connect, also not at home.
+
+What somebody has copied already stays readable for them. And not every app
+looks whether a certificate was revoked. The old one ends by itself after at
+most 90 days.
 
 ### The public server is lost
 
@@ -332,11 +341,13 @@ and there is no backup, a new Home cannot open what is on the public server.
 So with a public server, a normal restore repairs a broken Home, but does
 **not** bring back a calendar that somebody deleted. For that:
 
-1. Stop Altay on the public server.
+1. End the pairing **on the public server** first, with `altay unpair --yes`.
+   [INSTALL.md](INSTALL.md#end-the-pairing) has the commands. What only the
+   public server has is lost then.
 2. Restore the backup at Home and start it.
-3. In the pages, remove the public server.
-4. [End the pairing](INSTALL.md#end-the-pairing) on the public server, start it,
-   and pair it again.
+3. In the pages, remove the public server. The backup still knows the old
+   pairing.
+4. Pair again, with the new code from the log of the public server.
 
 Everything is then as it was in the backup. **All later changes of the whole
 family are lost.** For a single event, use the history instead.
@@ -403,7 +414,7 @@ Nothing has been tried on a real phone or with a real family yet.
 | 3 | Mac                               | Only with requests that were recorded from Apple apps and published by others, some of them years old. The profile was not tried on a Mac                                                                                                                               |
 | 4 | DAVx5, Thunderbird, GNOME and KDE | Only with requests as the source code of these apps makes them. The apps themselves were not started. What this guide says about their behavior is also from their code                                                                                                 |
 | 5 | Home and public server together   | As two programs on one machine, with interruptions, a restore and a new pairing. Not yet on a rented server and over the internet                                                                                                                                       |
-| 6 | The certificate                   | With a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                |
+| 6 | The certificate                   | Getting and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                       |
 
 If you try one of these, a report in the
 [issues](https://github.com/alexindigo/altay/issues) helps, also when it works.
