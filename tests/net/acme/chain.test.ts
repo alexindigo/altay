@@ -58,7 +58,10 @@ Deno.test('checkChain refuses another key, name, time or issuer', async () => {
 });
 
 /** Root, intermediate and leaf, which begin on different days. */
-async function threeLevels(days: { leaf: number; middle: number }) {
+async function threeLevels(
+  days: { leaf: number; middle: number },
+  ca = true,
+) {
   const [rootKey, middleKey, key] = [
     await createPrivateKeyPem(),
     await createPrivateKeyPem(),
@@ -77,7 +80,7 @@ async function threeLevels(days: { leaf: number; middle: number }) {
   });
   const middle = await issue({
     subject: 'middle',
-    ca: true,
+    ca,
     spki: spki(middleKey),
     issuer: 'root',
     issuerKey: rootKey,
@@ -94,6 +97,11 @@ Deno.test('checkChain refuses a chain of which any part is not valid yet', async
     invalid(() => checkChain(chain, NAME, key, NOW + DAY - 1));
     checkChain(chain, NAME, key, NOW + DAY);
   }
+});
+
+Deno.test('checkChain refuses an issuer that may not issue', async () => {
+  const { chain, key } = await threeLevels({ leaf: -1, middle: -9 }, false);
+  invalid(() => checkChain(chain, NAME, key, NOW));
 });
 
 Deno.test('lifetime is the time in which all parts are valid', async () => {

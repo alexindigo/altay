@@ -83,7 +83,8 @@ export function checkChain(
   const [own] = certificates;
   const linked = certificates.every((one, i) => {
     const issuer = certificates[i + 1];
-    return !issuer || one.checkIssued(issuer) && one.verify(issuer.publicKey);
+    return !issuer ||
+      issuer.ca && one.checkIssued(issuer) && one.verify(issuer.publicKey);
   });
   const { from, to } = lifetime(chain);
   if (
