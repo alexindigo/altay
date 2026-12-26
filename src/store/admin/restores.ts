@@ -18,19 +18,21 @@ import { listDevices, viewDevice } from './devices.ts';
 import { readGrants } from './household.ts';
 
 /**
- * The program calls this when it has put a backup in place. `backup`: when that was made, if it is known. Everyone
- * signs in again: a session that was ended since then must not come back.
+ * Part of a transaction, also in a backup before anyone uses it. `backup`: when it was made, if that is known.
+ * Everyone signs in again: a session that was ended since then must not come back.
  */
+export function markRestored(db: Database, backup: number | null): void {
+  run(db, 'INSERT OR REPLACE INTO restores VALUES (1, ?)', backup);
+  run(db, 'DELETE FROM sessions');
+}
+
+/** The program calls this when it has put a backup in place that was not marked. */
 export async function beginReview(
   store: Store,
   backup: number | null,
 ): Promise<void> {
   await store.write((db) => {
-    const insert = 'INSERT OR REPLACE INTO restores VALUES (1, ?)';
-    store.commit(() => {
-      run(db, insert, backup);
-      run(db, 'DELETE FROM sessions');
-    });
+    store.commit(() => markRestored(db, backup));
     return Promise.resolve();
   });
 }
