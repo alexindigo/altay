@@ -28,7 +28,10 @@ import {
 import { StorageFullError, type Store } from './store.ts';
 import { isCurrent } from './token.ts';
 
-type ItemContent = Omit<Extract<Plain, { kind: 'item' }>, 'kind' | 'name'>;
+export type ItemContent = Omit<
+  Extract<Plain, { kind: 'item' }>,
+  'kind' | 'name'
+>;
 
 /** Turns the errors that an app can cause or must know about into results. */
 export async function toResult(work: () => Promise<Result>): Promise<Result> {

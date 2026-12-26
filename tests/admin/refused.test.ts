@@ -7,7 +7,7 @@ import { formatPosition, newId } from '#altay/crypto/ids.ts';
 import { collectionKeys } from '#altay/crypto/keys.ts';
 import { sealRevision } from '#altay/crypto/revision.ts';
 import { rootsOf } from '#altay/store/access.ts';
-import { removeCollection } from '#altay/store/admin/collections.ts';
+import { removeCollection, share } from '#altay/store/admin/collections.ts';
 import { removeDevice } from '#altay/store/admin/devices.ts';
 import {
   historyPage,
@@ -18,11 +18,12 @@ import {
 import { removePerson } from '#altay/store/admin/people.ts';
 import { changeSettings } from '#altay/store/admin/settings.ts';
 import { clean } from '#altay/store/clean.ts';
-import { rows } from '#altay/store/database.ts';
 import { appendEntries, readNode } from '#altay/store/log.ts';
 import { insertRefused, listRefused } from '#altay/store/refused.ts';
+import { loadRevision } from '#altay/store/revisions.ts';
 import {
   DAY,
+  listOf,
   requireConsistent,
   shownIn,
   type TestNode,
@@ -102,6 +103,9 @@ const shownTo = async (node: TestNode, person: Id) =>
   await shownIn(
     await openNamed(node, await gadget(node, person, 'mara'), 'Family'),
   );
+
+const replacedBy = (node: TestNode, rev: Position) =>
+  node.read((db) => loadRevision(db, rev)!.replaces);
 
 async function refusedWith(
   work: () => Promise<unknown>,
@@ -188,14 +192,7 @@ Deno.test('restoring one makes it a version, and leaves the others', async () =>
   const [now] = (await view(node, id)).versions;
   await refusedWith(() => restore(first, [now.id]), 'changed');
   // A refused edit is never named in what a version replaces.
-  const replaces = await node.read((db) =>
-    rows<{ replaces: string }>(
-      db,
-      'SELECT replaces FROM revisions WHERE rev = ?',
-      now.id,
-    )[0].replaces.split(',')
-  );
-  assertEquals(replaces.length, 1);
+  assertEquals((await replacedBy(node, now.id)).length, 1);
   await requireConsistent(node);
 });
 
@@ -261,6 +258,8 @@ Deno.test('one whose name another event has gets a new name', async () => {
   assert(restored !== id);
   assertEquals(await titles(node, id), ['shown Shown']);
   assertEquals(await titles(node, restored), ['shown Refused']);
+  const [now] = (await view(node, restored)).versions;
+  assertEquals(await replacedBy(node, now.id), []);
   assertEquals(Object.keys(await shownTo(node, mara)).length, 2);
   await requireConsistent(node);
 });
@@ -322,4 +321,41 @@ Deno.test('a full disk does not stop the clean-up of refused edits', async () =>
   });
   await clean(node.store);
   assertEquals(await node.read(listRefused), []);
+});
+
+Deno.test('from the app that got 412 to the restored event', async () => {
+  const { node, mara, jun, shared, phone } = await scene();
+  await using _ = node;
+  await share(node.store, shared, jun, 'write');
+  const his = await openNamed(node, phone, 'Family');
+  const [{ etag }] = (await listOf(his)).items;
+  const hers = await openNamed(
+    node,
+    await gadget(node, mara, 'mara'),
+    'Family',
+  );
+  node.clock.tick();
+  await hers.put('a.ics', event('a', 'By Mara'), {});
+  // Jun's phone does not know that yet.
+  node.clock.tick();
+  const edit = event('a', 'By Jun');
+  const answer = await his.put('a.ics', edit, { match: [etag] });
+  assertEquals(answer.kind, 'precondition-failed');
+  assertEquals((await his.keepRefused('a.ics', edit)).kind, 'kept');
+  const [{ id, title, refused }] = await conflictsOf(node);
+  assertEquals([title, refused], ['By Mara', 1]);
+  const { versions } = await view(node, id);
+  const kept = versions[1];
+  assert(kept.state === 'refused');
+  assertEquals([kept.person?.name, kept.device?.id], ['Jun Vale', phone.id]);
+  await restoreVersion(node.store, id, {
+    version: kept.id,
+    seen: [versions[0].id],
+  });
+  assertEquals((await hers.get(['a.ics']))[0]?.body, edit.body);
+  assertEquals(await conflictsOf(node), []);
+  assertEquals((await titles(node, id)).slice(0, 2), [
+    'shown By Jun',
+    'replaced By Mara',
+  ]);
 });
