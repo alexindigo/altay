@@ -12,6 +12,7 @@ import {
   type Collection,
   type Condition,
   type Item,
+  type Keeping,
   type Listed,
   type Listing,
   MAX_ITEM_BYTES,
@@ -160,6 +161,11 @@ class StoredCollection implements Collection {
     if (!isItemName(name)) return { kind: 'not-found' };
     const at = { path: this.path, name };
     return await removeItem(this.#store, this.#device, at, when);
+  }
+
+  /** The next commit keeps them. Until then nothing is, and the caller is told so. */
+  keepRefused(_name: string, _item: NewItem): Promise<Keeping> {
+    return Promise.resolve({ kind: 'failed', reason: 'not built yet' });
   }
 
   async changes(text: string): Promise<Changes> {
