@@ -170,6 +170,32 @@ export async function changeKeyrings(
   return changed;
 }
 
+/** Part of a transaction. Afterwards `truncateLog` removes the record from the write-ahead log too. */
+export function forgetDevice(db: Database, device: Id): void {
+  run(db, 'DELETE FROM devices WHERE device = ?', device);
+  run(db, "INSERT OR IGNORE INTO removed VALUES (?, 'device')", device);
+}
+
+/** Part of a transaction. Does nothing for an account that the pages do not manage. */
+export function grantToOwner(db: Database, collection: Id, person: Id): void {
+  run(
+    db,
+    `INSERT INTO grants (collection, person, access, owner)
+     SELECT ?, id, 'write', 1 FROM people WHERE id = ?`,
+    collection,
+    person,
+  );
+}
+
+/** `null` when the pages do not manage this collection. */
+export function ownerOf(db: Database, collection: Id): Id | null {
+  return row<{ person: Id }>(
+    db,
+    'SELECT person FROM grants WHERE collection = ? AND owner = 1',
+    collection,
+  )?.person ?? null;
+}
+
 /** Part of a transaction. Home keeps the revisions as history and the roots; the ID never returns. */
 export function forgetCollection(db: Database, collection: Id): void {
   run(db, "INSERT INTO removed VALUES (?, 'collection')", collection);
@@ -183,4 +209,11 @@ export function forgetCollection(db: Database, collection: Id): void {
     collection,
   );
   run(db, 'DELETE FROM collections WHERE id = ?', collection);
+  run(db, 'DELETE FROM grants WHERE collection = ?', collection);
+  run(
+    db,
+    `DELETE FROM conflicts WHERE rev IN
+       (SELECT rev FROM revisions WHERE collection = ?)`,
+    collection,
+  );
 }

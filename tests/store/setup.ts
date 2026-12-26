@@ -414,7 +414,20 @@ export async function requireConsistent(node: TestNode): Promise<void> {
     type Row = { object: string; shown: string | null; visible: number };
     const ids = rows<{ id: string }>(db, 'SELECT id FROM collections');
     for (const { id } of ids) {
-      const { shown, visible } = choose(heldIn(db, id));
+      const { shown, visible, hidden, conflicts } = choose(heldIn(db, id));
+      const lost = node.role === 'home'
+        ? [...hidden, ...conflicts].filter(({ kind }) => kind === 'item')
+          .map(({ rev }) => rev).sort()
+        : [];
+      const noted = rows<{ rev: string }>(
+        db,
+        `SELECT c.rev FROM conflicts c JOIN revisions r ON r.rev = c.rev
+         WHERE r.collection = ? ORDER BY c.rev`,
+        id,
+      ).map(({ rev }) => rev);
+      if (noted.join() !== lost.join()) {
+        throw new Error('the noted conflicts are not the right ones');
+      }
       const stored = rows<Row>(
         db,
         'SELECT object, shown, visible FROM objects WHERE collection = ?',

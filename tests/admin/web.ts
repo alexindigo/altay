@@ -1,0 +1,267 @@
+// The web API on a real port, with a public server that tests move.
+import { assertEquals } from '@std/assert';
+import type { Id } from '#altay/contract/ids.ts';
+import { Administration } from '#altay/admin/administration.ts';
+import { createApi } from '#altay/admin/app.ts';
+import type { RouteName } from '#altay/admin/handler.ts';
+import type {
+  Exchange,
+  Found,
+  LinkStatus,
+  PublicServer,
+} from '#altay/admin/ports.ts';
+import type {
+  Certificate,
+  ErrorCode,
+  Failure,
+  Routes,
+  SignedIn,
+} from '#altay/admin/types.ts';
+import type { PairingCode } from '#altay/net/pairing-code.ts';
+import { TestNode } from '../store/setup.ts';
+
+export const DAY = 24 * 60 * 60 * 1000;
+
+/** What the program connects to the link. */
+export class FakeServer implements PublicServer {
+  status: LinkStatus | null = null;
+  state: Certificate;
+  readonly paired: PairingCode[] = [];
+  problem: Error | null = null;
+
+  constructor(private readonly node: TestNode) {
+    const validUntil = node.clock.time + 90 * DAY;
+    this.state = { state: 'ready', validUntil, source: 'files' };
+  }
+
+  link(): LinkStatus | null {
+    return this.status;
+  }
+
+  certificate(): Certificate {
+    return this.state;
+  }
+
+  async pair(code: PairingCode): Promise<void> {
+    if (this.problem !== null) throw this.problem;
+    this.paired.push(code);
+    await this.node.pair();
+    this.status = linkUp(this.node.clock.time);
+  }
+
+  async unpair(): Promise<void> {
+    this.status = null;
+    await this.node.sql('DELETE FROM log');
+    await this.node.sql('UPDATE node SET paired = 0');
+  }
+}
+
+export function linkUp(now: number): LinkStatus {
+  return {
+    state: 'up',
+    since: now,
+    retrying: false,
+    lastSync: now,
+    inSync: true,
+    problem: null,
+    clockDifference: 0,
+    changes: [{ at: now, state: 'up' }],
+  };
+}
+
+export class FakeExchange implements Exchange {
+  result: Found = {
+    waiting: false,
+    unrecoverable: [],
+    lostDevices: 0,
+    differences: [],
+  };
+
+  found(): Found {
+    return this.result;
+  }
+
+  acceptLoss(): Promise<void> {
+    this.result = { ...this.result, unrecoverable: [] };
+    return Promise.resolve();
+  }
+
+  forget(): void {
+    this.result = { ...this.result, lostDevices: 0, differences: [] };
+  }
+}
+
+type Options<Name extends RouteName> =
+  & { path?: string[]; query?: string }
+  & (Routes[Name]['request'] extends null ? { body?: undefined }
+    : { body: Routes[Name]['request'] });
+
+export type Raw = { status: number; text: string; headers: Headers };
+
+/** One browser with its cookies. */
+export class Browser {
+  cookie: string | null = null;
+  constructor(readonly web: Web, readonly userAgent = 'Firefox/1 Linux') {}
+
+  /** Exactly this request, except the cookie. */
+  async send(
+    method: string,
+    path: string,
+    { body, headers = {} }: {
+      body?: string;
+      headers?: Record<string, string>;
+    } = {},
+  ): Promise<Raw> {
+    const response = await fetch(`${this.web.origin}/api/v1${path}`, {
+      method,
+      body,
+      headers: {
+        'user-agent': this.userAgent,
+        ...(this.cookie === null ? {} : { cookie: this.cookie }),
+        ...headers,
+      },
+    });
+    const text = await response.text();
+    const set = response.headers.get('set-cookie');
+    if (set !== null) {
+      const pair = set.split(';')[0];
+      this.cookie = pair.endsWith('=') ? null : pair;
+    }
+    return { status: response.status, text, headers: response.headers };
+  }
+
+  raw<Name extends RouteName>(
+    name: Name,
+    { path = [], query = '', body }: {
+      path?: string[];
+      query?: string;
+      body?: unknown;
+    } = {},
+  ): Promise<Raw> {
+    const [method, pattern] = name.split(' ');
+    const parts = [...path];
+    const filled = pattern.replace(
+      /:[a-z]+/g,
+      () => encodeURIComponent(parts.shift() ?? 'nothing'),
+    );
+    return this.send(method, filled + query, {
+      headers: method === 'GET' ? {} : { origin: this.web.origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  async call<Name extends RouteName>(
+    name: Name,
+    ...[options]: Routes[Name]['request'] extends null ? [Options<Name>?]
+      : [Options<Name>]
+  ): Promise<Routes[Name]['answer']> {
+    const { status, text } = await this.raw(name, options);
+    if (status >= 300) throw new Error(`${name}: ${status} ${text}`);
+    return status === 204 ? null : JSON.parse(text);
+  }
+
+  async refused<Name extends RouteName>(
+    name: Name,
+    code: ErrorCode,
+    options: { path?: string[]; query?: string; body?: unknown } = {},
+  ): Promise<Failure> {
+    const { text } = await this.raw(name, options);
+    const failure = JSON.parse(text) as Failure;
+    assertEquals(failure.error, code, `${name}: ${text}`);
+    return failure;
+  }
+
+  async signIn(username: string, password: string): Promise<SignedIn> {
+    return await this.call('POST /session', { body: { username, password } });
+  }
+}
+
+export type WebOptions = { rounds?: number; name?: string | null };
+
+export class Web implements AsyncDisposable {
+  readonly #http: Deno.HttpServer<Deno.NetAddr>;
+
+  private constructor(
+    readonly node: TestNode,
+    readonly home: Administration,
+    readonly server: FakeServer,
+    readonly exchange: FakeExchange,
+    handler: (request: Request) => Promise<Response>,
+  ) {
+    const quiet = { port: 0, hostname: '127.0.0.1', onListen: () => {} };
+    this.#http = Deno.serve(quiet, handler);
+  }
+
+  static async open(
+    { rounds = 1, name = 'sync.vale.example' }: WebOptions = {},
+  ): Promise<Web> {
+    // Until everything is there, nobody else can close what is open.
+    await using parts = new AsyncDisposableStack();
+    const node = parts.use(new TestNode());
+    const server = new FakeServer(node);
+    const exchange = new FakeExchange();
+    const home = await Administration.open({
+      store: node.store,
+      server,
+      exchange,
+      address: name === null ? null : { name, port: 443 },
+      version: '1.2.3',
+      rounds,
+    });
+    parts.defer(() => home.close());
+    const web = new Web(node, home, server, exchange, await createApi(home));
+    parts.move();
+    return web;
+  }
+
+  get origin(): string {
+    return `http://127.0.0.1:${this.#http.addr.port}`;
+  }
+
+  browser(userAgent?: string): Browser {
+    return new Browser(this, userAgent);
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.#http.shutdown();
+    this.home.close();
+    await this.node[Symbol.asyncDispose]();
+  }
+}
+
+export type Household = {
+  web: Web;
+  mara: { browser: Browser; id: Id };
+  jun: { browser: Browser; id: Id };
+  /** Mara's calendar, which Jun does not have. */
+  family: Id;
+};
+
+export const PASSWORD = 'correct horse';
+
+/** Mara is the admin and Jun a member. Both are signed in. */
+export async function household(options: WebOptions = {}): Promise<Household> {
+  await using parts = new AsyncDisposableStack();
+  const web = parts.use(await Web.open(options));
+  const mara = web.browser();
+  const { person } = await mara.call('POST /setup', {
+    body: {
+      code: web.home.setupCode!,
+      person: { name: 'Mara Vale', username: 'mara', password: PASSWORD },
+      calendar: { name: 'Family', color: '#108176' },
+    },
+  });
+  const { id } = await mara.call('POST /people', {
+    body: { name: 'Jun Vale', username: 'jun', password: PASSWORD },
+  });
+  const jun = web.browser('Safari/1 iPhone');
+  await jun.signIn('jun', PASSWORD);
+  const all = await mara.call('GET /collections');
+  parts.move();
+  return {
+    web,
+    mara: { browser: mara, id: person.id },
+    jun: { browser: jun, id },
+    family: all.find(({ name }) => name === 'Family')!.id,
+  };
+}

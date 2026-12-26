@@ -1,5 +1,7 @@
 // What may be removed, and when. See the Home-Facade API, section 7.4 and amendment 6.
 import type { Id, Mark, Position } from '#altay/contract/ids.ts';
+import { deleteOldConflicts } from './admin/settings.ts';
+import { noteConflicts } from './conflicts.ts';
 import { type Database, row, rows, run } from './database.ts';
 import { nextPos, readNode } from './log.ts';
 import { affectedBy, splitMarks, updateShown } from './revisions.ts';
@@ -39,9 +41,10 @@ function cleanOnce(store: Store, history: number): Promise<boolean> {
     const clean = () => {
       const caughtUp = readNode(db).paired ? store.catchUps.since : Infinity;
       let waiting = false;
+      if (store.role === 'home') deleteOldConflicts(db, now);
       for (const { id } of rows<{ id: Id }>(db, 'SELECT id FROM collections')) {
-        if (removeDeleted(db, id, now, caughtUp)) waiting = true;
-        remove(db, id, oldHistory(db, id, now - history));
+        if (removeDeleted(store, db, id, now, caughtUp)) waiting = true;
+        remove(store, db, id, oldHistory(db, id, now - history));
       }
       return waiting;
     };
@@ -51,6 +54,7 @@ function cleanOnce(store: Store, history: number): Promise<boolean> {
 
 /** Row 4: a deleted object as a whole, with everything it replaces, also of other objects. */
 function removeDeleted(
+  store: Store,
   db: Database,
   collection: Id,
   now: number,
@@ -67,7 +71,7 @@ function removeDeleted(
     const all = wholeObject(db, collection, object);
     const last = lastShared(all);
     if (last === null || now - last < KEEP_MS) continue;
-    if (caughtUp > last) remove(db, collection, all);
+    if (caughtUp > last) remove(store, db, collection, all);
     else waiting = true;
   }
   return waiting;
@@ -128,7 +132,12 @@ function oldHistory(db: Database, collection: Id, limit: number): Old[] {
   );
 }
 
-function remove(db: Database, collection: Id, gone: readonly Old[]): void {
+function remove(
+  store: Store,
+  db: Database,
+  collection: Id,
+  gone: readonly Old[],
+): void {
   if (gone.length === 0) return;
   for (const { rev } of gone) {
     run(db, 'DELETE FROM revisions WHERE rev = ?', rev);
@@ -137,7 +146,8 @@ function remove(db: Database, collection: Id, gone: readonly Old[]): void {
     object,
     replaces: splitMarks(replaces),
   }));
-  updateShown(db, collection, new Set(), affectedBy(removed));
+  const touched = updateShown(db, collection, new Set(), affectedBy(removed));
+  noteConflicts(store, db, collection, touched, store.clock());
   const emptied = [...new Set(gone.map(({ object }) => object))]
     .filter((object) => isEmpty(db, collection, object));
   if (emptied.length === 0) return;

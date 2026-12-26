@@ -73,7 +73,11 @@ function propertyEssences({ name: owner, properties }: Component): unknown[] {
   );
 }
 
-function isBookkeeping(owner: string, { name, value }: Property): boolean {
+/** Did only the app write this? `owner` is the name of its component. The one place that decides it. */
+export function isBookkeeping(
+  owner: string,
+  { name, value }: Property,
+): boolean {
   if (owner === 'vcalendar' && name === 'calscale') {
     return value === 'GREGORIAN'; // as without it
   }
@@ -91,7 +95,8 @@ function groupNames(properties: Property[]): Map<string | null, string> {
   return names;
 }
 
-function paramEssences(params: Property['params']): unknown[] {
+/** What counts of the parameters, in an order that does not depend on the app. */
+export function paramEssences(params: Property['params']): unknown[] {
   return [...params]
     // Only the values of TYPE are a set.
     .map((
