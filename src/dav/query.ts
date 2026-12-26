@@ -45,13 +45,13 @@ function timezoneOf(query: Element, stored: string | null): string | null {
   return text;
 }
 
-/** `null` when there is no limit. */
+/** `null` when there is no limit. Any number is allowed, also 0 (RFC 6352, section 10.6.1). */
 export function readLimit(parent: Element, ns: string): number | null {
   const limit = child(parent, ns, 'limit');
   const count = limit === null ? null : child(limit, ns, 'nresults');
   if (count === null) return null;
   const text = textOf(count).trim();
-  if (!/^\d{1,9}$/.test(text) || Number(text) === 0) throw new DavError(400);
+  if (!/^\d+$/.test(text)) throw new DavError(400);
   return Number(text);
 }
 

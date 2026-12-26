@@ -263,6 +263,32 @@ Deno.test('an error of the store says nothing to the app or the log', async () =
   assertEquals(lines, ['dav: internal error (Error)']);
 });
 
+Deno.test('a store that fails after the login gives 500, never 404', async () => {
+  const original = console.error;
+  console.error = () => {};
+  try {
+    await withServer(async ({ send, vault }) => {
+      const unlock = vault.unlock.bind(vault);
+      vault.unlock = async (username, password) => {
+        vault.setBroken(false);
+        const session = await unlock(username, password);
+        vault.setBroken(true);
+        return session;
+      };
+      const work = '/dav/calendars/anna/work/';
+      for (const method of ['PROPFIND', 'GET', 'PUT', 'DELETE']) {
+        const path = method === 'PROPFIND' ? work : `${work}a.ics`;
+        const { status, text } = await send(method, path, {
+          headers: { depth: '0' },
+        });
+        assertEquals([method, status, text], [method, 500, '']);
+      }
+    });
+  } finally {
+    console.error = original;
+  }
+});
+
 Deno.test('what the store cannot answer now is asked again, not taken for empty', async () => {
   await withServer(async ({ send, vault }) => {
     const unlock = vault.unlock.bind(vault);
