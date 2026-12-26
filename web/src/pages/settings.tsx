@@ -95,7 +95,7 @@ const text = {
     'The copy includes private calendars, contacts and device access. Store it securely. Back up Home only.',
   restore: 'Restore Home',
   restoreText:
-    'Restoring replaces Home with the saved copy. Keep a backup of the current data first. Run the restore on the home machine.',
+    'Restoring replaces Home with the saved copy. Keep a backup of the current data first. Run the restore on the home machine. On a new machine, first bring the file to it: section 8 of the installation guide.',
   restoreNote:
     'Some events may be missing while changes come back. Check devices and access after every restore.',
   review: 'Review devices and access',

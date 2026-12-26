@@ -45,8 +45,11 @@ const text = {
   waitingText:
     'Access differences appear here when that is done. Finish the review after that.',
   deletions: 'What was deleted since the backup stays deleted',
-  deletionsText:
-    'The public server sends the deletions again. A single event can be restored from its history. To get everything back, end the pairing on the public server first, restore the backup again, remove the public server here, and pair again.',
+  deletionsOld: 'Most of what was deleted since the backup stays deleted',
+  deletionsText: (old: boolean) =>
+    `The public server sends the deletions${
+      old ? ' of the last 180 days' : ''
+    } again. A single event can be restored from its history. To get everything back, end the pairing on the public server first, restore the backup again, remove the public server here, and pair again.`,
   history: 'View history',
   unpaired: 'This backup has no public server',
   unpairedText:
@@ -199,8 +202,8 @@ function Review(props: {
         }
       >
         <Notice
-          title={text.deletions}
-          text={text.deletionsText}
+          title={props.review.old ? text.deletionsOld : text.deletions}
+          text={text.deletionsText(props.review.old)}
           action={<Link to={address('conflicts')}>{text.history}</Link>}
         />
       </Show>
