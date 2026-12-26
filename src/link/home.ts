@@ -180,8 +180,11 @@ export class HomeLink {
     if (pause === 0) return;
     this.#pausing = true;
     this.#needs.giveUp();
-    if (pause === null) await this.#retry.next(signal);
-    else await ringOrTime(this.#retry, pause, this.#timing, signal);
+    if (pause === null) {
+      await this.#retry.next(signal);
+      // The admin has acted, so what stopped the link may be over.
+      this.#set({ stopped: false, problem: null, unrecoverable: [] });
+    } else await ringOrTime(this.#retry, pause, this.#timing, signal);
     this.#pausing = false;
   }
 
@@ -219,7 +222,7 @@ export class HomeLink {
       ? await this.#exchangeAll({ signal, guard }, answer, greeting.rollback)
       : answer.processed;
     this.#pulled = this.#pushed = false;
-    this.#set({ up: true, stopped: false, unrecoverable: [] });
+    this.#set({ up: true });
     return peerHas;
   }
 

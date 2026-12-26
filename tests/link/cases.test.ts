@@ -916,6 +916,29 @@ test('36 a lost run of which only a part reached the Facade', async (open) => {
   }
 });
 
+test('36b a calendar that nobody can open is given up, and the exchange goes on', async (open) => {
+  const { w, h } = await apart(open);
+  w.backup();
+  await put(w, h, 'x');
+  await w.addCollection('p2');
+  await w.setLink(true);
+  const id = w.home.picture.paths.get('p2')!;
+  for (let i = 0; i < 20 && !w.facade.picture.held.has(id); i++) {
+    await w.deliver();
+  }
+  const known = w.phones.some(({ device }) =>
+    w.facade.accessOf(device).has('p2')
+  );
+  check(!known, 'a record came with it', w);
+  await w.setLink(false);
+  await w.restore();
+  await w.setLink(true);
+  check(await w.calm(), 'no rest', w);
+  check(w.given.get(id) === 'root is lost', 'it was not given up', w);
+  check(!w.facade.picture.held.has(id), 'the Facade keeps it', w);
+  await settled(w);
+});
+
 test('37 many edits on top of a version that is lost for good', async (open) => {
   const { w, h, f } = await apart(open);
   await put(w, h, 'x'); // phone1 never sees it
