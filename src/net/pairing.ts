@@ -11,7 +11,7 @@ import {
   PROTOCOL,
 } from './link-calls.ts';
 import { LinkError } from './link-error.ts';
-import { randomBase32 } from './random.ts';
+import { randomBytes, toBase32 } from '#altay/crypto/bytes.ts';
 
 export const SECRET_LIFETIME = 15 * 60 * 1000;
 export const MAX_WRONG_TRIES = 10;
@@ -43,7 +43,7 @@ export class Pairing {
   createSecret(): string {
     const { peer } = this.store.read();
     if (peer) throw new LinkError('paired');
-    const secret = randomBase32(20);
+    const secret = toBase32(randomBytes(20));
     this.store.write({
       peer: null,
       secret: {

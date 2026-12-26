@@ -13,7 +13,6 @@ import {
   encodePairingCode,
   linkOrigin,
 } from '#altay/net/pairing-code.ts';
-import { randomBase32 } from '#altay/net/random.ts';
 import { FACADE, HOME, MemoryPairingStore } from './link-fixture.ts';
 
 const PIN = encodeBase64(new Uint8Array(32).fill(1));
@@ -139,11 +138,6 @@ Deno.test('a paired Facade makes no new secret until it is unpaired', () => {
 Deno.test('requireProtocol', () => {
   requireProtocol([3, 1]);
   assertEquals(code(() => requireProtocol([])), 'version_unsupported');
-});
-
-Deno.test('randomBase32 gives the length of its bytes', () => {
-  assertMatch(randomBase32(16), /^[a-z2-7]{26}$/);
-  assertMatch(randomBase32(20), /^[a-z2-7]{32}$/);
 });
 
 Deno.test('a pairing code survives copying with line breaks', () => {

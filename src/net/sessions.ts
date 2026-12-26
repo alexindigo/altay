@@ -1,6 +1,6 @@
 // One session at a time. A call that belongs to an ended one must change nothing. See section 8.4.
 import type { Id } from '#altay/contract/ids.ts';
-import { randomBase32 } from './random.ts';
+import { randomBytes, toBase32 } from '#altay/crypto/bytes.ts';
 
 export type LinkSession = {
   readonly id: Id;
@@ -17,7 +17,11 @@ export class Sessions {
   begin(pin: string): LinkSession {
     this.end();
     this.#stop = new AbortController();
-    this.#present = { id: randomBase32(16), pin, signal: this.#stop.signal };
+    this.#present = {
+      id: toBase32(randomBytes(16)),
+      pin,
+      signal: this.#stop.signal,
+    };
     return this.#present;
   }
 
