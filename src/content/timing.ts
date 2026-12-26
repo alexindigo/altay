@@ -2,7 +2,7 @@
 import { type Budget, ContentError } from './limits.ts';
 import { readRule, type Rule } from './rule.ts';
 import type { Component, Property } from './lines.ts';
-import { paramOf, propertiesOf, propertyOf, valuesOf } from './tree.ts';
+import { paramOf, propertiesOf, propertyOf, textOf, valuesOf } from './tree.ts';
 import {
   type Duration,
   readDuration,
@@ -49,7 +49,7 @@ export class Zones {
     for (const component of calendar.components) {
       if (component.name !== 'vtimezone') continue;
       const name = propertyOf(component, 'tzid');
-      if (name) this.#written.set(name.value.trim(), component);
+      if (name) this.#written.set(textOf(name).trim(), component);
     }
   }
 

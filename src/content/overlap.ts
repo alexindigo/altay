@@ -11,7 +11,7 @@ import {
   readWritten,
   roughLength,
 } from './values.ts';
-import { addDuration } from './zone.ts';
+import { addDuration, type Zone } from './zone.ts';
 
 export function isWithin(utc: number, range: Range): boolean {
   return range.start <= utc && range.end > utc;
@@ -95,7 +95,7 @@ export type Alarm = {
     | { kind: 'relative'; offset: Duration; toEnd: boolean };
   /** How often it goes off again, and how long after the time before. */
   repeats: number;
-  pause: number;
+  pause: Duration;
 };
 
 /** Throws `ContentError` if it cannot be told when the alarm goes off. */
@@ -117,22 +117,31 @@ function readRepeats(component: Component): Pick<Alarm, 'repeats' | 'pause'> {
     propertyOf(component, 'repeat'),
     propertyOf(component, 'duration'),
   ];
-  if (!count || !length) return { repeats: 0, pause: 0 };
+  if (!count || !length) return { repeats: 0, pause: { days: 0, time: 0 } };
   const pause = readDuration(length.value.trim());
   if (!pause || !/^\s*\d+\s*$/.test(count.value)) {
     throw new ContentError('the repeats of an alarm are not readable');
   }
-  return {
-    repeats: Number(count.value),
-    pause: Math.max(0, roughLength(pause)),
-  };
+  return { repeats: Number(count.value), pause };
 }
 
 /** Whether one of the times an alarm goes off is in the range, if it first does at `utc`. */
-export function alarmOverlaps(alarm: Alarm, utc: number, range: Range) {
-  if (utc >= range.start || alarm.pause === 0) return isWithin(utc, range);
-  const times = Math.ceil((range.start - utc) / alarm.pause);
-  return times <= alarm.repeats && isWithin(utc + times * alarm.pause, range);
+export function alarmOverlaps(
+  { repeats, pause }: Alarm,
+  utc: number,
+  zone: Zone,
+  range: Range,
+): boolean {
+  if (isWithin(utc, range)) return true;
+  const length = roughLength(pause);
+  if (utc >= range.start || length <= 0) return false;
+  // Days can be some hours shorter or longer, so the times before and after the likely one count too.
+  const likely = Math.ceil((range.start - utc) / length);
+  return [likely - 1, likely, likely + 1].some((times) => {
+    if (times < 1 || times > repeats) return false;
+    const all = { days: times * pause.days, time: times * pause.time };
+    return isWithin(addDuration(utc, all, zone), range);
+  });
 }
 
 /** When a relative alarm of an instance first goes off. Without an end, the start counts. */
@@ -141,8 +150,12 @@ export function alarmTime(
   toEnd: boolean,
   instance: Instance,
 ): number {
-  const base = toEnd ? instance.end ?? defaultEnd(instance) : instance.utc;
-  return addDuration(base, offset, instance.start.zone);
+  return addDuration(alarmBase(toEnd, instance), offset, instance.start.zone);
+}
+
+/** The start or the end of an instance. */
+export function alarmBase(toEnd: boolean, instance: Instance): number {
+  return toEnd ? instance.end ?? defaultEnd(instance) : instance.utc;
 }
 
 /** How far from its alarm an instance can be. The end of an instance is allowed for elsewhere. */
@@ -150,7 +163,7 @@ export function alarmReach({ trigger, repeats, pause }: Alarm): Reach {
   if (trigger.kind === 'moment') return { before: 0, after: 0 };
   const offset = roughLength(trigger.offset);
   return {
-    before: Math.max(0, offset) + repeats * pause,
+    before: Math.max(0, offset) + repeats * Math.max(0, roughLength(pause)),
     after: Math.max(0, -offset),
   };
 }

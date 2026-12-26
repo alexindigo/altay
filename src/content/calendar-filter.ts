@@ -25,6 +25,7 @@ import {
   type Zones,
 } from './timing.ts';
 import { propertiesOf, textOf } from './tree.ts';
+import { UTC } from './zone.ts';
 
 const ITEMS = ['vevent', 'vtodo', 'vjournal'];
 const NO_REACH: Reach = { before: 0, after: 0 };
@@ -89,11 +90,11 @@ function alarmInRange({ component, time }: Scope, range: Range): boolean {
   const alarm = readAlarm(component);
   const { trigger } = alarm;
   if (trigger.kind === 'moment') {
-    return alarmOverlaps(alarm, trigger.utc, range);
+    return alarmOverlaps(alarm, trigger.utc, UTC, range);
   }
   return anyInstance(time(), range, alarmReach(alarm), (instance) => {
     const first = alarmTime(trigger.offset, trigger.toEnd, instance);
-    return alarmOverlaps(alarm, first, range);
+    return alarmOverlaps(alarm, first, instance.start.zone, range);
   });
 }
 

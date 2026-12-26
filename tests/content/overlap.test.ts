@@ -9,6 +9,7 @@ import {
 } from '#altay/content/overlap.ts';
 import { ContentError } from '#altay/content/limits.ts';
 import { parseTree } from '#altay/content/lines.ts';
+import { UTC } from '#altay/content/zone.ts';
 import { at, calendar, component, lines } from './text.ts';
 
 type Edge = string | null;
@@ -146,7 +147,7 @@ Deno.test('an alarm goes off again after each pause', () => {
   )));
   const inRange = (start: string, end: string) => {
     const { start: from, end: to } = range(start, end);
-    return alarmOverlaps(alarm, at('20260105T090000'), {
+    return alarmOverlaps(alarm, at('20260105T090000'), UTC, {
       start: from!,
       end: to!,
     });

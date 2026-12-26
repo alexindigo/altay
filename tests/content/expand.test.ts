@@ -217,3 +217,85 @@ Deno.test('an answer that would be too large is null', () => {
   assertEquals(content.expand(minutes, range), null);
   assertEquals(content.expand(seconds, range), null);
 });
+
+const inBerlin = (name: string, ...list: string[]) =>
+  calendar(...BERLIN, ...component(name, ...list));
+
+Deno.test('an end in the hour that comes twice keeps the right one', () => {
+  for (const [name, end] of [['VEVENT', 'DTEND'], ['VTODO', 'DUE']]) {
+    const body = inBerlin(
+      name,
+      'DTSTART;TZID=Europe/Berlin:20261024T023000',
+      `${end};TZID=Europe/Berlin:20261024T033000`,
+      'RRULE:FREQ=DAILY',
+    );
+    assertEquals(
+      expand(body, '20261025T000000', '20261025T120000').slice(2, 4),
+      ['DTSTART:20261025T003000Z', `${end}:20261025T013000Z`],
+    );
+  }
+});
+
+Deno.test('the end of an RDATE period has the name and form that fit', () => {
+  const period = 'RDATE;VALUE=PERIOD:20260105T080000';
+  const day = ['20260105T000000', '20260106T000000'] as const;
+  const task = calendar(
+    ...component('VTODO', 'DTSTART:20260102T120000Z', `${period}Z/PT3H`),
+  );
+  assertEquals(expand(task, ...day)[3], 'DUE:20260105T110000Z');
+  const floating = event('DTSTART:20260102T120000', `${period}/PT3H`);
+  assertEquals(expand(floating, ...day).slice(2, 4), [
+    'DTSTART:20260105T080000',
+    'DTEND:20260105T110000',
+  ]);
+});
+
+Deno.test('an alarm some days away goes off at the same moment as before', () => {
+  const triggers = (...list: string[]) =>
+    expand(
+      inBerlin(
+        'VEVENT',
+        ...list,
+        'BEGIN:VALARM',
+        'TRIGGER:-P1D',
+        'END:VALARM',
+        'BEGIN:VALARM',
+        'TRIGGER;RELATED=END:-P1DT1H',
+        'END:VALARM',
+        'BEGIN:VALARM',
+        'TRIGGER:-PT5M',
+        'END:VALARM',
+      ),
+      '20260329T000000',
+      '20260401T000000',
+    ).filter((line) => line.startsWith('TRIGGER'));
+  const times = [
+    'DTSTART;TZID=Europe/Berlin:20260329T120000',
+    'DTEND;TZID=Europe/Berlin:20260329T130000',
+  ];
+  // The clocks changed in the night before, so that day has only 23 hours.
+  assertEquals(triggers(...times), [
+    'TRIGGER:-PT82800S',
+    'TRIGGER;RELATED=END:-PT86400S',
+    'TRIGGER:-PT5M',
+  ]);
+  const later = times.map((line) => line.replace('0329', '0331'));
+  assertEquals(triggers(...later), [
+    'TRIGGER:-P1D',
+    'TRIGGER;RELATED=END:-P1DT1H',
+    'TRIGGER:-PT5M',
+  ]);
+});
+
+Deno.test('the largest size includes the lines of the calendar itself', () => {
+  const day = { start: at('20260101T000000'), end: at('20260102T000000') };
+  const name = `X-WR-CALNAME:${'x'.repeat(2 * 1024 * 1024)}`;
+  const minutes = component(
+    'VEVENT',
+    'DTSTART:20260101T000000Z',
+    'RRULE:FREQ=MINUTELY;COUNT=31',
+    `DESCRIPTION:${'x'.repeat(1000 * 1024)}`,
+  );
+  assertEquals(content.expand(calendar(...minutes), day) === null, false);
+  assertEquals(content.expand(calendar(name, ...minutes), day), null);
+});

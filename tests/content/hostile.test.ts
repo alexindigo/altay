@@ -191,3 +191,26 @@ Deno.test('random damage gives an answer, never an error', () => {
   }
   assertEquals(accepted > 100 && accepted < 2900, true, String(accepted));
 });
+
+Deno.test('a time far outside the calendar is no error', () => {
+  for (const zone of [BERLIN, []]) {
+    for (const duration of ['P100000000D', 'P999999999W', 'P3650000D']) {
+      const body = calendar(
+        ...zone,
+        ...component(
+          'VEVENT',
+          'DTSTART;TZID=Europe/Berlin:20260105T090000',
+          `DURATION:${duration}`,
+          'BEGIN:VALARM',
+          `TRIGGER;RELATED=END:${duration}`,
+          'REPEAT:9',
+          `DURATION:${duration}`,
+          'END:VALARM',
+        ),
+      );
+      assertEquals(content.matchesCalendar(body, query(RANGE), null), true);
+      content.matchesCalendar(body, query(RANGE, true), null);
+      content.expand(body, RANGE);
+    }
+  }
+});

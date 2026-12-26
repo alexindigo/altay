@@ -1,7 +1,12 @@
 // RFC 4791, section 9.6.5: every instance in a range as an event of its own, in UTC.
 import { DAY } from './dates.ts';
 import { type Budget, ContentError, Undecided } from './limits.ts';
-import { instanceOverlaps, undatedOverlaps } from './overlap.ts';
+import {
+  alarmBase,
+  alarmTime,
+  instanceOverlaps,
+  undatedOverlaps,
+} from './overlap.ts';
 import { type Instance, type Range, Schedule } from './schedule.ts';
 import {
   type Moment,
@@ -13,9 +18,15 @@ import {
 } from './timing.ts';
 import { type Component, makeProperty, type Property } from './lines.ts';
 import { paramOf, writeComponent } from './tree.ts';
-import { roughLength, writeWritten } from './values.ts';
+import {
+  type Duration,
+  readDuration,
+  roughLength,
+  writeWritten,
+} from './values.ts';
+import { UTC } from './zone.ts';
 
-/** About how long the answer can get, in characters. */
+/** The largest answer, in characters. */
 export const MAX_EXPANDED = 32 * 1024 * 1024;
 
 const REPEATING = ['rrule', 'rdate', 'exdate', 'exrule', 'recurrence-id'];
@@ -77,28 +88,67 @@ function componentWithoutZones(component: Component, zones: Zones): Component {
   };
 }
 
-/** The end as DTEND or DUE, like the component gives it, or as an exact duration if days differ. */
+/** The end of an instance, written like `form`: as a date, as a floating time or in UTC. */
+function endMoment(end: number, form: Moment): Moment {
+  if (!form.isFloating) {
+    // Not through the local time, which can come twice.
+    return {
+      wall: end,
+      isDate: false,
+      isUtc: true,
+      isFloating: false,
+      zone: UTC,
+    };
+  }
+  const wall = form.zone.toWall(end);
+  return { ...form, wall: form.isDate ? Math.round(wall / DAY) * DAY : wall };
+}
+
+/** Days on the clock have another length in UTC when the clocks change between the two times. */
+function writeDuration(
+  property: Property,
+  given: Duration,
+  exact: number,
+): Property {
+  if (exact === roughLength(given)) return property;
+  const text = `${exact < 0 ? '-' : ''}PT${Math.abs(exact) / 1000}S`;
+  return makeProperty(property.name, property.params, text);
+}
+
+/** The end as DTEND, DUE or DURATION, like the component gives it. */
 function writeEnd(
   property: Property,
   { end: given }: Timing,
-  instance: Instance,
+  { start, utc, end }: Instance,
 ): Property {
-  const { start, utc, end } = instance;
   if (end === null || given === null) return property;
   if (given.kind === 'moment') {
-    const { zone, isDate } = given.moment;
-    const moment = { ...given.moment, wall: zone.toWall(end) };
-    const wall = isDate ? Math.round(moment.wall / DAY) * DAY : moment.wall;
-    return writeMomentProperty(
-      property.name,
-      property.params,
-      { ...moment, wall },
-    );
+    const { name, params } = property;
+    return writeMomentProperty(name, params, endMoment(end, given.moment));
   }
-  const isExact = end - utc === roughLength(given.duration);
-  return !start.isDate && !isExact
-    ? makeProperty('duration', property.params, `PT${(end - utc) / 1000}S`)
-    : property;
+  return start.isDate
+    ? property
+    : writeDuration(property, given.duration, end - utc);
+}
+
+/** A component inside an instance. An alarm keeps the moment it goes off. */
+function writeChild(
+  child: Component,
+  instance: Instance,
+  zones: Zones,
+): Component {
+  const written = componentWithoutZones(child, zones);
+  if (child.name !== 'valarm' || instance.start.isFloating) return written;
+  const properties = written.properties.map((property) => {
+    const offset = property.name === 'trigger' &&
+      readDuration(property.value.trim());
+    if (!offset) return property;
+    const toEnd = paramOf(property, 'related')?.toUpperCase() === 'END';
+    const exact = alarmTime(offset, toEnd, instance) -
+      alarmBase(toEnd, instance);
+    return writeDuration(property, offset, exact);
+  });
+  return { ...written, properties };
 }
 
 function writeInstance(
@@ -124,12 +174,9 @@ function writeInstance(
     });
   if (timing.end === null && instance.end !== null) {
     // Only this instance has an end, from the period of an RDATE.
-    const end = writeWritten({
-      wall: instance.end,
-      isDate: false,
-      isUtc: true,
-    });
-    properties.push(makeProperty('dtend', new Map(), end));
+    const end = endMoment(instance.end, { ...instance.start, isDate: false });
+    const name = component.name === 'vtodo' ? 'due' : 'dtend';
+    properties.push(writeMomentProperty(name, new Map(), end));
   }
   if (repeats && !isFirst) {
     const name = 'recurrence-id';
@@ -139,7 +186,7 @@ function writeInstance(
     name: component.name,
     properties,
     components: component.components.map((child) =>
-      componentWithoutZones(child, zones)
+      writeChild(child, instance, zones)
     ),
   };
 }
@@ -175,14 +222,21 @@ export function expandCalendar(
     .filter(({ name }) => ['vevent', 'vtodo', 'vjournal'].includes(name))
     .map((component) => readTiming(component, zones));
   const schedule = new Schedule(timings, budget);
+  const frame = writeComponent(
+    componentWithoutZones({ ...calendar, components: [] }, zones),
+  );
   const parts: { utc: number; text: string }[] = [];
   let size = 0;
+  const count = (text: string) => {
+    size += text.length + 2;
+    if (size > MAX_EXPANDED) throw new Undecided('too much text');
+  };
   const add = (utc: number, component: Component) => {
     const text = writeComponent(component).join('\r\n');
-    size += text.length;
-    if (size > MAX_EXPANDED) throw new Undecided('too much text');
+    count(text);
     parts.push({ utc, text });
   };
+  frame.forEach(count);
   for (const timing of timings) {
     if (!timing.start && undatedOverlaps(timing.component, range)) {
       add(-Infinity, componentWithoutZones(timing.component, zones));
@@ -192,10 +246,6 @@ export function expandCalendar(
     }
   }
   parts.sort((a, b) => a.utc === b.utc ? 0 : a.utc - b.utc);
-  const [begin, ...rest] = writeComponent(
-    componentWithoutZones({ ...calendar, components: [] }, zones),
-  );
-  const end = rest.pop();
   const items = parts.map(({ text }) => text);
-  return [begin, ...rest, ...items, end, ''].join('\r\n');
+  return [...frame.slice(0, -1), ...items, ...frame.slice(-1), ''].join('\r\n');
 }

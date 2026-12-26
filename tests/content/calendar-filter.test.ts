@@ -437,3 +437,42 @@ Deno.test('a rule in lowercase is read, and VALUE can be asked for', () => {
   assertEquals(typed('DATE'), true);
   assertEquals(typed('PERIOD'), false);
 });
+
+Deno.test('a TZID with escapes is the same as one in quotes', () => {
+  const zone = BERLIN.map((line) =>
+    line.startsWith('TZID') ? 'TZID:Home\\, Berlin' : line
+  );
+  const body = calendar(
+    ...zone,
+    ...component('VEVENT', 'DTSTART;TZID="Home, Berlin":20260105T003000'),
+  );
+  assertEquals(onDay(body, '20260104'), true);
+  assertEquals(onDay(body, '20260105'), false);
+});
+
+Deno.test('an alarm that repeats after a day keeps its local time', () => {
+  const body = calendar(
+    ...BERLIN,
+    ...component(
+      'VEVENT',
+      'DTSTART;TZID=Europe/Berlin:20260328T090000',
+      'BEGIN:VALARM',
+      'TRIGGER:PT0S',
+      'REPEAT:3',
+      'DURATION:P1D',
+      'END:VALARM',
+    ),
+  );
+  const rings = (start: string, end: string) =>
+    finds(
+      body,
+      comp('VEVENT', {
+        comps: [comp('VALARM', { range: between(start, end) })],
+      }),
+    );
+  assertEquals(rings('20260328T080000', '20260328T080001'), true);
+  assertEquals(rings('20260329T070000', '20260329T070001'), true);
+  assertEquals(rings('20260329T080000', '20260329T080001'), false);
+  assertEquals(rings('20260331T070000', '20260331T070001'), true);
+  assertEquals(rings('20260401T000000', '20260501T000000'), false);
+});
