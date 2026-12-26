@@ -30,6 +30,8 @@ export type StoreOptions = {
   /** Space for deletions on a full disk. `null` keeps none. */
   reserve?: Reserve | null;
   catchUpLimit?: number;
+  /** Told about a listener that failed. The write itself has succeeded. */
+  report?: (error: unknown) => void;
 };
 
 /** No room for an ordinary write: what is left is for deletions. */
@@ -60,6 +62,7 @@ export class Store {
   #open = 0;
   #truncate = true;
   readonly #listeners = new Set<() => void>();
+  readonly #report: (error: unknown) => void;
 
   /** Creates or opens the database, and begins a new run before anything is answered. */
   constructor(options: StoreOptions) {
@@ -67,6 +70,7 @@ export class Store {
     this.role = role;
     this.clock = clock;
     this.#path = path;
+    this.#report = options.report ?? (() => {});
     this.#reserve = options.reserve === undefined
       ? new ReserveFile(`${path}-reserve`)
       : options.reserve ?? NO_RESERVE;
@@ -136,8 +140,19 @@ export class Store {
   commit<T>(change: () => T, { urgent = false } = {}): T {
     if (!this.#writing) throw new Error('not in a write');
     const result = this.#transact(change, urgent);
-    for (const listener of this.#listeners) listener();
+    this.#tell();
     return result;
+  }
+
+  /** The change is on disk. Whatever a listener does, the write has succeeded. */
+  #tell(): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener();
+      } catch (error) {
+        this.#report(error);
+      }
+    }
   }
 
   /**
