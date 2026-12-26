@@ -39,7 +39,7 @@ Deno.test('what is not known is not refused', () => {
   assertEquals(reads.refuses('phone', THERE), false);
   reads.note('phone', HERE, '"1"');
   reads.note('mac', HERE, '"1"');
-  reads.forget('phone');
+  reads.forget('phone', HERE.path);
   for (const device of ['phone', 'mac']) {
     reads.moved(device, HERE, THERE, '"2"', '"3"');
   }
@@ -91,9 +91,32 @@ Deno.test('a refused token clears what was read, but not who wrote it', () => {
   const reads = new ReadVersions();
   reads.wrote('mac', HERE, '"2"');
   reads.note('phone', HERE, '"2"');
-  reads.forget('phone');
+  reads.forget('phone', HERE.path);
   reads.moved('phone', HERE, THERE, '"2"', '"3"');
   assertEquals(reads.refuses('phone', THERE), true);
+});
+
+Deno.test('a refused token clears only what was read in that collection', () => {
+  const other = { path: 'garden', name: 'b.ics' };
+  for (
+    const [path, refusals] of [
+      [HERE.path, [true, false]],
+      [other.path, [false, true]],
+    ] as const
+  ) {
+    const reads = new ReadVersions();
+    for (const place of [HERE, other]) {
+      reads.wrote('mac', place, '"2"');
+      reads.note('phone', place, '"2"');
+    }
+    reads.forget('phone', path);
+    const found = [HERE, other].map((place) => {
+      const goal = { ...place, path: 'club' };
+      reads.moved('phone', place, goal, '"2"', '"3"');
+      return reads.refuses('phone', goal);
+    });
+    assertEquals(found, [...refusals]);
+  }
 });
 
 Deno.test('a device of which something was dropped is not refused for what is not known', () => {

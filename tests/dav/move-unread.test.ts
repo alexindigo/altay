@@ -152,9 +152,9 @@ Deno.test('another device is not affected', async () => {
   });
 });
 
-/** The phone asks with a token of the other node, where it may have read newer versions. */
-async function comeHome({ send }: World): Promise<void> {
-  const { status } = await send('REPORT', '/dav/calendars/anna/work/', {
+/** The phone asks with a token of the other node, where it may have read newer versions of what is in this calendar. */
+async function comeHome({ send }: World, path = 'work'): Promise<void> {
+  const { status } = await send('REPORT', `/dav/calendars/anna/${path}/`, {
     body: xml(
       'D:sync-collection',
       '<D:sync-token>urn:altay:sync:1:other</D:sync-token>' +
@@ -189,5 +189,17 @@ Deno.test('a refused token does not let it undo what another device wrote here',
     assertEquals(await shown(), changed);
     // Perhaps it had read the change on the other node, so it may insist.
     assertEquals(await write(etag), 204);
+  });
+});
+
+Deno.test('a token refused for another calendar does not make it forget what it read here', async () => {
+  // After a restart each calendar has a token that is refused, one after the other.
+  await withPhone(async ({ world, change, move, askEtag, write }) => {
+    await change();
+    await comeHome(world, 'work');
+    await world.send('GET', HERE);
+    await comeHome(world, 'garden');
+    await move();
+    assertEquals(await write(await askEtag()), 204);
   });
 });

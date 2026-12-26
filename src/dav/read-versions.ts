@@ -1,6 +1,6 @@
 // Which version of an item each device last had with its content. After a MOVE, iOS asks only for the new ETag
-// and then writes its own old copy with it, which would undo a change that it never read. See amendments 12, 19
-// and 21 of the Home-Facade API.
+// and then writes its own old copy with it, which would undo a change that it never read. See amendments 12, 19,
+// 21 and 22 of the Home-Facade API.
 //
 // In memory only. What is not known here, such as a version from before the start or from the other node, is
 // accepted, and the version that it replaces stays in the history.
@@ -10,6 +10,8 @@ export type Place = { path: string; name: string };
 
 type Known = {
   device: string;
+  /** The path of the collection, as a digest. */
+  collection: string;
   /** Of the version that the device read or wrote. `null` if it is only known that it read another one. */
   version: string | null;
   /** It moved a newer one that it has not read. */
@@ -19,7 +21,7 @@ type Known = {
 /** Who wrote a version here since the start. */
 type Written = { device: string; version: string };
 
-/** For a family with ten devices and five thousand items. About 20 MB with who wrote them. */
+/** For a family with ten devices and five thousand items. About 25 MB with who wrote them. */
 export const MAX_KNOWN = 50_000;
 
 export class ReadVersions {
@@ -34,7 +36,7 @@ export class ReadVersions {
 
   /** The device now has the content of this version. */
   note(device: string, place: Place, etag: string): void {
-    this.#know(place, { device, version: digest(etag), isStale: false });
+    this.#know(device, place, { version: digest(etag), isStale: false });
   }
 
   /** The device made this version. */
@@ -62,10 +64,10 @@ export class ReadVersions {
     }
     if (known === undefined) {
       if (this.#cannotHaveRead(device, writer)) {
-        this.#know(to, { device, version: null, isStale: true });
+        this.#know(device, to, { version: null, isStale: true });
       }
     } else if (known.version !== digest(shown)) {
-      this.#know(to, { ...known, isStale: true });
+      this.#know(device, to, { version: known.version, isStale: true });
     } else if (etag !== null) this.note(device, to, etag);
   }
 
@@ -77,10 +79,13 @@ export class ReadVersions {
     return true;
   }
 
-  /** The device was somewhere else, and may have read newer versions there. */
-  forget(device: string): void {
+  /** The device was somewhere else, and may have read newer versions of what is in this collection there. */
+  forget(device: string, path: string): void {
+    const collection = digest(path);
     for (const [key, known] of this.#known) {
-      if (known.device === device) this.#known.delete(key);
+      if (known.device === device && known.collection === collection) {
+        this.#known.delete(key);
+      }
     }
   }
 
@@ -95,11 +100,15 @@ export class ReadVersions {
       !this.#incomplete.has(device);
   }
 
-  #know(place: Place, known: Known): void {
+  #know(
+    device: string,
+    place: Place,
+    known: Pick<Known, 'version' | 'isStale'>,
+  ): void {
     const dropped = putLast(
       this.#known,
-      keyOf(place, known.device),
-      known,
+      keyOf(place, device),
+      { ...known, device, collection: digest(place.path) },
       this.limit,
     );
     if (dropped !== null) this.#incomplete.add(dropped.device);
