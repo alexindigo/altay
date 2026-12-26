@@ -4,6 +4,9 @@ import { parseXml } from '#altay/dav/xml.ts';
 import { addPerson, type Login, newCollection } from './people.ts';
 import { type Home, type HomeFolder, ICS } from './setup.ts';
 
+/** Where an app sends its requests. */
+export type Node = Pick<Home, 'send'>;
+
 type Copy = { etag: string; body: string };
 
 export class Phone {
@@ -14,7 +17,7 @@ export class Phone {
 
   constructor(readonly login: Login, readonly calendar: string) {}
 
-  async refresh(home: Home): Promise<void> {
+  async refresh(home: Node): Promise<void> {
     let parts = await this.#changes(home, this.#token ?? '');
     if (parts === 'invalid-token') {
       this.#token = null;
@@ -35,7 +38,7 @@ export class Phone {
 
   #wasFull = false;
 
-  async #changes(home: Home, token: string): Promise<Part[] | 'invalid-token'> {
+  async #changes(home: Node, token: string): Promise<Part[] | 'invalid-token'> {
     this.#wasFull = token === '';
     if (this.#wasFull) this.lists++;
     const answer = await home.send('REPORT', this.calendar, {
@@ -52,7 +55,7 @@ export class Phone {
     return partsOf({ status, headers, text, xml: parseXml(text) });
   }
 
-  async #fetch(home: Home, href: string, etag: string): Promise<void> {
+  async #fetch(home: Node, href: string, etag: string): Promise<void> {
     if (this.items.get(href)?.etag === etag) return;
     const answer = await home.send('GET', href, { person: this.login });
     const body = await answer.text();
@@ -61,7 +64,7 @@ export class Phone {
   }
 
   /** Saves an event as new, or over the copy that this phone has. Returns the status. */
-  async save(home: Home, name: string, body: string): Promise<number> {
+  async save(home: Node, name: string, body: string): Promise<number> {
     const href = this.calendar + name;
     const old = this.items.get(href);
     const answer = await home.send('PUT', href, {
@@ -78,7 +81,7 @@ export class Phone {
     return answer.status;
   }
 
-  async remove(home: Home, name: string): Promise<number> {
+  async remove(home: Node, name: string): Promise<number> {
     const href = this.calendar + name;
     const answer = await home.send('DELETE', href, {
       person: this.login,

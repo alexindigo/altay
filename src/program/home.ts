@@ -4,9 +4,13 @@ import { Administration } from '#altay/admin/administration.ts';
 import { createApi } from '#altay/admin/app.ts';
 import { content } from '#altay/content/content.ts';
 import { createDav } from '#altay/dav/app.ts';
+import { startCleanUp } from '#altay/link/clean-up.ts';
 import { startPublicServer } from '#altay/net/public-server.ts';
+import { StoredHomeCertificate } from '#altay/store/link/keep.ts';
 import { StoreVault } from '#altay/store/vault.ts';
+import { CertificateAtHome } from './certificate-at-home.ts';
 import { CertificateFiles } from './certificate-files.ts';
+import { LinkAtHome } from './link-at-home.ts';
 import { kindOf, type Log } from './log.ts';
 import { startPlainServer } from './plain-server.ts';
 import {
@@ -18,12 +22,11 @@ import {
 } from './routing.ts';
 import type { Settings } from './settings.ts';
 import { listening } from './start-error.ts';
-import { noExchange, withoutFacade } from './standalone.ts';
 import { openPages } from './web-pages.ts';
 import { openStore, readable } from './store.ts';
 
 export type Running = AsyncDisposable & {
-  ports: { https: number; http: number };
+  ports: { https: number; http: number; link?: number };
 };
 
 /** Returns when every port is open. What is closed first is what was opened last. */
@@ -36,18 +39,30 @@ export async function startHome(
   const files = settings.https.certificate === ''
     ? null
     : parts.use(new CertificateFiles(settings.https, log));
-  if (files === null) log.warning('no-certificate');
   const dav = await createDav({
     vault: new StoreVault(store, content),
     content,
     mayCreate: true,
   });
   const { name, https, http } = settings;
+  const certificate = new CertificateAtHome({
+    stored: new StoredHomeCertificate(store),
+    files,
+    name,
+  });
+  if (certificate.credential === null) log.warning('no-certificate');
+  const link = parts.use(new LinkAtHome(store, certificate, log));
+  parts.adopt(
+    startCleanUp(store, {
+      report: (error) => log.error('clean-up-failed', kindOf(error)),
+    }),
+    (one) => one.close(),
+  );
   const home = parts.adopt(
     await Administration.open({
       store,
-      server: withoutFacade(files),
-      exchange: noExchange,
+      server: link,
+      exchange: link,
       address: name === '' ? null : { name, port: https.port },
       version: metadata.version,
     }),
@@ -60,13 +75,13 @@ export async function startHome(
       startPublicServer({
         hostname: https.bind,
         port: https.port,
-        credential: files?.credential ?? null,
+        credential: certificate.credential,
         handler: logged(encrypted(dav, web), log),
         report,
       })),
     (server) => server.close(),
   );
-  files?.watch((credential) => apps.setCredential(credential));
+  certificate.onChange((credential) => apps.setCredential(credential));
   const plain = parts.use(
     await startPlainServer({
       hostname: http.bind,
@@ -79,6 +94,7 @@ export async function startHome(
     }),
   );
   const ports = { https: apps.port, http: plain.port };
+  await link.start();
   // Whoever can read the log owns this machine, and may make the first admin.
   if (home.setupCode !== null) log.always('setup', { code: home.setupCode });
   const running = parts.move();

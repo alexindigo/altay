@@ -12,6 +12,7 @@ import {
   run,
 } from '#altay/store/database.ts';
 import { MIGRATIONS } from '#altay/store/schema.ts';
+import { exists, flush, removeDatabase, removeFile } from './database-files.ts';
 import { databaseIn, DataFolder } from './data-folder.ts';
 import { localTime } from './log.ts';
 import { StartError } from './start-error.ts';
@@ -192,28 +193,4 @@ function explained(work: () => void, help: string): void {
   } catch {
     throw new StartError('file', help);
   }
-}
-
-function exists(path: string): boolean {
-  try {
-    Deno.lstatSync(path);
-    return true;
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) return false;
-    throw error;
-  }
-}
-
-function removeFile(path: string): void {
-  if (exists(path)) Deno.removeSync(path);
-}
-
-function removeDatabase(path: string): void {
-  for (const end of ['', '-wal', '-shm']) removeFile(path + end);
-}
-
-/** Returns when the file, or the names in the folder, are on disk. */
-function flush(path: string): void {
-  using file = Deno.openSync(path);
-  file.syncSync();
 }

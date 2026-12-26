@@ -51,6 +51,33 @@ export function withHealth(
   };
 }
 
+/** For the Facade: strangers learn nothing about it, only the check on the same machine does. */
+export function forThisMachine(
+  bind: string,
+  check: () => Promise<unknown>,
+  others: PublicHandler,
+  report: (error: unknown) => void,
+): PublicHandler {
+  const health = withHealth(check, others, report);
+  return (request, info) =>
+    (isThisMachine(info.remoteAddress, bind) ? health : others)(request, info);
+}
+
+/** A server that listens at one address is also asked from that address. */
+export function isThisMachine(
+  address: string | undefined,
+  bind: string,
+): boolean {
+  const plain = address?.replace(/^::ffff:/, '');
+  return plain !== undefined &&
+    (plain === '::1' || plain.startsWith('127.') || plain === bind);
+}
+
+/** The Facade has no pages. */
+export function nothing(): Response {
+  return new Response(null, { status: 404 });
+}
+
 /** What a browser asks for: the web API and the pages. */
 export function forBrowsers(
   api: ApiHandler,

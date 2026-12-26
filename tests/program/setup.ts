@@ -13,7 +13,7 @@ export const NAME = 'sync.example.org';
 export const authority = await createAuthority();
 export const pair = await authority.server({ ip: [127, 0, 0, 1] });
 
-const defaults = await Deno.readTextFile(
+export const defaults = await Deno.readTextFile(
   new URL('../../defaults/altay.toml', import.meta.url),
 );
 
@@ -100,7 +100,7 @@ export class HomeFolder implements AsyncDisposable {
   }
 }
 
-function loginOf(person: Login | null): Record<string, string> {
+export function loginOf(person: Login | null): Record<string, string> {
   if (person === null) return {};
   const login = btoa(`${person.username}:${person.password}`);
   return { authorization: `Basic ${login}` };

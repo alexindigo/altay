@@ -3,6 +3,7 @@ import { backUp, restore } from './backup.ts';
 import { isHealthy } from './health.ts';
 import { loadSettings, type Settings, SettingsError } from './settings.ts';
 import { StartError } from './start-error.ts';
+import { forgetHome } from './unpair.ts';
 
 async function backupCommand(
   { data }: Settings,
@@ -33,6 +34,29 @@ export function runFileCommand(
   file: string,
 ): Promise<number> {
   return run(async (settings) => await COMMANDS[name](settings, file));
+}
+
+/** Without `--yes` it only says what it would do. */
+export function runUnpair(isCertain: boolean): Promise<number> {
+  return run(({ role, data }) => {
+    if (role !== 'facade') {
+      throw new StartError(
+        'not-facade',
+        'This is for a Facade. At home, remove the public server in the web pages.',
+      );
+    }
+    if (!isCertain) {
+      throw new StartError(
+        'not-certain',
+        `This removes everything on this server, also changes that Home has not received yet.
+To do it, stop Altay and use: altay unpair --yes`,
+      );
+    }
+    forgetHome(data);
+    return Promise.resolve(
+      'Everything is removed. Start Altay for a new pairing code.',
+    );
+  });
 }
 
 export function runHealth(): Promise<number> {

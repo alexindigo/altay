@@ -4,6 +4,7 @@ import {
   isFileCommand,
   runFileCommand,
   runHealth,
+  runUnpair,
 } from './src/program/commands.ts';
 import { serve } from './src/program/serve.ts';
 
@@ -12,6 +13,7 @@ const USAGE = `Usage: altay [command]
   serve            Run the server (default)
   backup <file>    Copy the data of Home into a new file, also while it runs
   restore <file>   Put a backup in place of the data of a stopped Home
+  unpair           End the pairing of a stopped Facade, and remove its data
   health           Ask the Altay on this machine whether it works
   --version        Show the version
   --help           Show this text
@@ -24,6 +26,12 @@ async function main(args: string[]): Promise<number> {
   if (isFileCommand(command)) {
     return rest.length === 1
       ? await runFileCommand(command, rest[0])
+      : misused();
+  }
+  if (command === 'unpair') {
+    const isCertain = rest[0] === '--yes';
+    return rest.length === (isCertain ? 1 : 0)
+      ? await runUnpair(isCertain)
       : misused();
   }
   if (rest.length > 0) return misused();

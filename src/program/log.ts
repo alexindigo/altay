@@ -48,7 +48,7 @@ export function formatLine(
 
 /** A value cannot begin a new line or look like another detail. */
 function quoted(value: string): string {
-  return /^[\w.:+/@-]+$/.test(value) ? value : JSON.stringify(value);
+  return /^[\w.:+/@-]+=*$/.test(value) ? value : JSON.stringify(value);
 }
 
 /** The time on the clock of this machine, with its distance from UTC. */
