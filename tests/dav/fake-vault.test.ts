@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import type { Collection, Session } from '#altay/contract/vault.ts';
-import type { FakeVault } from '#altay/testing/fake-vault.ts';
+import { FakeVault } from '#altay/testing/fake-vault.ts';
 import { event, family, PASSWORD } from './samples.ts';
 
 const TYPE = 'text/calendar';
@@ -64,4 +64,33 @@ Deno.test('the store in memory: sharing and roles', async () => {
   ]);
   assertEquals((await session.removeCollection('work')).kind, 'needs-home');
   assertEquals(await vault.unlock('anna', 'wrong'), null);
+});
+
+Deno.test('a refused edit is kept once, and only from somebody who may write', async () => {
+  const vault = new FakeVault();
+  vault.addUser('zoe', 'secret');
+  vault.addUser('max', 'secret');
+  vault.addCollection('zoe', 'calendar', 'work');
+  vault.share('zoe', 'work', 'max', 'read');
+  const open = async (user: string) => {
+    const found = await (await vault.unlock(user, 'secret'))!
+      .collection('work');
+    if (typeof found === 'string' || 'kind' in found) throw new Error('none');
+    return found;
+  };
+  const [work, reading] = [await open('zoe'), await open('max')];
+  const item = (body: string) => ({ contentType: 'text/calendar', body });
+  await work.put('x', item('now'), {});
+  const { token } = await open('zoe');
+  assertEquals(await work.keepRefused('x', item('now')), { kind: 'not-kept' });
+  assertEquals(await work.keepRefused('x', item('old')), { kind: 'kept' });
+  assertEquals(await work.keepRefused('x', item('old')), { kind: 'not-kept' });
+  assertEquals(await reading.keepRefused('x', item('no')), {
+    kind: 'not-kept',
+  });
+  vault.setFull(true);
+  assertEquals((await work.keepRefused('x', item('y'))).kind, 'failed');
+  const kept = [{ path: 'work', name: 'x', item: item('old') }];
+  assertEquals(vault.refused, kept);
+  assertEquals((await open('zoe')).token, token);
 });
