@@ -24,9 +24,14 @@ import {
   deviceById,
   deviceByVerifier,
   forgetCollection,
+  grantToOwner,
   isPathUsed,
+  ownerOf,
   prepareAccess,
 } from './access.ts';
+import { endAccess } from './admin/change.ts';
+import { personById } from './admin/household.ts';
+import { isSeenDue, noteSeen } from './admin/seen.ts';
 import { BEHIND, describe } from './collection.ts';
 import { Draft } from './draft.ts';
 import { isSealable, moveItem, toResult } from './edit.ts';
@@ -57,16 +62,22 @@ export class StoreVault implements Vault {
     const typed = parsePassword(password);
     if (typed === null) return null;
     const { verifier, unlock } = await deviceKeys(typed);
-    const device = await this.#store.read(async (db) => {
+    const store = this.#store;
+    let isDue = false;
+    const device = await store.read(async (db) => {
       if (readNode(db).filled === 0) throw new NotFilledError();
       const record = deviceByVerifier(db, verifier);
       if (record === undefined) return null;
       const keyring = await openKeyring(unlock, record);
       if (keyring.username !== username) return null;
       const { account } = keyring;
+      isDue = isSeenDue(db, record.device, store.clock());
       return { id: record.device, unlock, account, username };
     });
-    return device && new StoredSession(this.#store, this.#content, device);
+    if (device === null) return null;
+    // The app does not wait for this. It can only fail when the store closes.
+    if (isDue) noteSeen(store, device.id).catch(() => {});
+    return new StoredSession(store, this.#content, device);
   }
 }
 
@@ -171,13 +182,18 @@ class StoredSession implements Session {
           collections: [{ ...collection, props }],
           devices,
         });
-        this.#store.commit(apply);
+        this.#store.commit(() => {
+          apply();
+          grantToOwner(db, entry.id, this.account);
+        });
         return { kind: 'ok', etag: null, created: true };
       });
     });
   }
 
-  /** For everybody who has it. The entry goes before the new records (8.3). */
+  /**
+   * The owner removes it for everybody. For anyone else only their own access ends, on all their devices
+   * (amendment 11 of the API). An account that the pages do not manage has no owners. The entry goes before the new records (8.3). */
   removeCollection(path: string): Promise<Result> {
     return toResult(async () => {
       if (this.#store.role !== 'home') return { kind: 'needs-home' };
@@ -185,6 +201,14 @@ class StoredSession implements Session {
         const place = await findPlace(db, this.#device, path);
         if (typeof place === 'string') return { kind: 'not-found' };
         const { id, access } = place.entry;
+        const owner = ownerOf(db, id);
+        if (owner !== null && owner !== this.account) {
+          if (personById(db, this.account) === undefined) {
+            return { kind: 'read-only' };
+          }
+          await endAccess(this.#store, db, id, this.account);
+          return { kind: 'ok', etag: null, created: false };
+        }
         if (access !== 'write') return { kind: 'read-only' };
         const draft = new Draft(this.#store.run, db);
         draft.add({ type: 'collection-removed', id });

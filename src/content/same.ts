@@ -73,7 +73,11 @@ function propertyEssences({ name: owner, properties }: Component): unknown[] {
   );
 }
 
-function isBookkeeping(owner: string, { name, value }: Property): boolean {
+/** Did only the app write this? `owner` is the name of its component. The one place that decides it. */
+export function isBookkeeping(
+  owner: string,
+  { name, value }: Property,
+): boolean {
   if (owner === 'vcalendar' && name === 'calscale') {
     return value === 'GREGORIAN'; // as without it
   }
