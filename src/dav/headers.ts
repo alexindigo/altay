@@ -107,10 +107,9 @@ export function overwriteOf(headers: Headers): boolean {
 export function destinationOf(request: Request): string {
   const text = request.headers.get('destination')?.trim();
   if (!text) throw new DavError(400);
-  if (text.startsWith('/') && !text.startsWith('//')) {
-    return new URL(text, 'http://localhost').pathname;
-  }
-  const url = URL.parse(text);
+  const isPath = text.startsWith('/') && !text.startsWith('//');
+  // A path can name a host too: the parser reads a backslash as a slash and leaves tabs out.
+  const url = URL.parse(text, isPath ? request.url : undefined);
   if (url === null || !/^https?:$/.test(url.protocol)) throw new DavError(400);
   const own = [
     new URL(request.url).hostname,

@@ -107,6 +107,9 @@ Deno.test('Destination: our host, whatever the scheme and port', () => {
   assertEquals(at('https://out.example/dav/x', 'out.example'), '/dav/x');
   assertEquals(statusOf(() => at('https://other.example/dav/x')), 502);
   assertEquals(statusOf(() => at('//other.example/dav/x')), 400);
+  // To a URL parser these name a host too.
+  assertEquals(statusOf(() => at('/\\other.example/dav/x')), 502);
+  assertEquals(statusOf(() => at('/\t/other.example/dav/x')), 502);
   assertEquals(statusOf(() => at('dav/x')), 400);
   assertEquals(
     statusOf(() => destinationOf(new Request('http://cal.example/'))),
