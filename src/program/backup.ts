@@ -15,6 +15,7 @@ import { markRestored } from '#altay/store/admin/restores.ts';
 import { MIGRATIONS } from '#altay/store/schema.ts';
 import {
   claim,
+  closing,
   exists,
   flush,
   nameBeside,
@@ -311,10 +312,6 @@ function makeOneFile(db: Database): void {
     'PRAGMA journal_mode = DELETE',
   );
   if (mode?.journal_mode !== 'delete') throw new Error('not one file');
-}
-
-function closing(db: Database): Disposable & { db: Database } {
-  return { db, [Symbol.dispose]: () => db.close() };
 }
 
 function explained<T>(work: () => T, help: string): T {

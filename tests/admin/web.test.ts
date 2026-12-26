@@ -6,6 +6,9 @@ import { newId } from '#altay/crypto/ids.ts';
 import { beginReview } from '#altay/store/admin/restores.ts';
 import { event } from '../store/setup.ts';
 import { openNamed } from './family.ts';
+import { Passwords } from '#altay/admin/passwords.ts';
+import { replacePassword } from '#altay/store/admin/people.ts';
+import { openWriter, transaction } from '#altay/store/database.ts';
 import { DAY, household, linkUp, PASSWORD, Web } from './web.ts';
 
 const SETUP = {
@@ -142,6 +145,52 @@ Deno.test('a wrong sign-in never says what was wrong, and ends in a pause', asyn
     body: { password: 'new one' },
   });
   await browser.signIn('jun', 'new one');
+});
+
+Deno.test('a password that another process sets ends pauses, sessions and what began before', async () => {
+  const { web, jun } = await household();
+  await using _ = web;
+  const { store } = web.node;
+  const browser = web.browser();
+  const wrong = { body: { username: 'jun', password: 'wrong' } };
+  for (let i = 0; i < 9; i++) await browser.raw('POST /session', wrong);
+  await browser.refused('POST /session', 'paused', wrong);
+  const set = async (password: string) => {
+    const hash = await new Passwords(1).hash(password);
+    const db = openWriter(web.node.path);
+    transaction(db, () => replacePassword(db, jun.id, hash));
+    db.close();
+  };
+  await set('second');
+  await jun.browser.refused('GET /my/devices', 'signed_out');
+  await browser.refused('POST /session', 'bad_login', wrong);
+  await browser.signIn('jun', 'second');
+
+  // The same at the last moment, when everything has been checked.
+  const { commit } = store;
+  const hash = await new Passwords(1).hash('third');
+  const interrupt = () => {
+    store.commit = (change, options) => {
+      store.commit = commit;
+      const db = openWriter(web.node.path);
+      transaction(db, () => replacePassword(db, jun.id, hash));
+      db.close();
+      return commit.call(store, change, options) as never;
+    };
+  };
+  interrupt();
+  await web.browser().refused('POST /session', 'bad_login', {
+    body: { username: 'jun', password: 'second' },
+  });
+  await browser.signIn('jun', 'third');
+  await set('fourth');
+  await browser.signIn('jun', 'fourth');
+  interrupt();
+  await browser.refused('PUT /my/password', 'bad_password', {
+    body: { current: 'fourth', next: 'fifth' },
+  });
+  await browser.refused('GET /my/devices', 'signed_out');
+  await browser.signIn('jun', 'third');
 });
 
 Deno.test('many tries at the same moment are counted too', async () => {

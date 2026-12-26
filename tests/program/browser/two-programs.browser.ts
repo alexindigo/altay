@@ -20,7 +20,7 @@ import {
 } from '../household.ts';
 import type { Login } from '../people.ts';
 import { type Node, Phone } from '../phones.ts';
-import { altay, Program } from '../processes.ts';
+import { altay, altayPassword, Program } from '../processes.ts';
 import { event, HomeFolder } from '../setup.ts';
 
 type Titles = Record<string, string>;
@@ -81,6 +81,10 @@ class World implements AsyncDisposable {
   /** The commands of `altay` for the operator of each. */
   atHome(...args: string[]): Promise<string> {
     return altay(args, this.folder.environment);
+  }
+
+  newPassword(username: string, password: string): Promise<string> {
+    return altayPassword(username, password, this.folder.environment);
   }
 
   atFacade(...args: string[]): Promise<string> {
@@ -295,6 +299,20 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
       await page.click('Finish review');
       await page.title('Overview');
       assertEquals(await api.call('GET /recovery'), { state: 'none' });
+    });
+
+    await step('the admin has forgotten the web password', async () => {
+      const next = 'one more web password';
+      secrets.push(next);
+      await world.newPassword('anna', next);
+      await api.refused('GET /overview', 'signed_out');
+      await open('');
+      await page.title('Sign in at home');
+      await page.fill('Username', 'anna');
+      await page.fill('Web password', next);
+      await page.click('Sign in');
+      await page.title('Overview');
+      await api.signIn('anna', next);
     });
 
     await step(

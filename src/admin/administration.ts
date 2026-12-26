@@ -193,11 +193,12 @@ export class Administration {
       Promise.resolve(personByUsername(db, name))
     );
     const stored = person?.password ?? null;
-    const isRight = await this.#check(this.#signIns, name, password, stored);
+    const tried = triesFor(name, stored);
+    const isRight = await this.#check(this.#signIns, tried, password, stored);
     if (!isRight || person === undefined) {
-      throw this.#wrong(this.#signIns, name, 'bad_login');
+      throw this.#wrong(this.#signIns, tried, 'bad_login');
     }
-    this.#signIns.forget(name);
+    this.#signIns.forget(tried);
     return await this.#enter(person.id, stored!, client);
   }
 
@@ -269,10 +270,11 @@ export class Administration {
   ): Promise<void> {
     const clean = cleanPassword(next, 'next');
     const { id, password: stored } = person;
-    if (!await this.#check(this.#others, id, current, stored)) {
-      throw this.#wrong(this.#others, id, 'bad_password', 'current');
+    const tried = triesFor(id, stored);
+    if (!await this.#check(this.#others, tried, current, stored)) {
+      throw this.#wrong(this.#others, tried, 'bad_password', 'current');
     }
-    this.#others.forget(id);
+    this.#others.forget(tried);
     const password = await this.#hash(clean);
     const proof = { password: person.password, session };
     await changePerson(this.store, person.id, { password }, proof);
@@ -306,12 +308,6 @@ export class Administration {
       }),
     };
     await changePerson(this.store, id, change);
-    if (password === undefined) return;
-    const { username } =
-      (await this.store.read((db) => Promise.resolve(personById(db, id)))) ??
-        {};
-    // Someone who forgot it has tried too often already.
-    if (username !== undefined) this.#signIns.forget(foldUsername(username));
   }
 
   async removePerson(id: PersonView['id'], how: RemovePerson): Promise<void> {
@@ -425,6 +421,14 @@ export class Administration {
 
 export function serverUrl({ name, port }: Address): string {
   return `https://${name}${port === 443 ? '' : `:${port}`}/`;
+}
+
+/**
+ * Wrong tries count for one password. Someone who forgot theirs has tried too often already, and must not have to wait
+ * with the new one, whoever has set it. `stored`: its hash, which nobody can choose.
+ */
+function triesFor(name: string, stored: string | null): string {
+  return JSON.stringify([name, stored]);
 }
 
 export function nameToTry(typed: string): string {

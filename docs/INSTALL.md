@@ -140,6 +140,34 @@ new code, and the code is gone when there is an admin.
 A device can only be added when Altay has a public name and a certificate that
 is valid.
 
+### A forgotten web password
+
+The admin can give everybody else a new one in the pages. For the admin there is
+a command, which works while Altay runs. It asks for the new password twice, and
+then signs out all browsers of that person. Devices are not affected.
+
+With Compose, in the folder `deploy/docker`:
+
+```sh
+docker compose exec altay altay password anna
+```
+
+With Docker alone:
+
+```sh
+docker exec -it altay altay password anna
+```
+
+As a service:
+
+```sh
+(cd /etc/altay && runuser -u altay -- altay password anna)
+```
+
+`anna` is the username. Never write the password into the command: other users
+of the machine could read it. Another program can give it as one line on the
+standard input.
+
 ## 6. Add a Facade
 
 You need a small server with a public address, such as a VPS, x86_64 or arm64,

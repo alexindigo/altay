@@ -32,10 +32,9 @@ export async function beginSession(
 ): Promise<boolean> {
   return await store.write((db) => {
     const current = 'SELECT 1 FROM people WHERE id = ? AND password = ?';
-    if (row(db, current, person, password) === undefined) {
-      return Promise.resolve(false);
-    }
-    store.commit(() => {
+    // Within the transaction, because `altay password` is another process.
+    const isCurrent = store.commit(() => {
+      if (row(db, current, person, password) === undefined) return false;
       run(db, 'DELETE FROM sessions WHERE hash = ?', old);
       run(
         db,
@@ -47,8 +46,9 @@ export async function beginSession(
         browser,
         store.clock(),
       );
+      return true;
     });
-    return Promise.resolve(true);
+    return Promise.resolve(isCurrent);
   });
 }
 
