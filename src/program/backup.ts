@@ -9,8 +9,9 @@ import {
   openReader,
   openWriter,
   row,
-  run,
+  transaction,
 } from '#altay/store/database.ts';
+import { markRestored } from '#altay/store/admin/restores.ts';
 import { MIGRATIONS } from '#altay/store/schema.ts';
 import { exists, flush, removeDatabase, removeFile } from './database-files.ts';
 import { databaseIn, DataFolder } from './data-folder.ts';
@@ -68,7 +69,7 @@ async function copy(database: string, file: string): Promise<void> {
 function prepare(file: string, now: number): void {
   using copied = closing(openWriter(file));
   migrate(copied.db, MIGRATIONS, now);
-  run(copied.db, 'INSERT OR REPLACE INTO restores VALUES (1, ?)', now);
+  transaction(copied.db, () => markRestored(copied.db, now));
   requireWhole(copied.db);
 }
 
@@ -91,6 +92,7 @@ export function restore(
       'The backup file cannot be read, or there is not enough space.',
     );
     check(next);
+    markNext(next, now);
     finishLog(next);
     flush(next);
     const old = exists(database) ? putAside(database, data, now) : null;
@@ -100,6 +102,18 @@ export function restore(
   } finally {
     removeDatabase(next);
   }
+}
+
+/** A plain copy of a database was not marked as a backup, so nobody knows when it was made. */
+function markNext(file: string, now: number): void {
+  using opened = closing(openWriter(file));
+  const { db } = opened;
+  migrate(db, MIGRATIONS, now);
+  const made = row<{ backup: number | null }>(
+    db,
+    'SELECT backup FROM restores',
+  );
+  transaction(db, () => markRestored(db, made?.backup ?? null));
 }
 
 /** Refuses what is not a whole backup of a Home that this Altay understands. */

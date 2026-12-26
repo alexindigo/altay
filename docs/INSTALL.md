@@ -267,6 +267,9 @@ The codes of the first setup and of the pairing are the only secrets in it.
 
 - Over plain HTTP, calendars and contacts are refused with 403 and an
   explanation. That is on purpose.
+- Opened with `http://`, the pages send passwords through your home network
+  without encryption, also the password of a new device. So set up HTTPS first,
+  then open the pages with `https://` before you add devices.
 - The way to the certificate was tested only with a stand-in for Let's Encrypt.
 - If someone changes an event elsewhere, and you then edit and move it on a
   phone that has just come home and has not refreshed yet, the phone can drop

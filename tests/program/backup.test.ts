@@ -5,6 +5,8 @@ import { localTime } from '#altay/program/log.ts';
 import { StartError } from '#altay/program/start-error.ts';
 import { row, rows } from '#altay/store/database.ts';
 import { Store } from '#altay/store/store.ts';
+import type { Browser } from '../admin/web.ts';
+import { browserAt, PASSWORD, setUp } from './household.ts';
 import { twoPhones } from './phones.ts';
 import { event, HomeFolder } from './setup.ts';
 
@@ -72,6 +74,31 @@ Deno.test('a restored Home knows when the backup was made', async () => {
   assertEquals((await restores()).map((one) => ({ ...one as object })), [
     { id: 1, backup: MADE },
   ]);
+});
+
+Deno.test('nobody is signed in after a restore, whatever was restored', async () => {
+  await using folder = new HomeFolder();
+  const backup = `${folder.dir}/backup.sqlite`;
+  const copy = `${folder.dir}/copy.sqlite`;
+  let browser: Browser;
+  await folder.run(async (home) => {
+    browser = await setUp(home);
+  });
+  await backUp(folder.data, backup);
+  Deno.copyFileSync(databaseIn(folder.data), copy);
+  for (const file of [backup, copy]) {
+    restore(folder.data, file);
+    await folder.run(async (home) => {
+      const again = browserAt(home);
+      again.cookie = browser.cookie;
+      const { state } = await again.call('GET /session');
+      assertEquals(state, 'signed-out');
+      await again.signIn('anna', PASSWORD);
+      const recovery = await again.call('GET /recovery');
+      assert(recovery.state === 'review');
+      assertEquals(recovery.backupAt === null, file === copy);
+    });
+  }
 });
 
 Deno.test('a restore into an empty folder makes a whole Home', async () => {
