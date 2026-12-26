@@ -13,9 +13,15 @@ import {
   pinOfPrivateKey,
 } from '#altay/net/certificate.ts';
 import { LinkError } from '#altay/net/link-error.ts';
-import { DIRECTORIES } from '#altay/net/public-certificate.ts';
+import { DIRECTORIES, withAnswer } from '#altay/net/public-certificate.ts';
 import { withCertificate } from './certificate-fixture.ts';
-import { createAuthority, DAY, offlineTest } from './fake-ca.ts';
+import {
+  createAuthority,
+  DAY,
+  type FakeCa,
+  offlineTest,
+  TOKEN,
+} from './fake-ca.ts';
 
 const MINUTE = 60_000;
 
@@ -230,6 +236,156 @@ offlineTest('port 80 answers only during an attempt', async () => {
     assertEquals(seen, [200, 200]);
   });
 });
+
+Deno.test('withAnswer keeps the first end of the same answer', () => {
+  const answer = { token: 't', authorization: 't.a', until: 5 };
+  const order = { url: 'u', answer };
+  assertEquals(withAnswer(order, { ...answer, until: 9 }), order);
+  assertEquals(withAnswer(order, { ...answer, until: 3 })?.answer?.until, 3);
+  const other = { token: 'x', authorization: 'x.a', until: 9 };
+  assertEquals(withAnswer(order, other), { url: 'u', answer: other });
+  assertEquals(withAnswer(order, null), { url: 'u', answer: null });
+  assertEquals(withAnswer(order, undefined), order);
+  assertEquals(withAnswer(null, answer), null);
+});
+
+/** The authority accepts the answer, but looks at it later and says when to ask again. */
+function checkLater(ca: FakeCa, name: string, expires?: string) {
+  const url = (path: string) => ca.directory.replace('/directory', path);
+  const identifier = { type: 'dns', value: name };
+  ca.settings.before = (path) => {
+    const id = path.split('/')[2];
+    if (path.startsWith('/challenge/')) {
+      return Response.json({ type: 'http-01', status: 'processing' });
+    }
+    if (path.startsWith('/order/')) {
+      return Response.json({
+        status: 'pending',
+        identifiers: [identifier],
+        authorizations: [url(`/authorization/${id}`)],
+        finalize: url(`/finalize/${id}`),
+      }, { headers: { 'retry-after': '120' } });
+    }
+    if (path.startsWith('/authorization/') && expires) {
+      return Response.json({
+        status: 'pending',
+        identifier,
+        expires,
+        challenges: [{
+          type: 'http-01',
+          status: 'pending',
+          url: url(`/challenge/${id}`),
+          token: TOKEN,
+        }],
+      });
+    }
+    return undefined;
+  };
+}
+
+offlineTest(
+  'the answer stays while the authority may still ask, also after a restart',
+  async () => {
+    await withCertificate(async (all) => {
+      const { certificate, request, ca, clock, askPort80, restart } = all;
+      certificate.put(request);
+      checkLater(ca, request.name);
+      const next = await certificate.step();
+      assertEquals(next, clock.now + 120_000);
+      assertEquals(await askPort80(), 200);
+      await certificate.close();
+      assertEquals(await askPort80(), 404);
+      const again = restart();
+      assertEquals(await again.step(), next); // Too early to ask, not to answer.
+      assertEquals(await askPort80(), 200);
+      // The authority has looked.
+      ca.settings.before = undefined;
+      ca.orders[0].status = 'ready';
+      clock.now = next!;
+      await again.step();
+      assertEquals([again.status().state, ca.orders.length], ['ready', 1]);
+      assertEquals(await askPort80(), 404);
+    });
+  },
+);
+
+offlineTest(
+  'the answer goes as soon as the authority has accepted it',
+  async () => {
+    await withCertificate(async (all) => {
+      const { certificate, request, ca, clock, askPort80 } = all;
+      certificate.put(request);
+      checkLater(ca, request.name);
+      clock.now = (await certificate.step())!;
+      ca.orders[0].status = 'ready';
+      ca.settings.before = (path) =>
+        path.startsWith('/finalize/')
+          ? new Response(null, { status: 502 })
+          : undefined;
+      await certificate.step();
+      assertEquals(certificate.status().error, 'server');
+      assertEquals(await askPort80(), 404);
+    });
+  },
+);
+
+offlineTest(
+  'the answer goes when its order is given up or refused',
+  async () => {
+    await withCertificate(async (all) => {
+      const { certificate, request, ca, clock, askPort80 } = all;
+      certificate.put(request);
+      checkLater(ca, request.name);
+      await certificate.step();
+      const newer = { ...request, key: await createPrivateKeyPem() };
+      certificate.put(newer);
+      assertEquals(await askPort80(), 404);
+      clock.now += 120_000;
+      clock.now = (await certificate.step())!;
+      assertEquals(await askPort80(), 200);
+      ca.settings.before = undefined;
+      ca.orders[1].status = 'invalid';
+      await certificate.step();
+      assertEquals(certificate.status().state, 'failed');
+      assertEquals(await askPort80(), 404);
+    });
+  },
+);
+
+offlineTest(
+  'the answer goes at the latest when the question expires',
+  async () => {
+    await withCertificate(async (all) => {
+      const { certificate, request, ca, clock, askPort80 } = all;
+      certificate.put(request);
+      const expires = clock.now + DAY;
+      checkLater(ca, request.name, new Date(expires).toISOString());
+      await certificate.step();
+      clock.now = expires - 1;
+      assertEquals(await askPort80(), 200);
+      clock.now = expires;
+      assertEquals(await askPort80(), 404);
+    });
+  },
+);
+
+offlineTest(
+  'a question without an end is not answered for ever, however often it is seen',
+  async () => {
+    await withCertificate(async (all) => {
+      const { certificate, request, ca, clock, askPort80 } = all;
+      certificate.put(request);
+      checkLater(ca, request.name);
+      const first = clock.now;
+      clock.now = (await certificate.step())!;
+      clock.now = first + 6 * DAY;
+      await certificate.step();
+      assertEquals(await askPort80(), 200);
+      clock.now = first + 7 * DAY + 60_000;
+      assertEquals(await askPort80(), 404);
+    });
+  },
+);
 
 offlineTest('a chain that does not fit is not served', async () => {
   await withCertificate(async (all) => {

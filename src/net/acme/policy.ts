@@ -26,6 +26,16 @@ export function retryAt(
 export const failureDelay = (failures: number) =>
   [MINUTE, 10 * MINUTE, 100 * MINUTE][failures - 1] ?? DAY;
 
+/**
+ * How long to answer the authority's question. `expires` is when it stops asking, if it says so. A time
+ * that is already over comes from a clock that is wrong, because the authority still asks.
+ */
+export function answerUntil(expires: unknown, now: number): number {
+  const at = typeof expires === 'string' ? Date.parse(expires) : NaN;
+  const most = now + LONGEST_WAIT;
+  return at > now ? Math.min(at, most) : most;
+}
+
 // Trying again soon cannot help: somebody has to change something first.
 const lasting = new Set([
   'badCSR',

@@ -1,5 +1,6 @@
 import { assertEquals } from '@std/assert';
 import {
+  answerUntil,
   failureDelay,
   LONGEST_WAIT,
   pauseAfter,
@@ -72,4 +73,12 @@ Deno.test('pauseAfter follows the authority and does not repeat what cannot work
 Deno.test('renewAt leaves a third of the time, or half of a short one', () => {
   assertEquals(renewAt(NOW, NOW + 90 * DAY), NOW + 60 * DAY);
   assertEquals(renewAt(NOW, NOW + 6 * DAY), NOW + 3 * DAY);
+});
+
+Deno.test('answerUntil ends with the question, and after a week at most', () => {
+  const at = (time: number) => new Date(time).toISOString();
+  assertEquals(answerUntil(at(NOW + DAY), NOW), NOW + DAY);
+  for (const other of [at(NOW + 30 * DAY), at(NOW - 1), 'x', undefined, 5]) {
+    assertEquals(answerUntil(other, NOW), NOW + LONGEST_WAIT);
+  }
 });

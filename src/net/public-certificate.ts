@@ -1,7 +1,7 @@
 // The Facade's certificate for apps: what Home asked for, what is served, and when to renew.
 // See section 8.6 of the Home-Facade API.
 import { chainPin, lifetime } from './acme/chain.ts';
-import { obtainChain, OrderEnded } from './acme/order.ts';
+import { obtainChain, OrderEnded, type OrderOptions } from './acme/order.ts';
 import { pauseAfter, renewAt } from './acme/policy.ts';
 import { AcmeProblem, AcmeWire, createSigner } from './acme/wire.ts';
 import {
@@ -9,7 +9,7 @@ import {
   type Credential,
   readPrivateKey,
 } from './certificate.ts';
-import type { Challenges } from './challenge-server.ts';
+import type { Answer, Challenges } from './challenge-server.ts';
 import type { PutTlsRequest, TlsMode, TlsStatus } from './link-calls.ts';
 import { LinkError } from './link-error.ts';
 
@@ -25,8 +25,8 @@ export type CertificateState = {
   /** The last good certificate. It is served until a new one is valid. */
   served: (PutTlsRequest & { chain: string }) | null;
   accounts: Partial<Record<TlsMode, { key: string; url: string | null }>>;
-  /** An order for `wanted` that is not finished. */
-  order: string | null;
+  /** An order for `wanted` that is not finished, and the answer to the authority's question about it. */
+  order: { url: string; answer: Answer | null } | null;
   failures: number;
   error: string | null;
   /** No attempt for `wanted` before this time. */
@@ -111,6 +111,21 @@ export function afterFailure(
   };
 }
 
+/** The same answer again keeps its end, so that asking often does not keep it for ever. */
+export function withAnswer(
+  order: CertificateState['order'],
+  answer: Answer | null | undefined,
+): CertificateState['order'] {
+  if (!order || answer === undefined) return order;
+  const known = order.answer;
+  return answer && known?.authorization === answer.authorization
+    ? {
+      ...order,
+      answer: { ...answer, until: Math.min(known.until, answer.until) },
+    }
+    : { ...order, answer };
+}
+
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -156,6 +171,16 @@ export class PublicCertificate {
     this.#sleep = options.sleep ?? sleep;
   }
 
+  /** Port 80 follows the state: an answer is given exactly as long as its order is kept. */
+  #write(state: CertificateState): void {
+    this.#options.store.write(state);
+    this.#answer(state);
+  }
+
+  #answer({ wanted, order }: CertificateState): void {
+    this.#options.challenges.show(wanted?.name ?? '', order?.answer ?? null);
+  }
+
   /** `PUT tls`. The same request again changes nothing, so it cannot shorten a wait. */
   put(request: PutTlsRequest): void {
     if (!readPrivateKey(request.key)) throw new LinkError('bad_request');
@@ -163,7 +188,7 @@ export class PublicCertificate {
     const state = store.read();
     if (sameRequest(state.wanted, request)) return;
     const { name, key, mode } = request;
-    store.write({
+    this.#write({
       ...state,
       wanted: { name, key, mode },
       order: null,
@@ -205,6 +230,7 @@ export class PublicCertificate {
   async #runStep(): Promise<number | null> {
     const { store } = this.#options;
     this.#handOver();
+    this.#answer(store.read());
     const { wanted } = store.read();
     const due = nextAttempt(store.read());
     if (!wanted || due === null || due > this.#now()) return due;
@@ -215,7 +241,7 @@ export class PublicCertificate {
     try {
       const chain = await this.#attempt(wanted, signal);
       signal.throwIfAborted();
-      store.write({
+      this.#write({
         ...store.read(),
         served: { ...wanted, chain },
         order: null,
@@ -230,7 +256,7 @@ export class PublicCertificate {
           ? error
           : new AcmeProblem('internal');
         if (problem !== error) this.#options.report?.(error);
-        store.write(afterFailure(store.read(), problem, this.#now()));
+        this.#write(afterFailure(store.read(), problem, this.#now()));
       }
       return nextAttempt(store.read());
     }
@@ -239,19 +265,21 @@ export class PublicCertificate {
   }
 
   async #attempt(wanted: PutTlsRequest, signal: AbortSignal): Promise<string> {
-    const { store, challenges, directories = DIRECTORIES, roots } =
-      this.#options;
+    const { store, directories = DIRECTORIES, roots } = this.#options;
     const { mode, name, key } = wanted;
     const account = store.read().accounts[mode] ??
       { key: await createPrivateKeyPem(), url: null };
-    const save = (change: { account?: string; order?: string }) => {
+    const save: OrderOptions['save'] = (change) => {
       signal.throwIfAborted();
       const state = store.read();
+      if (change.answer === null && !state.order?.answer) return;
       const url = change.account ?? state.accounts[mode]?.url ?? null;
-      store.write({
+      this.#write({
         ...state,
         accounts: { ...state.accounts, [mode]: { key: account.key, url } },
-        order: change.order ?? state.order,
+        order: change.order === undefined
+          ? withAnswer(state.order, change.answer)
+          : { url: change.order, answer: null },
       });
     };
     save({}); // The account key is on disk before the authority hears of it.
@@ -263,9 +291,8 @@ export class PublicCertificate {
         name,
         key,
         account: account.url,
-        order: store.read().order,
+        order: store.read().order?.url ?? null,
         save,
-        show: (token, text) => challenges.show(name, token, text),
         now: this.#now,
         sleep: this.#sleep,
         signal,
@@ -299,5 +326,7 @@ export class PublicCertificate {
   async close(): Promise<void> {
     this.#closed.abort();
     await this.#loop;
+    await this.#step?.catch(() => {}); // Its caller hears of it.
+    this.#options.challenges.show('', null);
   }
 }

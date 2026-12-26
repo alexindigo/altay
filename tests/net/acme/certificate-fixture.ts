@@ -63,7 +63,7 @@ export async function withCertificate(
   now = Date.UTC(2026, 5, 1),
 ): Promise<void> {
   const clock = { now, waits: [] as number[] };
-  const challenges = new Challenges();
+  const challenges = new Challenges(() => clock.now);
   const port80 = startChallengeServer({
     hostname: '127.0.0.1',
     port: 0,

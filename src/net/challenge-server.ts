@@ -1,28 +1,35 @@
 // Port 80 of the Facade. It answers the question of the certificate authority and nothing else.
 const PREFIX = '/.well-known/acme-challenge/';
 
-export class Challenges {
-  readonly #open = new Map<string, { host: string; authorization: string }>();
+export type Answer = {
+  token: string;
+  authorization: string;
+  /** It is not given from this time on. */
+  until: number;
+};
 
-  /** Answers for this token until the returned function is called. */
-  show(host: string, token: string, authorization: string): () => void {
-    const path = PREFIX + token;
-    const entry = { host, authorization };
-    this.#open.set(path, entry);
-    return () => {
-      if (this.#open.get(path) === entry) this.#open.delete(path);
-    };
+export class Challenges {
+  #open: (Answer & { host: string }) | null = null;
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  /** There is one name with one question at a time. `null` gives no answer any more. */
+  show(host: string, answer: Answer | null): void {
+    this.#open = answer && { ...answer, host };
   }
 
   answer(request: Request): Response {
     const headers = { 'cache-control': 'no-store' };
     const { host, pathname, search } = new URL(request.url);
-    const entry = this.#open.get(pathname);
+    const open = this.#open;
     // `URL` leaves out port 80.
-    if (request.method !== 'GET' || search || entry?.host !== host) {
+    if (
+      !open || this.now() >= open.until || request.method !== 'GET' ||
+      host !== open.host || pathname !== PREFIX + open.token || search
+    ) {
       return new Response(null, { status: 404, headers });
     }
-    return new Response(entry.authorization, {
+    return new Response(open.authorization, {
       headers: { ...headers, 'content-type': 'application/octet-stream' },
     });
   }

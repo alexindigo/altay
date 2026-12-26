@@ -1,6 +1,7 @@
 // One certificate, from the account to the chain (RFC 8555, section 7).
 import { checkChain, createRequest } from './chain.ts';
-import { retryAt } from './policy.ts';
+import type { Answer } from '../challenge-server.ts';
+import { answerUntil, retryAt } from './policy.ts';
 import {
   AcmeProblem,
   type AcmeWire,
@@ -19,6 +20,8 @@ const SHORTEST_WAIT = 1000;
 /** A longer wait is not spent inside an attempt. */
 const LONGEST_INLINE_WAIT = 60_000;
 const ATTEMPT_MS = 10 * 60_000;
+/** States of an order after which the authority has no question any more. */
+const ANSWERED = new Set<unknown>(['ready', 'processing', 'valid']);
 
 export type OrderOptions = {
   wire: AcmeWire;
@@ -29,10 +32,13 @@ export type OrderOptions = {
   /** Addresses that an earlier attempt has stored. */
   account: string | null;
   order: string | null;
-  /** Called, and on disk, before the address is used. */
-  save(change: { account?: string; order?: string }): void;
-  /** Answers the authority's question on port 80 until the returned function is called. */
-  show(token: string, authorization: string): () => void;
+  /**
+   * Called, and on disk, before it is used. `answer` is given on port 80 from then on. It belongs to the
+   * order and not to this attempt: the authority may look at it long after the attempt.
+   */
+  save(
+    change: { account?: string; order?: string; answer?: Answer | null },
+  ): void;
   now(): number;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   signal: AbortSignal;
@@ -50,8 +56,8 @@ export async function obtainChain(options: OrderOptions): Promise<string> {
     wire.post(url, signer, account, payload, signal);
   const order = options.order ?? await createOrder(options, post);
   const end = options.now() + ATTEMPT_MS;
-  let hide: (() => void) | undefined;
   let asked = false;
+  const done = () => options.save({ answer: null });
 
   const pause = async (...replies: Reply[]) => {
     const now = options.now();
@@ -70,57 +76,58 @@ export async function obtainChain(options: OrderOptions): Promise<string> {
     await options.sleep(until - now, signal);
   };
 
-  try {
-    for (;;) {
-      const reply = await readOrder(() => post(order));
-      const state = json(reply);
-      requireName(state.identifiers, name);
-      switch (state.status) {
-        case 'pending': {
-          const answer = await post(onlyAuthorization(wire, state));
-          const authorization = json(answer);
-          requireName([authorization.identifier], name);
-          if (authorization.status === 'pending') {
-            const challenge = httpChallenge(authorization);
-            hide ??= options.show(
-              challenge.token,
-              `${challenge.token}.${signer.thumbprint}`,
-            );
-            if (!asked && challenge.status === 'pending') {
-              await post(wire.resource(challenge.url), {});
-              asked = true;
-            }
-          } else if (authorization.status !== 'valid') {
-            throw new OrderEnded(challengeProblem(authorization));
+  for (;;) {
+    const reply = await readOrder(() => post(order));
+    const state = json(reply);
+    requireName(state.identifiers, name);
+    if (ANSWERED.has(state.status)) done();
+    switch (state.status) {
+      case 'pending': {
+        const answer = await post(onlyAuthorization(wire, state));
+        const authorization = json(answer);
+        requireName([authorization.identifier], name);
+        if (authorization.status === 'pending') {
+          const challenge = httpChallenge(authorization);
+          const { token } = challenge;
+          options.save({
+            answer: {
+              token,
+              authorization: `${token}.${signer.thumbprint}`,
+              until: answerUntil(authorization.expires, options.now()),
+            },
+          });
+          if (!asked && challenge.status === 'pending') {
+            await post(wire.resource(challenge.url), {});
+            asked = true;
           }
-          await pause(reply, answer);
-          break;
-        }
-        case 'ready': {
-          const csr = base64url(await createRequest(name, options.key));
-          await pause(await post(wire.resource(state.finalize), { csr }));
-          break;
-        }
-        case 'processing':
-          await pause(reply);
-          break;
-        case 'valid': {
-          const { text } = await post(wire.resource(state.certificate));
-          try {
-            checkChain(text, name, options.key, options.now());
-          } catch {
-            throw new OrderEnded('invalidChain');
-          }
-          return text;
-        }
-        case 'invalid':
-          throw new OrderEnded(await invalidOrderProblem(wire, state, post));
-        default:
-          throw new AcmeProblem('invalidResponse');
+        } else if (authorization.status !== 'valid') {
+          throw new OrderEnded(challengeProblem(authorization));
+        } else done();
+        await pause(reply, answer);
+        break;
       }
+      case 'ready': {
+        const csr = base64url(await createRequest(name, options.key));
+        await pause(await post(wire.resource(state.finalize), { csr }));
+        break;
+      }
+      case 'processing':
+        await pause(reply);
+        break;
+      case 'valid': {
+        const { text } = await post(wire.resource(state.certificate));
+        try {
+          checkChain(text, name, options.key, options.now());
+        } catch {
+          throw new OrderEnded('invalidChain');
+        }
+        return text;
+      }
+      case 'invalid':
+        throw new OrderEnded(await invalidOrderProblem(wire, state, post));
+      default:
+        throw new AcmeProblem('invalidResponse');
     }
-  } finally {
-    hide?.();
   }
 }
 
