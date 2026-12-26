@@ -1,0 +1,493 @@
+// The main tasks from start to end, as a person does them.
+import { assert, assertEquals } from '@std/assert';
+import { PASSWORD, SETUP_CODE } from '../../../web/dev/home.ts';
+import type { Page } from './chromium.ts';
+import { type Start, withWorld } from './world.ts';
+
+/** For work on one of them: a part of its name. */
+const only = Deno.env.get('ALTAY_TASK') ?? '';
+const SECRET = 'F7KR 3HWM WJ2V RY6Q';
+
+Deno.test('tasks', async (t) => {
+  await withWorld(async ({ open }) => {
+    async function task(
+      name: string,
+      start: Partial<Start>,
+      work: (page: Page) => Promise<void>,
+    ): Promise<void> {
+      if (!name.includes(only)) return;
+      await t.step(name, async () => {
+        const page = await open({ scenario: 'everyday', hash: '#/', ...start });
+        try {
+          await work(page);
+          assertEquals(page.errors, []);
+          assertEquals(page.outside, []);
+        } finally {
+          await page.close();
+        }
+      });
+    }
+
+    await task('first setup', { scenario: 'setup' }, async (page) => {
+      await page.title('Welcome to Altay');
+      await page.fill('One-time code', 'wrong');
+      await page.click('Continue');
+      await page.sees('This is not the code from the log.');
+      assertEquals(await page.focused(), 'One-time code');
+      await page.fill('One-time code', SETUP_CODE);
+      await page.click('Continue');
+      await page.title('Your account');
+      await page.fill('Full name', 'Ada Vale');
+      await page.fill('Username', 'ada vale');
+      await page.fill('Web password', 'secret');
+      await page.click('Continue');
+      await page.sees('Use a name without spaces');
+      assertEquals(await page.focused(), 'Username');
+      await page.fill('Username', 'ada');
+      await page.click('Continue');
+      await page.title('Your first calendar');
+      await page.back();
+      await page.title('Your account');
+      assertEquals(
+        await page.evaluate(`document.querySelector('[name=username]').value`),
+        'ada',
+      );
+      await page.fill('Web password', 'secret');
+      await page.click('Continue');
+      await page.fill('Name', 'Family');
+      await page.click('Finish setup');
+      await page.title('Overview');
+      await page.sees('Ready to connect');
+      await page.sees('Ada Vale / Admin');
+    });
+
+    await task('setup starts again after a reload', {
+      scenario: 'setup',
+    }, async (page) => {
+      await page.fill('One-time code', SETUP_CODE);
+      await page.click('Continue');
+      await page.title('Your account');
+      await page.reload();
+      await page.title('Welcome to Altay');
+      assertEquals(await page.evaluate('location.hash'), '#/');
+    });
+
+    await task('sign in, sign out, and the pause', {
+      scenario: 'signed-out',
+      hash: '#/people',
+    }, async (page) => {
+      await page.click('Sign in');
+      await page.sees('Fill this in.');
+      assertEquals(await page.focused(), 'Username');
+      await page.fill('Username', 'mara');
+      await page.fill('Web password', PASSWORD);
+      await page.press('Enter');
+      await page.title('People');
+      await page.click('Account of Mara Vale');
+      await page.click('Sign out');
+      await page.title('Sign in at home');
+      await page.fill('Username', 'mara');
+      await page.fill('Web password', 'wrong');
+      for (let tries = 1; tries < 10; tries++) {
+        await page.click('Sign in');
+        await page.waitFor(
+          `document.querySelector('[role=alert]').textContent.includes('wrong') && !document.querySelector('[aria-disabled]')`,
+        );
+      }
+      await page.click('Sign in');
+      await page.sees('Sign-in is paused');
+      await page.sees('Try again at 10:47 AM.');
+    });
+
+    await task('add a person, then their device', {}, async (page) => {
+      await page.click('People');
+      await page.click('Add a person');
+      await page.title('Add a person');
+      await page.fill('Full name', 'Ada Vale');
+      await page.fill('Username', 'jun');
+      await page.click('Add a person');
+      await page.sees('Someone else has this username.');
+      assertEquals(await page.focused(), 'Username');
+      await page.fill('Username', 'ada');
+      await page.click('Add a person');
+      await page.title('Ada Vale');
+      await page.sees("Ada's calendar");
+      await page.click('Add a device');
+      await page.title('Add a device');
+      assertEquals(
+        await page.evaluate(
+          `document.querySelector('[name=person]').selectedOptions[0].text`,
+        ),
+        'Ada Vale',
+      );
+      await page.click('Set up DAVx5');
+      await page.title('Connect DAVx5');
+      await page.sees("Ada's phone");
+      await page.sees(SECRET);
+      await page.sees('https://sync.vale.example/');
+    });
+
+    await task('the device password is gone after Done, Back and reload', {
+      hash: '#/devices/add/jun',
+    }, async (page) => {
+      await page.fill('Device name (optional)', 'Blue phone');
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      await page.sees(SECRET);
+      await page.click('People');
+      await page.sees('Close this setup?');
+      await page.click('Stay here');
+      await page.sees(SECRET);
+      await page.click('Done');
+      await page.title('Devices');
+      await page.sees('Blue phone');
+      await page.back();
+      await page.title('Add a device');
+      assertEquals(await page.has(SECRET), false);
+      await page.click('Set up Mac');
+      await page.sees(SECRET);
+      await page.reload();
+      await page.title('Add a device');
+      assertEquals(await page.has(SECRET), false);
+      const kept = await page.evaluate<string>(
+        `JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state, location.href])`,
+      );
+      assert(!kept.includes('F7KR'), kept);
+    });
+
+    await task('the profile is handed over once', {
+      hash: '#/devices/add/jun',
+    }, async (page) => {
+      await page.click('Set up Mac');
+      await page.title('Connect Mac');
+      const [first, second] = await page.evaluate<number[]>(`(async () => {
+        const { href } = document.querySelector('a.primary');
+        return [(await fetch(href)).status, (await fetch(href)).status];
+      })()`);
+      assertEquals([first, second], [200, 404]);
+    });
+
+    await task('rename and remove a device while the link is down', {
+      scenario: 'down',
+      hash: '#/devices/jun-phone',
+    }, async (page) => {
+      await page.fill('Name', "Jun's old phone");
+      await page.click('Save name');
+      await page.title("Jun's old phone");
+      await page.sees('Saved.');
+      await page.click('Remove device');
+      await page.title("Remove Jun's old phone?");
+      await page.click('Remove device');
+      await page.title('Devices');
+      await page.sees("Jun's old phone / Removal pending");
+    });
+
+    await task('share a calendar, then stop', {
+      hash: '#/calendars/weekends',
+    }, async (page) => {
+      await page.choose('Family member', 'Nina Alexandrov-Winterbourne');
+      await page.click('View and change events');
+      await page.click('Share');
+      await page.sees('Nina can change it on all their devices');
+      await page.sees('Everyone in the family has access already.');
+      await page.click('Stop sharing with Jun Vale');
+      await page.sees('Jun will lose access to this calendar');
+      await page.press('Escape');
+      await page.waitFor(`!document.querySelector('dialog')`);
+      assertEquals(await page.focused(), 'Stop sharing with Jun Vale');
+      await page.click('Stop sharing with Jun Vale');
+      await page.click('Stop sharing');
+      await page.waitFor(`!document.querySelector('dialog')`);
+      assertEquals(
+        await page.evaluate(
+          `!!document.querySelector('[aria-label="Stop sharing with Jun Vale"]')`,
+        ),
+        false,
+      );
+      await page.waitFor(
+        `document.activeElement.tagName === 'H1'`,
+        'the focus on the heading',
+      );
+    });
+
+    await task('make, rename and remove a calendar', {
+      hash: '#/calendars/new',
+    }, async (page) => {
+      await page.click('Create calendar');
+      await page.sees('Fill this in.');
+      await page.fill('Name', 'Lessons');
+      await page.click('Tasks');
+      await page.click('Create calendar');
+      await page.title('Lessons');
+      await page.sees('Tasks');
+      await page.fill('Name', 'Winter lessons');
+      await page.choose('Color', 'Pine');
+      await page.click('Save changes');
+      await page.title('Winter lessons');
+      await page.click('Remove calendar');
+      await page.click('Remove calendar');
+      await page.sees('Confirm this first.');
+      await page.click('I understand this affects everyone who uses it.');
+      await page.click('Remove calendar');
+      await page.title('Calendars and address books');
+      assertEquals(await page.has('Winter lessons'), false);
+    });
+
+    await task('unsaved changes are asked about', {
+      hash: '#/calendars/weekends',
+    }, async (page) => {
+      await page.fill('Name', 'Changed');
+      await page.click('Devices');
+      await page.sees('Discard your changes?');
+      assertEquals(
+        await page.evaluate('location.hash'),
+        '#/calendars/weekends',
+      );
+      await page.click('Stay here');
+      assertEquals(
+        await page.evaluate(`document.querySelector('[name=name]').value`),
+        'Changed',
+      );
+      await page.click('Devices');
+      await page.click('Discard');
+      await page.title('Devices');
+      await page.back();
+      await page.title('Family weekends');
+    });
+
+    await task('choose a version in a conflict', {
+      scenario: 'attention',
+    }, async (page) => {
+      await page.click('Compare edits');
+      await page.title('One conflict');
+      await page.sees('Altay shows 5:00 PM because Home recorded');
+      await page.sees('The server clocks differ by 2 minutes');
+      await page.click('Restore 4:00 PM');
+      await page.sees('This conflict is settled');
+      await page.sees('Everyone gets 4:00 PM on their next sync.');
+      await page.click('View history');
+      await page.title('Event history');
+      assertEquals(
+        await page.evaluate(
+          `document.querySelector('.row strong').textContent`,
+        ),
+        '4:00 PM / Cedar Hall',
+      );
+    });
+
+    await task('restore from the history', {
+      hash: '#/history/concert',
+    }, async (page) => {
+      const name = await page.evaluate<string>(
+        `[...document.querySelectorAll('.row button')].at(-1).ariaLabel`,
+      );
+      assert(name.startsWith('Restore 3:30 PM'), name);
+      await page.click(name);
+      await page.sees('Restore 3:30 PM?');
+      await page.click('Restore');
+      await page.sees('Saved. Everyone gets 3:30 PM');
+      assertEquals(
+        await page.evaluate(`document.querySelectorAll('.row').length`),
+        4,
+      );
+    });
+
+    await task('an unreadable edit is finished', {
+      scenario: 'attention',
+      hash: '#/unreadable/edit-1',
+    }, async (page) => {
+      await page.click('Mark as checked');
+      await page.title('Conflicts and history');
+      assertEquals(await page.has('Unreadable edit'), false);
+    });
+
+    await task('more history is read on demand', {
+      scenario: 'many',
+      hash: '#/conflicts',
+    }, async (page) => {
+      const count =
+        `[...document.querySelectorAll('a')].filter((a) => a.textContent === 'History').length`;
+      assertEquals(await page.evaluate(count), 20);
+      await page.click('Show more');
+      await page.waitFor(`${count} === 40`);
+      await page.click('Show more');
+      await page.waitFor(`${count} === 45`);
+      assertEquals(await page.has('Show more'), false);
+    });
+
+    await task('pair, then remove the public server', {
+      scenario: 'local',
+      hash: '#/server',
+    }, async (page) => {
+      await page.click('Pair a public server');
+      await page.fill('Pairing code', 'short');
+      await page.click('Pair server');
+      await page.sees('This is not a whole pairing code.');
+      await page.fill('Pairing code', 'taken');
+      await page.click('Pair server');
+      await page.sees('It belongs to another Home');
+      await page.fill('Pairing code', 'unreachable');
+      await page.click('Pair server');
+      await page.sees('The public server did not answer.');
+      assertEquals(
+        await page.evaluate(`document.querySelector('[name=code]').value`),
+        'unreachable',
+      );
+      await page.fill('Pairing code', 'x'.repeat(200));
+      await page.click('Pair server');
+      await page.title('Public server');
+      await page.sees('Waiting for the certificate');
+      await page.sees('No sync yet');
+      await page.click('Remove server');
+      await page.click(
+        'I understand that changes still waiting to reach Home will be lost.',
+      );
+      await page.click('Remove public server');
+      await page.title('Overview');
+      await page.sees('Home only');
+    });
+
+    await task('remove a person and hand a calendar over', {
+      scenario: 'shared-by-member',
+      hash: '#/people/theo/remove',
+    }, async (page) => {
+      await page.sees("Theo's contacts will be removed for good.");
+      await page.choose(
+        "Theo's calendar / also used by Jun",
+        'Give to Jun Vale',
+      );
+      await page.click('I have checked the calendars and contacts of Theo.');
+      await page.click('Remove Theo');
+      await page.title('People');
+      assertEquals(await page.has('theo'), false);
+      await page.click('Calendars');
+      await page.sees("Theo's calendar");
+      assertEquals(await page.has("Theo's contacts"), false);
+    });
+
+    await task('a new web password for a member, who then changes it', {
+      hash: '#/people/nina',
+    }, async (page) => {
+      await page.sees('Nina has none and cannot sign in here.');
+      await page.fill('New web password', 'first');
+      await page.click('Set web password');
+      await page.sees('Tell Nina the new password in person.');
+      assertEquals(
+        await page.evaluate(`document.querySelector('[name=password]').value`),
+        '',
+      );
+      await page.click('Account of Mara Vale');
+      await page.click('Sign out');
+      await page.fill('Username', 'nina');
+      await page.fill('Web password', 'first');
+      await page.click('Sign in');
+      await page.title('My devices');
+      await page.click('Account of Nina Alexandrov-Winterbourne');
+      await page.click('Change password');
+      await page.title('Web password');
+      await page.fill('Current web password', 'first');
+      await page.fill('New web password', 'second');
+      await page.fill('Repeat web password', 'other');
+      await page.click('Change password');
+      await page.sees('The two new passwords are not the same.');
+      await page.fill('Repeat web password', 'second');
+      await page.fill('Current web password', 'wrong');
+      await page.click('Change password');
+      await page.sees('This is not your present password.');
+      await page.fill('Current web password', 'first');
+      await page.click('Change password');
+      await page.sees('Your web password was changed.');
+    });
+
+    await task('review after a restore', {
+      scenario: 'restored',
+    }, async (page) => {
+      await page.click('Start review');
+      await page.sees('Home was restored from May 18, 2026');
+      await page.click('Allow changes in Family weekends for Jun Vale');
+      await page.sees('Give Jun Vale access again?');
+      await page.click('Allow changes');
+      await page.sees('Now: can change');
+      await page.click("Remove Theo's old iPad");
+      await page.click('Remove device');
+      await page.title('Devices');
+      await page.back();
+      await page.back();
+      await page.title('Check devices and access');
+      await page.click('Finish review');
+      await page.sees('Confirm this first.');
+      await page.click('I checked all devices and their access.');
+      await page.click('Finish review');
+      await page.title('Overview');
+      await page.sees('Nothing needs attention');
+    });
+
+    await task('go on without a lost calendar', {
+      scenario: 'unrecoverable',
+      hash: '#/recovery',
+    }, async (page) => {
+      await page.click('I accept the loss of this calendar.');
+      await page.click('Continue without calendar');
+      await page.title('Check devices and access');
+    });
+
+    await task('sign another browser out', {
+      hash: '#/settings/browsers',
+    }, async (page) => {
+      await page.click('Sign out of Firefox on Linux');
+      await page.sees('Firefox on Linux was signed out.');
+      await page.click('Sign out of Safari on Mac');
+      await page.title('Sign in at home');
+    });
+
+    await task('a member never asks for more than their own', {
+      as: 'jun',
+      hash: '#/people/theo',
+    }, async (page) => {
+      await page.title('My devices');
+      const asked = await page.evaluate<string[]>(
+        `performance.getEntriesByType('resource').map(({ name }) => new URL(name).pathname).filter((path) => path.startsWith('/api/'))`,
+      );
+      assert(
+        asked.every((path) => /^\/api\/v1\/(session|my\/)/.test(path)),
+        asked.join(),
+      );
+      await page.click('Calendars');
+      await page.title('My calendars');
+      assertEquals(await page.has('Mara'), false);
+      assertEquals(await page.has('Theo'), false);
+    });
+
+    await task('text of others is only text', {
+      scenario: 'odd',
+      hash: '#/conflicts/odd',
+    }, async (page) => {
+      await page.sees('<img src=x');
+      assertEquals(
+        await page.evaluate(`document.querySelectorAll('img').length`),
+        0,
+      );
+      assertEquals(
+        await page.evaluate('document.title'),
+        'One conflict / Altay',
+      );
+    });
+
+    await task('the theme is remembered as it was chosen', {}, async (page) => {
+      const dark = `document.documentElement.classList.contains('dark')`;
+      assertEquals(await page.evaluate(dark), false);
+      await page.click('Account of Mara Vale');
+      await page.choose('Appearance', 'Dark');
+      assertEquals(await page.evaluate(dark), true);
+      await page.reload();
+      assertEquals(await page.evaluate(dark), true);
+      await page.click('Account of Mara Vale');
+      await page.choose('Appearance', 'As the system');
+      assertEquals(
+        await page.evaluate(`localStorage.getItem('altay-theme')`),
+        'system',
+      );
+      assertEquals(await page.evaluate(dark), false);
+    });
+  });
+});
