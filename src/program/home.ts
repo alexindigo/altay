@@ -5,11 +5,16 @@ import { createApi } from '#altay/admin/app.ts';
 import { content } from '#altay/content/content.ts';
 import { createDav } from '#altay/dav/app.ts';
 import { startCleanUp } from '#altay/link/clean-up.ts';
+import { revokeCertificate } from '#altay/net/acme/revoke.ts';
+import { DIRECTORIES } from '#altay/net/public-certificate.ts';
 import { startPublicServer } from '#altay/net/public-server.ts';
+import { replaceKey } from '#altay/store/admin/collections.ts';
 import { StoredHomeCertificate } from '#altay/store/link/keep.ts';
 import { StoreVault } from '#altay/store/vault.ts';
+import type { Authority } from './authority.ts';
 import { CertificateAtHome } from './certificate-at-home.ts';
 import { CertificateFiles } from './certificate-files.ts';
+import { KeyChange } from './key-change.ts';
 import { LinkAtHome } from './link-at-home.ts';
 import { kindOf, type Log } from './log.ts';
 import { startPlainServer } from './plain-server.ts';
@@ -33,6 +38,7 @@ export type Running = AsyncDisposable & {
 export async function startHome(
   settings: Settings,
   log: Log,
+  { directories = DIRECTORIES, roots }: Authority = {},
 ): Promise<Running> {
   await using parts = new AsyncDisposableStack();
   const store = openStore(settings, parts);
@@ -45,13 +51,32 @@ export async function startHome(
     mayCreate: true,
   });
   const { name, https, http } = settings;
+  const stored = new StoredHomeCertificate(store);
+  const keys = parts.use(
+    new KeyChange({
+      stored,
+      replaceKey: (id) => replaceKey(store, id),
+      revoke: ({ cert, key }, signal) =>
+        revokeCertificate({
+          directory: directories.production,
+          roots,
+          chain: cert,
+          key,
+          signal,
+        }),
+      log,
+    }),
+  );
   const certificate = new CertificateAtHome({
-    stored: new StoredHomeCertificate(store),
+    stored,
     files,
     name,
+    onReplaced: () => keys.wake(),
   });
   if (certificate.credential === null) log.warning('no-certificate');
-  const link = parts.use(new LinkAtHome(store, certificate, log));
+  const link = parts.use(
+    new LinkAtHome(store, certificate, log, () => keys.wake()),
+  );
   const cleanUp = parts.adopt(
     startCleanUp(store, {
       report: (error) => log.error('clean-up-failed', kindOf(error)),
@@ -95,6 +120,7 @@ export async function startHome(
     }),
   );
   const ports = { https: apps.port, http: plain.port };
+  keys.start();
   await link.start();
   // Whoever can read the log owns this machine, and may make the first admin.
   if (home.setupCode !== null) log.always('setup', { code: home.setupCode });

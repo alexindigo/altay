@@ -336,8 +336,8 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
       return serverOf(home);
     }),
   ),
-  'DELETE /server': admin(nothing, async ({ home }) => {
-    await unpairServer(home.server);
+  'DELETE /server': admin(shapes.removeServer, async ({ home, body }) => {
+    await unpairServer(home.server, body);
     return serverOf(home);
   }),
 

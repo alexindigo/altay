@@ -47,12 +47,23 @@ class World implements AsyncDisposable {
     delete this.folder.environment.ALTAY_HTTPS_KEY;
   }
 
+  async #serve(environment: Record<string, string>): Promise<Program> {
+    this.#ca ??= await startAuthority(() => this.#facade!.ports.http);
+    const { directory, roots: [root] } = this.#ca;
+    await Deno.writeTextFile(this.#root, root);
+    return await Program.serve(environment, directory, this.#root);
+  }
+
+  get revoked(): number {
+    return this.#ca!.revoked.length;
+  }
+
   get home(): Program {
     return this.#home!;
   }
 
   async startHome(): Promise<void> {
-    this.#home = await Program.home(this.folder.environment);
+    this.#home = await this.#serve(this.folder.environment);
   }
 
   async stopHome(): Promise<void> {
@@ -61,15 +72,7 @@ class World implements AsyncDisposable {
   }
 
   async startFacade(): Promise<void> {
-    this.#ca ??= await startAuthority(() => this.#facade!.ports.http);
-    const [root] = this.#ca.roots;
-    await Deno.writeTextFile(this.#root, root);
-    const { directory } = this.#ca;
-    this.#facade = await Program.facade(
-      this.#facadeSettings,
-      directory,
-      this.#root,
-    );
+    this.#facade = await this.#serve(this.#facadeSettings);
     this.cable.target = this.#facade.ports.link;
   }
 
@@ -318,7 +321,19 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
     await step(
       'the public server is unpaired, and a new one paired',
       async () => {
-        await api.call('DELETE /server');
+        await open('#/server/remove');
+        await page.title('Remove the public server?');
+        await page.click('Somebody may have had access to it.');
+        await page.click(
+          'I understand that changes still waiting to reach Home will be lost.',
+        );
+        await page.click('Remove public server');
+        await page.title('Devices');
+        await page.sees('Now remove each device and add it again.');
+        await until(
+          () => Promise.resolve(world.revoked === 1),
+          'the end of the certificate',
+        );
         await world.stopFacade();
         await world.atFacade('unpair', '--yes');
         await world.startFacade();

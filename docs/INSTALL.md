@@ -239,6 +239,24 @@ had not received are gone. Altay never removes the data of a Home this way. If
 it cannot read what is there, it keeps it as `before-unpair-<time>.sqlite` and
 says so.
 
+A new Facade always gets a new key for HTTPS. Phones at home use the old
+certificate until the new one is there. Then Home has the old one revoked.
+
+### If somebody may have had access to the Facade
+
+1. Turn that server off. While the public name points at it, it could get a new
+   certificate.
+2. In the pages of Home, remove the public server and choose **Somebody may have
+   had access to it**. Home then has the certificate revoked at once and gives
+   every calendar and address book a new key. If something of that fails, Home
+   tries again until it has worked, also after a restart. Phones at home may not
+   connect until there is a new certificate.
+3. Pair a new Facade on a clean server.
+4. Remove each device and add it again: the running server could see their
+   passwords. Home cannot do this for you.
+
+What was on the old server by then stays readable for whoever took it.
+
 ## 7. Where things are
 
 | # | What                                                            | Docker                                       | Service                               |

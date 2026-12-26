@@ -2,7 +2,7 @@
 // the admin changes what is deleted.
 import { clean } from '#altay/store/clean.ts';
 import type { Store } from '#altay/store/store.ts';
-import { Bell, realTiming, ringOrTime, type Timing } from './timing.ts';
+import { Alarm, realTiming, type Timing } from './timing.ts';
 
 const FIRST_MS = 10 * 60_000;
 const EVERY_MS = 6 * 60 * 60_000;
@@ -24,30 +24,22 @@ export function startCleanUp(
   { timing = realTiming, report = () => {} }: CleanUpOptions = {},
 ): CleanUp {
   const stop = new AbortController();
-  const bell = new Bell();
-  /** Also asked for while a clean-up runs, which may have read the settings already. */
-  let asked = false;
-  const pause = async (ms: number) => {
-    if (!asked) await ringOrTime(bell, ms, timing, stop.signal);
-    asked = false;
-  };
+  // Also rung while a clean-up runs, which may have read the settings already.
+  const alarm = new Alarm();
   const run = async () => {
-    await pause(FIRST_MS);
+    await alarm.wait(FIRST_MS, timing, stop.signal);
     while (!stop.signal.aborted) {
       try {
         await clean(store);
       } catch (error) {
         report(error);
       }
-      await pause(EVERY_MS);
+      await alarm.wait(EVERY_MS, timing, stop.signal);
     }
   };
   const running = run();
   return {
-    now: () => {
-      asked = true;
-      bell.ring();
-    },
+    now: () => alarm.ring(),
     close: async () => {
       stop.abort();
       await running;

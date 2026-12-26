@@ -518,7 +518,9 @@ Deno.test('pairing: every way it can fail has its own answer', async () => {
     pin,
     secret,
   });
-  await browser.refused('DELETE /server', 'not_paired');
+  await browser.refused('DELETE /server', 'not_paired', {
+    body: { exposed: false },
+  });
   await browser.refused('POST /server', 'bad_pairing_code', {
     body: { code: code.slice(0, -8) },
   });
@@ -542,7 +544,14 @@ Deno.test('pairing: every way it can fail has its own answer', async () => {
   assertEquals(paired.link.state, 'up');
   assertEquals(web.server.paired.map((one) => one.secret), [secret]);
   await browser.refused('POST /server', 'already_paired', { body: { code } });
-  assertEquals((await browser.call('DELETE /server')).link, { state: 'none' });
+  await browser.refused('DELETE /server', 'bad_request');
+  for (const exposed of [true, false]) {
+    const body = { exposed };
+    const { link } = await browser.call('DELETE /server', { body });
+    assertEquals(link, { state: 'none' });
+    if (exposed) await browser.call('POST /server', { body: { code } });
+  }
+  assertEquals(web.server.exposed, [true, false]);
 });
 
 Deno.test('the overview: what needs the admin, the most urgent first', async () => {

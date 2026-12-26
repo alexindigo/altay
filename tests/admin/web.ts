@@ -28,6 +28,8 @@ export class FakeServer implements PublicServer {
   status: LinkStatus | null = null;
   state: Certificate;
   readonly paired: PairingCode[] = [];
+  /** What was said at each unpairing. */
+  readonly exposed: boolean[] = [];
   problem: Error | null = null;
 
   constructor(private readonly node: TestNode) {
@@ -50,7 +52,8 @@ export class FakeServer implements PublicServer {
     this.status = linkUp(this.node.clock.time);
   }
 
-  async unpair(): Promise<void> {
+  async unpair(isExposed: boolean): Promise<void> {
+    this.exposed.push(isExposed);
     this.status = null;
     await this.node.sql('DELETE FROM log');
     await this.node.sql('UPDATE node SET paired = 0');

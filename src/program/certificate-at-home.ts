@@ -2,18 +2,16 @@
 // same (Home-Facade API, 8.6). Certificate files of the operator come first.
 import type { Certificate } from '#altay/admin/types.ts';
 import type { HomeLink } from '#altay/link/home.ts';
-import { lifetime } from '#altay/net/acme/chain.ts';
+import { checkChain, lifetime } from '#altay/net/acme/chain.ts';
 import {
   createPrivateKeyPem,
   type Credential,
 } from '#altay/net/certificate.ts';
 import { homeCredential } from '#altay/net/home-certificate.ts';
 import type { PutTlsRequest, TlsStatus } from '#altay/net/link-calls.ts';
-import type {
-  HomeCertificate,
-  StoredHomeCertificate,
-} from '#altay/store/link/keep.ts';
+import type { StoredHomeCertificate } from '#altay/store/link/keep.ts';
 import { type CertificateFiles, validUntil } from './certificate-files.ts';
+import { withChain } from './key-change.ts';
 
 /** When to ask again. While the Facade is getting one, somebody may be waiting for it. */
 const PAUSES: Record<TlsStatus['state'], number> = {
@@ -24,10 +22,12 @@ const PAUSES: Record<TlsStatus['state'], number> = {
 };
 
 export type CertificateAtHomeOptions = {
-  stored: Pick<StoredHomeCertificate, 'read' | 'write'>;
+  stored: Pick<StoredHomeCertificate, 'read' | 'change'>;
   files: CertificateFiles | null;
   /** The public name. Without one there is nothing to ask for. */
   name: string;
+  /** Told when another one has taken the place of the one of an earlier Facade. */
+  onReplaced?: () => void;
   now?: () => number;
 };
 
@@ -85,7 +85,7 @@ export class CertificateAtHome {
     await link.call('putTls', wanted);
     const status = await link.call('getTls', {});
     this.#status = status;
-    this.#take(status);
+    this.#take(status, wanted);
     return PAUSES[status.state];
   }
 
@@ -94,27 +94,47 @@ export class CertificateAtHome {
     this.#status = null;
   }
 
+  /** What a new Facade is asked for. Its key was never used before. */
+  async newRequest(): Promise<PutTlsRequest> {
+    return {
+      name: this.#options.name,
+      key: await createPrivateKeyPem(),
+      mode: 'production',
+    };
+  }
+
   async #wanted(): Promise<PutTlsRequest> {
     const { stored, name } = this.#options;
     const { wanted } = stored.read();
     if (wanted?.name === name) return wanted;
-    const key = wanted?.key ?? await createPrivateKeyPem();
-    const made: PutTlsRequest = { name, key, mode: 'production' };
+    const made = wanted === null
+      ? await this.newRequest()
+      : { ...wanted, name };
     // The key is on disk before the Facade has it.
-    stored.write({ ...stored.read(), wanted: made });
+    stored.change((state) => ({ ...state, wanted: made }));
     return made;
   }
 
-  #take(status: TlsStatus): void {
-    const { stored, files } = this.#options;
-    const state = stored.read();
-    const found = homeCredential(status, keysOf(state));
-    if (found === null || found.cert === state.served?.cert) return;
-    stored.write({ ...state, served: found });
+  #take(status: TlsStatus, wanted: PutTlsRequest): void {
+    const { stored, files, onReplaced } = this.#options;
+    const { served } = stored.read();
+    const found = homeCredential(status, [wanted.key]);
+    if (found === null || found.cert === served?.cert) return;
+    const isReplaced = served !== null && served.key !== found.key;
+    // The one before ends then, so phones must be able to use this one.
+    if (isReplaced && !isUsable(found, wanted.name, this.#now())) return;
+    // Nothing is revoked before this is served.
     if (files === null) this.#serve(found);
+    stored.change((state) => withChain(state, found));
+    if (isReplaced) onReplaced?.();
   }
 }
 
-function keysOf({ wanted, served }: HomeCertificate): string[] {
-  return [wanted, served].flatMap((one) => one === null ? [] : [one.key]);
+function isUsable(found: Credential, name: string, now: number): boolean {
+  try {
+    checkChain(found.cert, name, found.key, now);
+    return true;
+  } catch {
+    return false;
+  }
 }

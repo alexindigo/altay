@@ -1,7 +1,9 @@
 // Home and Facade as two whole programs: everything that a person does and sees, over real connections.
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { backUp, restore } from '#altay/program/backup.ts';
+import { databaseIn } from '#altay/program/data-folder.ts';
 import { forgetHome } from '#altay/program/unpair.ts';
+import { openReader, rows } from '#altay/store/database.ts';
 import {
   addDevice,
   browserAt,
@@ -10,10 +12,11 @@ import {
   pair,
   PASSWORD,
   setUp,
+  shownBy,
   until,
 } from './household.ts';
 import { Phone } from './phones.ts';
-import { event } from './setup.ts';
+import { event, type Home } from './setup.ts';
 
 const kinds = (lines: string[]) => lines.map((line) => line.split(' ')[1]);
 
@@ -93,7 +96,7 @@ Deno.test('the end of a pairing, and a new one', async () => {
     const phone = new Phone(login, await calendarOf(near, login));
     await phone.save(near, 'a.ics', event('a', 'Stays'));
 
-    await browser.call('DELETE /server');
+    await browser.call('DELETE /server', { body: { exposed: false } });
     const { link, certificate } = await browser.call('GET /server');
     // The certificate works until it ends, so the phones at home do not notice.
     assertEquals([link.state, certificate.state], ['none', 'ready']);
@@ -169,4 +172,165 @@ Deno.test('a Facade without a Home tells strangers nothing', async () => {
   }
   // This machine may ask whether it works.
   assertEquals((await (await fetch(`${at}/health`)).text()).trim(), 'ok');
+});
+
+/** Every key of the calendars and address books of Home, the oldest first. */
+function collectionKeys(data: string): Record<string, string[]> {
+  const db = openReader(databaseIn(data));
+  try {
+    const all = rows<{ collection: string; key: string }>(
+      db,
+      'SELECT collection, key FROM seal_roots ORDER BY collection, ord',
+    );
+    const keys: Record<string, string[]> = {};
+    for (const { collection, key } of all) (keys[collection] ??= []).push(key);
+    return keys;
+  } finally {
+    db.close();
+  }
+}
+
+Deno.test('a new public server gets a new key, and the old certificate ends when nobody needs it', async () => {
+  await using house = new Household();
+  const { home: folder } = house;
+  await house.startFacade();
+  const { ca } = house;
+  const checked = Promise.withResolvers<void>();
+  let oldKey: string | null, oldChain: string;
+  await folder.run(async (home) => {
+    const browser = await setUp(home);
+    await pair(browser, house.pairingCode());
+    oldKey = house.facadeKey();
+    oldChain = await shownBy(home.ports.https);
+    assertEquals(await shownBy(house.facadePorts.https), oldChain);
+    const before = collectionKeys(folder.data);
+    await browser.call('DELETE /server', { body: { exposed: false } });
+    assertEquals(house.facadeKey(), oldKey);
+    assertEquals(await shownBy(home.ports.https), oldChain);
+    assertEquals(collectionKeys(folder.data), before);
+
+    await house.stopFacade();
+    forgetHome(house.facadeData);
+    await house.startFacade();
+    // The authority takes its time.
+    ca.settings.before = async (path) => {
+      if (path.startsWith('/challenge')) await checked.promise;
+      return undefined;
+    };
+    await browser.call('POST /server', { body: { code: house.pairingCode() } });
+    await until(
+      () => Promise.resolve(house.facadeKey() !== null),
+      'the key at the Facade',
+    );
+    assert(house.facadeKey() !== oldKey);
+    // Until then the phones at home have only the old one.
+    await until(
+      () => Promise.resolve(ca.log.some((one) => one.includes('/challenge'))),
+      'the question of the authority',
+    );
+    assertEquals(await shownBy(home.ports.https), oldChain);
+    assertEquals(ca.revoked, []);
+  });
+
+  // Home stops in the middle of the change.
+  await folder.run(async (home) => {
+    const shownAtRevocation: string[] = [];
+    ca.settings.before = async (path) => {
+      if (path !== '/revoke') return undefined;
+      shownAtRevocation.push(await shownBy(home.ports.https));
+      return undefined;
+    };
+    assertEquals(await shownBy(home.ports.https), oldChain);
+    checked.resolve();
+    await until(
+      () => Promise.resolve(ca.revoked.length > 0),
+      'the end of the old certificate',
+    );
+    const now = await shownBy(home.ports.https);
+    assertEquals(now, await shownBy(house.facadePorts.https));
+    assertEquals(shownAtRevocation, [now]);
+    assertEquals(ca.revoked, [{ certificate: oldChain, reason: 1 }]);
+  });
+  // It is done once.
+  await folder.run(async (home) => {
+    await pairedAgain(home);
+    assertEquals(ca.revoked.length, 1);
+  });
+});
+
+async function pairedAgain(home: Home): Promise<void> {
+  const browser = browserAt(home);
+  await browser.signIn('anna', PASSWORD);
+  await until(async () => {
+    const { link } = await browser.call('GET /server');
+    return link.state === 'up' && link.inSync;
+  }, 'the link');
+}
+
+Deno.test('after a break-in everything that the server had is replaced at once', async () => {
+  await using house = new Household();
+  const { home: folder } = house;
+  await house.startFacade();
+  const { ca } = house;
+  let oldChain: string;
+  let before: Record<string, string[]>;
+  const replaced = () =>
+    Object.entries(collectionKeys(folder.data)).every(([id, keys]) =>
+      keys.length === before[id].length + 1
+    );
+  const log = await folder.run(async (home) => {
+    const browser = await setUp(home);
+    await pair(browser, house.pairingCode());
+    await addDevice(browser);
+    oldChain = await shownBy(home.ports.https);
+    before = collectionKeys(folder.data);
+    assertEquals(Object.keys(before).length, 2);
+    ca.settings.before = (path) =>
+      path === '/revoke' ? ca.problem('serverInternal', 500) : undefined;
+    await browser.call('DELETE /server', { body: { exposed: true } });
+    await until(() => Promise.resolve(replaced()), 'the new keys');
+    await until(
+      () => Promise.resolve(ca.log.some((one) => one.includes('/revoke'))),
+      'the first try',
+    );
+    // Phones at home have nothing better yet.
+    assertEquals(await shownBy(home.ports.https), oldChain);
+  });
+  assert(log.some((line) => line.includes('certificate-not-revoked')));
+  assertEquals(ca.revoked, []);
+  ca.settings.before = undefined;
+  await folder.run(async (home) => {
+    await until(
+      () => Promise.resolve(ca.revoked.length > 0),
+      'the revocation after the restart',
+    );
+    assertEquals(ca.revoked, [{ certificate: oldChain, reason: 1 }]);
+    assert(replaced());
+
+    // The next one starts with new keys only.
+    await house.stopFacade();
+    forgetHome(house.facadeData);
+    await house.startFacade();
+    const browser = browserAt(home);
+    await browser.signIn('anna', PASSWORD);
+    await pair(browser, house.pairingCode());
+    const ready = await until(async () => {
+      const now = await shownBy(home.ports.https);
+      return now !== oldChain && now;
+    }, 'the new certificate at home');
+    assertEquals(ready, await shownBy(house.facadePorts.https));
+    const login = await addDevice(browser);
+    const near = house.near(home);
+    const phone = new Phone(login, await calendarOf(near, login));
+    assertEquals(await phone.save(near, 'a.ics', event('a', 'New')), 201);
+    await until(async () => {
+      phone.items.clear();
+      await phone.refresh(house.away).catch(() => {});
+      return phone.titles()['a.ics'] === 'New';
+    }, 'the event at the new Facade');
+    assertEquals(
+      ca.revoked.some(({ certificate }) => certificate === ready),
+      false,
+    );
+  });
 });

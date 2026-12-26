@@ -1,4 +1,4 @@
-import { assert, assertEquals } from '@std/assert';
+import { assert, assertEquals, assertRejects } from '@std/assert';
 import { type Credential, pinOfPrivateKey } from '#altay/net/certificate.ts';
 import type { PutTlsRequest, TlsStatus } from '#altay/net/link-calls.ts';
 import {
@@ -13,15 +13,23 @@ const DAY = 24 * 60 * 60 * 1000;
 
 /** A Facade that says what the test wants, and a Home that remembers. */
 class World {
-  state: HomeCertificate = { wanted: null, served: null };
+  state: HomeCertificate = {
+    wanted: null,
+    served: null,
+    revoke: [],
+    exposed: [],
+  };
   now = Date.now();
   status: Partial<TlsStatus> = { state: 'pending' };
   readonly puts: PutTlsRequest[] = [];
   readonly served: Credential[] = [];
+  /** In their order. */
+  steps: string[] = [];
   readonly stored = {
     read: () => structuredClone(this.state),
-    write: (state: HomeCertificate) => {
-      this.state = structuredClone(state);
+    change: (change: (state: HomeCertificate) => HomeCertificate) => {
+      this.steps.push('stored');
+      this.state = structuredClone(change(this.state));
     },
   };
 
@@ -34,9 +42,13 @@ class World {
       stored,
       files,
       name,
+      onReplaced: () => this.steps.push('replaced'),
       now: () => this.now,
     });
-    made.onChange((credential) => this.served.push(credential));
+    made.onChange((credential) => {
+      this.steps.push('served');
+      this.served.push(credential);
+    });
     return made;
   }
 
@@ -145,4 +157,63 @@ Deno.test('certificate files are ready until they end', async () => {
     world.now = end;
     assertEquals(certificate.view(isPaired), ended);
   }
+});
+
+Deno.test('the certificate of a Facade before is served until the new one can take its place', async () => {
+  const world = new World();
+  const certificate = world.certificate();
+  const old = await authority.server({ dns: NAME });
+  const mine = await authority.server({ dns: NAME });
+  world.state.served = old;
+  world.state.wanted = { name: NAME, key: mine.key, mode: 'production' };
+  // A chain for the old key is not from this Facade.
+  world.deliver({ cert: mine.cert, key: old.key });
+  await world.ask(certificate);
+  const { now } = world;
+  // Too early, too late, and for another name.
+  const elsewhere = await authority.server({ dns: 'other.example.org' });
+  world.state.wanted.key = elsewhere.key;
+  world.deliver(elsewhere);
+  await world.ask(certificate);
+  world.state.wanted.key = mine.key;
+  world.deliver(mine);
+  for (const days of [-20_000, 20_000]) {
+    world.now = now + days * DAY;
+    await world.ask(certificate);
+  }
+  assertEquals([certificate.credential, world.steps], [old, []]);
+  assertEquals(world.state.revoke, []);
+
+  world.now = now;
+  await world.ask(certificate);
+  // First served, then noted, and only then does anybody begin to end the old one.
+  assertEquals(world.steps, ['served', 'stored', 'replaced']);
+  assertEquals([world.served, world.state.revoke], [[mine], [old]]);
+  await world.ask(certificate);
+  assertEquals(world.steps.length, 3);
+});
+
+Deno.test('while the new certificate cannot be served, the old one stays valid', async () => {
+  const world = new World();
+  const certificate = world.certificate();
+  const old = await authority.server({ dns: NAME });
+  const mine = await authority.server({ dns: NAME });
+  world.state.served = old;
+  world.state.wanted = { name: NAME, key: mine.key, mode: 'production' };
+  world.deliver(mine);
+  certificate.onChange(() => {
+    throw new Error('the server does not take it');
+  });
+  await assertRejects(() => world.ask(certificate));
+  assertEquals([world.state.served, world.state.revoke], [old, []]);
+});
+
+Deno.test('each new request has a key of its own', async () => {
+  const certificate = new World().certificate();
+  const [one, two] = [
+    await certificate.newRequest(),
+    await certificate.newRequest(),
+  ];
+  assertEquals([one.name, one.mode], [NAME, 'production']);
+  assert(one.key !== two.key);
 });

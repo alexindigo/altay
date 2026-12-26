@@ -10,7 +10,7 @@ const PERMISSIONS = [
   '--allow-net=127.0.0.1',
 ];
 const MAIN = fromFileUrl(new URL('../../main.ts', import.meta.url));
-const FACADE = fromFileUrl(new URL('./facade-process.ts', import.meta.url));
+const SERVE = fromFileUrl(new URL('./serve-process.ts', import.meta.url));
 
 type Environment = Record<string, string>;
 type Ports = { https: number; http: number; link: number };
@@ -95,18 +95,14 @@ export class Program implements AsyncDisposable {
     this.#reading = this.#read();
   }
 
-  static home(environment: Environment): Promise<Program> {
-    return this.#start(command(MAIN, [], environment, 'inherit'));
-  }
-
   /** `root` is the file with the certificate of the authority whose directory is at `directory`. */
-  static facade(
+  static serve(
     environment: Environment,
     directory: string,
     root: string,
   ): Promise<Program> {
     const args = [directory, root];
-    return this.#start(command(FACADE, args, environment, 'inherit'));
+    return this.#start(command(SERVE, args, environment, 'inherit'));
   }
 
   static async #start(made: Deno.Command): Promise<Program> {

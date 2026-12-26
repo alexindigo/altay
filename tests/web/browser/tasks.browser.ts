@@ -673,6 +673,24 @@ Deno.test('tasks', async (t) => {
       await page.sees('Home only');
     });
 
+    await task('remove a public server that somebody broke into', {
+      hash: '#/server/remove',
+    }, async (page) => {
+      const left = 'remove each device and add it again';
+      assertEquals(await page.has(left), false);
+      await page.click('Somebody may have had access to it.');
+      await page.sees(left);
+      await page.click('Somebody may have had access to it.');
+      assertEquals(await page.has(left), false);
+      await page.click('Somebody may have had access to it.');
+      await page.click(
+        'I understand that changes still waiting to reach Home will be lost.',
+      );
+      await page.click('Remove public server');
+      await page.title('Devices');
+      await page.sees(`Now ${left}.`);
+    });
+
     await task('remove a person and hand a calendar over', {
       scenario: 'shared-by-member',
       hash: '#/people/theo/remove',

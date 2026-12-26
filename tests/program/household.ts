@@ -2,14 +2,19 @@
 // authority that gives the certificate.
 import { Buffer } from 'node:buffer';
 import { request as httpsRequest } from 'node:https';
+import { connect } from 'node:tls';
 import {
   decodePairingCode,
   encodePairingCode,
 } from '#altay/net/pairing-code.ts';
+import type { CertificateState } from '#altay/net/public-certificate.ts';
+import { databaseIn } from '#altay/program/data-folder.ts';
 import { startFacade } from '#altay/program/facade.ts';
 import type { Running } from '#altay/program/home.ts';
 import { createLog } from '#altay/program/log.ts';
 import { readSettings } from '#altay/program/settings.ts';
+import { openReader } from '#altay/store/database.ts';
+import { readLink } from '#altay/store/link/keep.ts';
 import type { Person, Server } from '#altay/admin/types.ts';
 import { Browser, type Web } from '../admin/web.ts';
 import { getOverHttp } from '../net/acme/certificate-fixture.ts';
@@ -126,20 +131,38 @@ export class Household implements AsyncDisposable {
   }
 
   async startFacade(): Promise<void> {
-    this.#ca ??= await startAuthority(() => this.#plainPort);
+    this.#ca ??= await this.#startAuthority();
     const settings = readSettings({
       defaults,
       file: null,
       environment: facadeEnvironment(this.facadeData, this.#linkPort),
     });
-    const { directory } = this.#ca;
     const log = createLog('debug', (line) => this.facadeLog.push(line));
-    this.#facade = await startFacade(settings, log, {
-      directories: { production: directory, staging: directory },
-      roots: this.#ca.roots,
-    });
+    this.#facade = await startFacade(settings, log, this.home.authority);
     this.#plainPort = this.#facade.ports.http;
     this.#linkPort = this.#facade.ports.link!;
+  }
+
+  async #startAuthority(): Promise<FakeCa> {
+    const ca = await startAuthority(() => this.#plainPort);
+    const { directory, roots } = ca;
+    const directories = { production: directory, staging: directory };
+    this.home.authority = { directories, roots };
+    return ca;
+  }
+
+  get ca(): FakeCa {
+    return this.#ca!;
+  }
+
+  /** What the Facade has now. `null` while it has no key. */
+  facadeKey(): string | null {
+    const db = openReader(databaseIn(this.facadeData));
+    try {
+      return readLink<CertificateState>(db, 'certificate')?.wanted?.key ?? null;
+    } finally {
+      db.close();
+    }
   }
 
   async stopFacade(): Promise<void> {
@@ -192,6 +215,24 @@ export async function setUp(
     },
   });
   return browser;
+}
+
+/** The certificate that a server shows, in the form in which it is revoked. */
+export function shownBy(port: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connect({
+      host: '127.0.0.1',
+      port,
+      servername: NAME,
+      rejectUnauthorized: false,
+    }, () => {
+      resolve(
+        Buffer.from(socket.getPeerCertificate().raw).toString('base64url'),
+      );
+      socket.destroy();
+    });
+    socket.on('error', reject);
+  });
 }
 
 /** Until apps can use both nodes. */
