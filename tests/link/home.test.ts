@@ -145,10 +145,14 @@ Deno.test('a refusal stops the link until the admin acts', async () => {
       await rest();
       assertEquals(calls(), [], code);
       assertEquals([link.status.stopped, link.status.problem], [true, problem]);
-      failWith('hello', null);
+      failWith('hello', new LinkFailure('unreachable'));
       link.retry();
       await rest();
       assertEquals([link.status.stopped, link.status.problem], [false, null]);
+      failWith('hello', null);
+      link.retry();
+      await rest();
+      assertEquals(link.status.up, true);
     });
   }
 });

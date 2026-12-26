@@ -68,6 +68,8 @@ export type Refused = {
   rev: Position;
   id: Id;
   invalid: boolean;
+  /** Home has had it, so that the Facade may delete it. */
+  reachedHome: boolean;
   /** No node has it any more, and the design allows that. */
   lost: string | null;
 };
@@ -230,6 +232,7 @@ export class World implements Names {
   async close(): Promise<void> {
     this.network.up = false;
     this.network.abandon();
+    for (const phone of this.phones) phone.wait = null;
     await this.home.close();
     await this.facade.close();
     await idle();
@@ -343,8 +346,18 @@ export class World implements Names {
       }
     }
     this.#present[role] = now;
-    if (role === 'home') this.#recordsMade(node);
-    else {
+    if (role === 'home') {
+      this.#recordsMade(node);
+      const { refused, quarantined } = node.picture;
+      for (const one of this.refused.values()) {
+        if (refused.has(one.rev) || quarantined.has(one.rev)) {
+          one.reachedHome = true;
+          one.lost = null;
+        }
+      }
+    } else {
+      // Home confirmed it and was restored, but the confirmation was still on its way.
+      this.#loseRefused('restored Home', false, true);
       for (const sealed of node.picture.devices.values()) {
         for (const g of this.#records.get(sealed) ?? []) g.reached = true;
       }
@@ -714,15 +727,22 @@ export class World implements Names {
     for (const rev of node.picture.refused) {
       if (before.has(rev) || this.refused.has(rev)) continue;
       const bad = invalid && node.role === 'facade';
-      this.refused.set(rev, { rev, id, invalid: bad, lost: null });
+      const reachedHome = node.role === 'home';
+      this.refused.set(rev, { rev, id, invalid: bad, reachedHome, lost: null });
       this.note(`    ${rev} = refused ${id}/${name}${bad ? ' invalid' : ''}`);
     }
   }
 
   /** After a node has lost something: which refused edits are nowhere now? */
-  #loseRefused(why: string, facadeIsGone = false): void {
+  #loseRefused(
+    why: string,
+    facadeIsGone = false,
+    onlyConfirmed = false,
+  ): void {
+    if (this.refused.size === 0) return;
     const { refused, quarantined } = this.home.picture;
     for (const one of this.refused.values()) {
+      if (onlyConfirmed && !one.reachedHome) continue;
       const has = refused.has(one.rev) || quarantined.has(one.rev) ||
         !facadeIsGone && this.facade.picture.refused.has(one.rev);
       if (!has) one.lost ??= why;
@@ -815,8 +835,9 @@ export class World implements Names {
           .join(' '),
     );
     if (phone.careful) judgeListing(this, phone, p, node, { id, before });
-    for (const [name, { etag }] of p.items) {
-      this.#see(p, name, revOf(etag!), 'listing');
+    // Changes say nothing about an own write that this node has not got yet.
+    for (const [name, { rev }] of node.view(id).visible) {
+      this.#see(p, name, rev, 'listing');
     }
     for (const [name, map] of p.seen) {
       const { shown } = node.choice(id, name);
@@ -1365,6 +1386,7 @@ export class World implements Names {
     const { store } = node;
     void clean(store, early ? { history: 0 } : {}).catch((error) => {
       if (error instanceof Struck || node.store !== store) return;
+      if (node !== this.node(role)) return; // a Facade that is gone
       this.fail('0-clean', String(error.stack));
     });
     this.note(`${early ? 'early ' : ''}clean-up at ${role}`);

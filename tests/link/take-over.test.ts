@@ -8,6 +8,8 @@ import { rows, run } from '#altay/store/database.ts';
 import { listRefused } from '#altay/store/refused.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
+import { share, stopSharing } from '#altay/store/admin/collections.ts';
+import { family, gadget, seenBy } from '../admin/family.ts';
 import { removeCollection, setCollections } from './admin.ts';
 import {
   addToHome,
@@ -313,6 +315,40 @@ Deno.test('Home takes nothing but edits from the log of a Facade', async () => {
   });
 });
 
+Deno.test('what a restore took away stays away after the next change by the admin', async () => {
+  await withBoth(async (both) => {
+    await both.home[Symbol.asyncDispose]();
+    const { node, jun, shared } = await family({ clock: both.clock });
+    both.home = node;
+    await new LinkStore(node.store).pair(PEER);
+    await share(node.store, shared, jun, 'write');
+    const phone = await gadget(node, jun, 'jun');
+    await exchange(both.home, both.facade);
+    const own = { "Jun's calendar": 'write', "Jun's contacts": 'write' };
+    const everything = { ...own, Family: 'write' };
+    assertEquals(await seenBy(both.facade, phone), everything);
+    await rollBack(both, async () => {
+      await stopSharing(both.home.store, shared, jun);
+      await exchange(both.home, both.facade);
+    });
+    assertEquals(await seenBy(both.home, phone), everything, 'the old state');
+    await exchange(both.home, both.facade);
+    assertEquals(await seenBy(both.home, phone), own);
+    // The change has nothing to do with the calendar in doubt.
+    const later = await gadget(both.home, jun, 'jun');
+    await exchange(both.home, both.facade);
+    for (const at of [both.home, both.facade]) {
+      assertEquals(await seenBy(at, phone), own);
+      assertEquals(await seenBy(at, later), own);
+    }
+    // What the admin gives again on purpose is given.
+    await share(both.home.store, shared, jun, 'read');
+    await exchange(both.home, both.facade);
+    const again = { ...own, Family: 'read' };
+    assertEquals(await seenBy(both.facade, phone), again);
+  });
+});
+
 Deno.test('what Home knew counts from this rollback, not from the first one', async () => {
   await withBoth(async (both) => {
     const [a, b] = [newEntry('a'), newEntry('b')];
@@ -417,7 +453,10 @@ Deno.test('a new hello throws away what was put aside', async () => {
 Deno.test('a full exchange tells the Facade everything that Home refused', async () => {
   await withBoth(async (both) => {
     const rev = `${newId()}.5`;
-    await both.home.sql('INSERT INTO rejected VALUES (?, 1)', rev);
+    await both.home.sql(
+      'INSERT INTO rejected (rev, reported) VALUES (?, 1)',
+      rev,
+    );
     await exchange(both.home, both.facade);
     const told = await both.facade.read((db) =>
       rows<{ rev: string }>(db, 'SELECT rev FROM rejected')

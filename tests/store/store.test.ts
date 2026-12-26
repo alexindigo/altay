@@ -265,27 +265,6 @@ Deno.test('a database of something else is left alone', async () => {
   });
 });
 
-Deno.test('nothing of a removed device stays on the disk', async () => {
-  const { node, phone } = await single();
-  await using _ = node;
-  const { device, keyring } = phone.record;
-  const files = () =>
-    [node.path, `${node.path}-wal`].map((path) =>
-      new TextDecoder('latin1').decode(Deno.readFileSync(path))
-    ).join('');
-  assert(files().includes(keyring.slice(0, 200)));
-  const reader = node.store.openSnapshot();
-  await node.store.write((db) =>
-    Promise.resolve(node.store.commit(() => forgetDevice(db, device)))
-  );
-  node.store.truncateLog();
-  // Someone still reads the older view.
-  assert(files().includes(keyring.slice(0, 200)));
-  reader.close();
-  assert(!files().includes(keyring.slice(0, 200)));
-  assert(!files().includes(phone.record.verifier));
-});
-
 Deno.test('a commit tells its listeners, and a failed one does not', async () => {
   await using node = new TestNode();
   const { store } = node;
@@ -338,4 +317,25 @@ Deno.test('what was deleted leaves the write-ahead log once nobody reads it', as
   assertEquals(size() > 0, true, 'somebody still reads');
   close();
   assertEquals(size(), 0);
+});
+
+Deno.test('nothing of a removed device stays on the disk', async () => {
+  const { node, phone } = await single();
+  await using _ = node;
+  const { device, keyring } = phone.record;
+  const files = () =>
+    [node.path, `${node.path}-wal`].map((path) =>
+      new TextDecoder('latin1').decode(Deno.readFileSync(path))
+    ).join('');
+  assert(files().includes(keyring.slice(0, 200)));
+  const reader = node.store.openSnapshot();
+  await node.store.write((db) =>
+    Promise.resolve(node.store.commit(() => forgetDevice(db, device)))
+  );
+  node.store.truncateLog();
+  // Someone still reads the older view.
+  assert(files().includes(keyring.slice(0, 200)));
+  reader.close();
+  assert(!files().includes(keyring.slice(0, 200)));
+  assert(!files().includes(phone.record.verifier));
 });
