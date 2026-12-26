@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertRejects, assertThrows } from '@std/assert';
 import { backUp, restore } from '#altay/program/backup.ts';
 import { databaseIn } from '#altay/program/data-folder.ts';
+import { localTime } from '#altay/program/log.ts';
 import { StartError } from '#altay/program/start-error.ts';
 import { row, rows } from '#altay/store/database.ts';
 import { Store } from '#altay/store/store.ts';
@@ -39,7 +40,8 @@ Deno.test('a backup made while Home runs brings that state back', async () => {
     assertEquals(Object.keys(two.titles()).length, 3);
   });
   const old = restore(folder.data, file, MADE);
-  assertEquals(old, `${folder.data}/before-restore-20261226050000.sqlite`);
+  const time = localTime(new Date(MADE)).slice(0, 19).replace(/\D/g, '');
+  assertEquals(old, `${folder.data}/before-restore-${time}.sqlite`);
   await folder.run(async (home) => {
     for (const phone of [one, two]) {
       await phone.refresh(home);

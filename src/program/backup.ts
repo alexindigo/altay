@@ -13,6 +13,7 @@ import {
 } from '#altay/store/database.ts';
 import { MIGRATIONS } from '#altay/store/schema.ts';
 import { databaseIn, DataFolder } from './data-folder.ts';
+import { localTime } from './log.ts';
 import { StartError } from './start-error.ts';
 
 /** Copies the database while Home may be running. The file appears only when it is complete. */
@@ -146,7 +147,7 @@ function requireHome(db: Database): void {
  * away. The database itself stays whole until the restored one takes its place.
  */
 function putAside(database: string, data: string, now: number): string {
-  const time = new Date(now).toISOString().slice(0, 19).replace(/\D/g, '');
+  const time = localTime(new Date(now)).slice(0, 19).replace(/\D/g, '');
   const old = join(data, `before-restore-${time}.sqlite`);
   try {
     copyFiles(database, old);
