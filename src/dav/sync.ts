@@ -31,7 +31,7 @@ async function difference(
   const changes = await collection.changes(token);
   if (changes.kind === 'behind') throw behind(changes.retryAfter);
   if (changes.kind === 'invalid-token') {
-    // Perhaps a token of the other node, where the device may have read newer versions.
+    // Perhaps a token of the other node, where the device may have read newer versions. After a restart it looks the same.
     dav.reads.forget(dav.session.device);
     throw new DavError(403, el(DAV, 'valid-sync-token'));
   }

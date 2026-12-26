@@ -55,11 +55,14 @@ Deno.test('after a restart phones list everything once and lose nothing', async 
 });
 
 Deno.test('an event that an iPhone moves keeps the change of another device', async () => {
-  // Altay remembers what a device has read only until it stops. The write is then accepted, as by any server.
+  // Altay remembers what was read and written only until it stops. A write that would undo an older change is then
+  // accepted, as by any server.
   for (
-    const [restarts, status, title] of [
-      [false, 412, 'New place'],
-      [true, 204, 'Old place'],
+    const [restart, status, title] of [
+      ['never', 412, 'New place'],
+      ['before the change', 412, 'New place'],
+      ['before the change, and the phone refreshes', 412, 'New place'],
+      ['after the change', 204, 'Old place'],
     ] as const
   ) {
     await using folder = new HomeFolder();
@@ -72,9 +75,12 @@ Deno.test('an event that an iPhone moves keeps the change of another device', as
       `/dav/calendars/anna/${path}/`
     );
     const [mine, theirs] = [new Phone(phone, from), new Phone(mac, from)];
-    const change = async (home: Home) => {
+    const create = async (home: Home) => {
       await mine.save(home, 'a.ics', event('a', 'Old place'));
+      await mine.refresh(home);
       await theirs.refresh(home);
+    };
+    const change = async (home: Home) => {
       const saved = theirs.save(home, 'a.ics', event('a', 'New place'));
       assertEquals(await saved, 204);
     };
@@ -97,13 +103,19 @@ Deno.test('an event that an iPhone moves keeps the change of another device', as
       await shown.refresh(home);
       assertEquals(shown.titles(), { 'a.ics': title });
     };
-    if (restarts) {
-      await folder.run(change);
-      await folder.run(move);
-    } else {
+    const refresh = (home: Home) => mine.refresh(home);
+    const runs = {
+      'never': [[create, change, move]],
+      'before the change': [[create], [change, move]],
+      'before the change, and the phone refreshes': [
+        [create],
+        [refresh, change, move],
+      ],
+      'after the change': [[create, change], [move]],
+    }[restart];
+    for (const steps of runs) {
       await folder.run(async (home) => {
-        await change(home);
-        await move(home);
+        for (const step of steps) await step(home);
       });
     }
   }

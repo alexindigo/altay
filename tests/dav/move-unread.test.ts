@@ -152,23 +152,42 @@ Deno.test('another device is not affected', async () => {
   });
 });
 
-Deno.test('a device that comes from the other node may write', async () => {
-  await withPhone(async ({ world, change, move, askEtag, write }) => {
-    await change();
-    // It may have read the change there, and its token is from there.
-    const { status } = await world.send(
-      'REPORT',
-      '/dav/calendars/anna/work/',
-      {
-        body: xml(
-          'D:sync-collection',
-          '<D:sync-token>urn:altay:sync:1:other</D:sync-token>' +
-            '<D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop>',
-        ),
-      },
-    );
-    assertEquals(status, 403);
+/** The phone asks with a token of the other node, where it may have read newer versions. */
+async function comeHome({ send }: World): Promise<void> {
+  const { status } = await send('REPORT', '/dav/calendars/anna/work/', {
+    body: xml(
+      'D:sync-collection',
+      '<D:sync-token>urn:altay:sync:1:other</D:sync-token>' +
+        '<D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop>',
+    ),
+  });
+  assertEquals(status, 403);
+}
+
+Deno.test('a device that comes from the other node may write over a version from there', async () => {
+  await withPhone(async ({ world, move, askEtag, write }) => {
+    // Not through this server, as when it comes over the link.
+    const session = await world.vault.unlock('anna', OTHER);
+    const work = await session!.collection('work');
+    if (typeof work === 'string' || 'kind' in work) throw new Error('no work');
+    const item = { contentType: ICS['content-type'], body: changed };
+    const { kind } = await work.put('a.ics', item, {});
+    assertEquals(kind, 'ok');
+    await comeHome(world);
     await move();
     assertEquals(await write(await askEtag()), 204);
+  });
+});
+
+Deno.test('a refused token does not let it undo what another device wrote here', async () => {
+  await withPhone(async ({ world, change, move, askEtag, write, shown }) => {
+    await change();
+    await comeHome(world);
+    await move();
+    const etag = await askEtag();
+    assertEquals(await write(etag), 412);
+    assertEquals(await shown(), changed);
+    // Perhaps it had read the change on the other node, so it may insist.
+    assertEquals(await write(etag), 204);
   });
 });

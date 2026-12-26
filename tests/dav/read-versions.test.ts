@@ -47,6 +47,69 @@ Deno.test('what is not known is not refused', () => {
   assertEquals(reads.refuses('mac', THERE), true);
 });
 
+Deno.test('a device cannot have read what another one wrote since the start', () => {
+  const reads = new ReadVersions();
+  reads.wrote('mac', HERE, '"2"');
+  reads.moved('phone', HERE, THERE, '"2"', '"3"');
+  assertEquals(reads.refuses('mac', THERE), false);
+  assertEquals(reads.refuses('phone', THERE), true);
+  assertEquals(reads.refuses('phone', THERE), false);
+  // It insists, and is then the one who wrote it.
+  reads.wrote('phone', THERE, '"4"');
+  reads.moved('phone', THERE, HERE, '"4"', '"5"');
+  assertEquals(reads.refuses('phone', HERE), false);
+});
+
+Deno.test('a version keeps its writer when somebody moves it', () => {
+  const reads = new ReadVersions();
+  reads.wrote('mac', HERE, '"2"');
+  reads.note('phone', HERE, '"2"');
+  reads.moved('phone', HERE, THERE, '"2"', '"3"');
+  assertEquals(reads.refuses('phone', THERE), false);
+  for (
+    const [device, expected] of [['mac', false], ['tablet', true]] as const
+  ) {
+    const again = new ReadVersions();
+    again.wrote('mac', HERE, '"2"');
+    again.moved('phone', HERE, THERE, '"2"', '"3"');
+    again.moved(device, THERE, HERE, '"3"', '"4"');
+    assertEquals(again.refuses(device, HERE), expected);
+  }
+});
+
+Deno.test('a version that came from elsewhere has no known writer', () => {
+  const reads = new ReadVersions();
+  reads.wrote('mac', HERE, '"2"');
+  reads.moved('phone', HERE, THERE, '"5"', '"6"');
+  assertEquals(reads.refuses('phone', THERE), false);
+  // Not at the new place either.
+  reads.moved('tablet', THERE, HERE, '"6"', '"7"');
+  assertEquals(reads.refuses('tablet', HERE), false);
+});
+
+Deno.test('a refused token clears what was read, but not who wrote it', () => {
+  const reads = new ReadVersions();
+  reads.wrote('mac', HERE, '"2"');
+  reads.note('phone', HERE, '"2"');
+  reads.forget('phone');
+  reads.moved('phone', HERE, THERE, '"2"', '"3"');
+  assertEquals(reads.refuses('phone', THERE), true);
+});
+
+Deno.test('a device of which something was dropped is not refused for what is not known', () => {
+  const reads = new ReadVersions(2);
+  const other = { path: 'work', name: 'b.ics' };
+  reads.note('phone', HERE, '"1"');
+  reads.note('phone', other, '"1"');
+  // This is a third entry, so the first one of the phone goes.
+  reads.wrote('mac', HERE, '"2"');
+  reads.moved('phone', HERE, THERE, '"2"', '"3"');
+  assertEquals(reads.refuses('phone', THERE), false);
+  // Nothing was dropped about the tablet.
+  reads.moved('tablet', THERE, HERE, '"3"', '"4"');
+  assertEquals(reads.refuses('tablet', HERE), true);
+});
+
 Deno.test('the memory has a limit, and what was not used for long goes first', () => {
   const reads = new ReadVersions(2);
   const names = ['a', 'b', 'c'].map((name) => ({ path: 'work', name }));

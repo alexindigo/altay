@@ -158,7 +158,7 @@ export async function put(dav: Dav): Promise<Response> {
     href,
     privilege: 'write-content',
   });
-  if (etag !== null) dav.reads.note(session.device, place, etag);
+  if (etag !== null) dav.reads.wrote(session.device, place, etag);
   return new Response(null, {
     status: created ? 201 : 204,
     headers: etag === null ? {} : { etag },
