@@ -383,8 +383,14 @@ Deno.test('a new name of a person, and a new password that ends sessions', async
     );
   await changePerson(node.store, jun, { name: 'Juniper' });
   assertEquals(await sessions(), ['a', 'b']);
-  await changePerson(node.store, jun, { password: 'new' }, 'b');
+  const old = { password: 'hash of jun', session: 'b' };
+  await changePerson(node.store, jun, { password: 'new' }, old);
   assertEquals(await sessions(), ['b']);
+  await refused(
+    () => changePerson(node.store, jun, { password: 'x' }, old),
+    'bad_password',
+    'current',
+  );
   await changePerson(node.store, jun, { password: 'newer' });
   assertEquals(await sessions(), []);
   const view = await node.store.read((db) => viewPerson(db, jun));

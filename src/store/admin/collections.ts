@@ -243,7 +243,7 @@ export function compareCollections(a: CollectionRef, b: CollectionRef): number {
     a.name.localeCompare(b.name, 'en') || (a.id < b.id ? -1 : 1);
 }
 
-/** What one person may use, and nothing about anyone else. */
+/** What one person may use, and nothing about anyone else. Their own ones come first. */
 export async function accessOf(db: Database, person: Id): Promise<AccessRow[]> {
   const found: AccessRow[] = [];
   for (const grant of readGrants(db)) {
@@ -252,7 +252,9 @@ export async function accessOf(db: Database, person: Id): Promise<AccessRow[]> {
     if (ref === null) continue;
     found.push({ ...ref, access: grant.access, owned: grant.owner });
   }
-  return found.sort(compareCollections);
+  return found.sort((a, b) =>
+    Number(b.owned) - Number(a.owned) || compareCollections(a, b)
+  );
 }
 
 export async function viewCollection(
