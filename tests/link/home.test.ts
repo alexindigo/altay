@@ -44,7 +44,11 @@ async function withHome(
   const store = new LinkStore(home.store);
   await store.pair(PEER);
   const other = new FacadeLink(new LinkStore(facade.store), time.timing);
-  const network = new SimNetwork({ isInvalid: () => false, note: () => {} });
+  const network = new SimNetwork({
+    isInvalid: () => false,
+    falseMarks: () => [],
+    note: () => {},
+  });
   network.connectFacade(other.handlers);
   network.up = true;
   const inner = network.transport();

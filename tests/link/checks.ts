@@ -1,8 +1,10 @@
-// The seven checks of section 13 of the Home-Facade API, moved from the model. Checks 3, 4 and 6 also run during
+// The first seven checks of section 13 of the Home-Facade API, moved from the model; check 8 is in `cleared.ts`. Checks 3, 4 and 6 also run during
 // a run (6 in World, because it is about the answer to one write). Every exception is proved for the edit
 // concerned, from its own history.
 import type { Id, Position } from '#altay/contract/ids.ts';
 import type { Role } from '#altay/store/log.ts';
+import { covers, tokenOf } from '#altay/store/token.ts';
+import { endedByClearing } from './cleared.ts';
 import type { SimNode } from './node.ts';
 import {
   type Copy,
@@ -67,6 +69,10 @@ export function judgeListing(
       }
       if (expiredAroundRestore(w, t)) {
         w.count('deletion older than 180 days in a restored backup');
+        continue;
+      }
+      if (!r && endedByClearing(w, node, t)) {
+        w.count('phone had seen: a deleted conflict');
         continue;
       }
       if (
@@ -171,6 +177,8 @@ export function checkRemovedDevices(w: World): void {
   }
 }
 
+const SAME = ['exists', 'visible', 'hidden', 'conflicts', 'cleared'] as const;
+
 const sorted = (list: Iterable<string>) => [...list].sort().join(' ');
 
 /** What apps and the web UI can see of one collection. */
@@ -184,6 +192,7 @@ function describeCollection(node: SimNode, id: Id) {
     visible: text(view.visible.values()),
     hidden: text(view.hidden),
     conflicts: text(names.flatMap((name) => node.choice(id, name).conflicts)),
+    cleared: sorted(node.picture.cleared.get(id)?.keys() ?? []),
     // What the store remembers must be what the rules say.
     chosen: text(names.flatMap((name) => {
       const { shown } = node.choice(id, name);
@@ -199,7 +208,26 @@ function describeCollection(node: SimNode, id: Id) {
   };
 }
 
-function checkSameState(w: World): void {
+/**
+ * At rest each node has processed the whole log of the other, so the link needs no full exchange when it returns, and
+ * no token of one is ahead of the other.
+ */
+function checkCuts(w: World): void {
+  for (const [node, peer] of [[w.home, w.facade], [w.facade, w.home]]) {
+    const { processed } = peer.cuts;
+    if (processed !== node.head) {
+      w.fail('1-cut', `${peer.role} is at ${processed}, not ${node.head}`);
+    }
+    for (const id of node.picture.held.keys()) {
+      const token = node.look((db) => tokenOf(node.store, db, id));
+      if (peer.look((db) => covers(peer.store, db, token))) continue;
+      const { home, facade } = token;
+      w.fail('1-token', `${node.role} gives ${id} ${home} ${facade}`);
+    }
+  }
+}
+
+export function checkSameState(w: World): void {
   const [home, facade] = [w.home, w.facade];
   for (const node of [home, facade]) {
     for (const device of node.picture.devices.keys()) {
@@ -214,7 +242,7 @@ function checkSameState(w: World): void {
   for (const id of new Set(ids)) {
     const h = describeCollection(home, id);
     const f = describeCollection(facade, id);
-    for (const what of ['exists', 'visible', 'hidden', 'conflicts'] as const) {
+    for (const what of SAME) {
       if (h[what] === f[what]) continue;
       w.fail(`1-${what}`, `${id}: Home [${h[what]}], Facade [${f[what]}]`);
     }
@@ -240,6 +268,9 @@ function checkSameState(w: World): void {
 function checkAcknowledged(w: World): void {
   const { held: all, paths, removedCollections, quarantined, archived, roots } =
     w.home.picture;
+  /** It was not lost then, also if its node was lost later. */
+  const isCleared = (t: Truth) =>
+    w.home.picture.cleared.get(t.id)?.has(t.rev) ?? false;
   const reachable = new Set(paths.values());
   const held = new Set<Position>();
   const shown = new Set<Position>();
@@ -256,11 +287,13 @@ function checkAcknowledged(w: World): void {
   }
   const replaced = new Set<Position>();
   for (const t of w.truth.values()) {
-    if (!gone(t)) { for (const rev of t.knew) replaced.add(rev); }
+    if (!gone(t) || isCleared(t)) {
+      for (const rev of t.knew) replaced.add(rev);
+    }
   }
   for (const t of w.truth.values()) {
     if (!t.acked) continue;
-    if (t.lost) w.count(`edit lost: ${t.lost}`);
+    if (t.lost && !isCleared(t)) w.count(`edit lost: ${t.lost}`);
     else if (w.given.has(t.id) && removedCollections.has(t.id)) {
       const why = w.given.get(t.id)!;
       if (why === 'root was recoverable') {
@@ -269,11 +302,13 @@ function checkAcknowledged(w: World): void {
         w.count(`edit in a collection: ${why}`);
         // Edits that arrive later go to the history (9).
         const kept = archived.has(t.rev) || quarantined.has(t.rev);
-        if (t.atHome && !kept && !replaced.has(t.rev) && isYoung(w, t)) {
+        const isOver = replaced.has(t.rev) || t.cleared !== null;
+        if (t.atHome && !kept && !isOver && isYoung(w, t)) {
           w.fail('2-archive', `${t.rev} of a removed collection is nowhere`);
         }
       }
-    } else if (t.invalid) w.count('edit that failed verification');
+    } else if (isCleared(t)) w.count('edit deleted as a conflict');
+    else if (t.invalid) w.count('edit that failed verification');
     else if (quarantined.has(t.rev) && !held.has(t.rev)) {
       const key = quarantined.get(t.rev)!;
       const known = [...w.facade.picture.devices.keys()].some((device) =>
@@ -393,7 +428,10 @@ function checkAccess(w: World): void {
 }
 
 export function checkSettled(w: World): void {
-  if (w.paired) checkSameState(w);
+  if (w.paired) {
+    checkSameState(w);
+    checkCuts(w);
+  }
   checkAcknowledged(w);
   checkRefused(w);
   checkPhones(w);

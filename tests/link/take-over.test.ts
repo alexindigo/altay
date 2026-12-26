@@ -549,12 +549,15 @@ Deno.test('edits that got 412 at the Facade come to Home, by the log or a full e
   }
 });
 
-/** One version at each node loses or wins, and everything is exchanged. Returns the loser. */
+/** Both nodes change an event, and everything is exchanged. Returns the version that loses. */
 async function conflictOf(
   both: Both,
   phone: Phone,
   name: string,
 ): Promise<string> {
+  await (await open(both.home, phone, 'work')).put(name, event(name), {});
+  await exchange(both.home, both.facade);
+  both.clock.tick(1000);
   const lost = await (await open(both.facade, phone, 'work'))
     .put(name, event(name), {});
   both.clock.tick(1000);
@@ -613,6 +616,30 @@ Deno.test('a deleted conflict goes from the Facade too, and no token changes', a
   });
 });
 
+Deno.test('a winner and the deleted conflict on one page are one change for apps', async () => {
+  await withBoth(async (both) => {
+    const entry = newEntry('work');
+    const phone = await newPhone([entry]);
+    await addToHome(both.home, [entry], [phone]);
+    await exchange(both.home, both.facade);
+    const there = await open(both.facade, phone, 'work');
+    await there.put('x', event('u', 'lost'), {});
+    both.clock.tick(1000);
+    await (await open(both.home, phone, 'work')).put('x', event('u'), {});
+    const [h, f] = [both.home, both.facade]
+      .map(({ store }) => new LinkStore(store, LIMITS));
+    await pull(h, f);
+    assertEquals(await clearAll(both.home), 1);
+    const { token } = await open(both.facade, phone, 'work');
+    await pull(f, h);
+    assertEquals((await marksAt(both.facade)).length, 1);
+    // In the other order the name would be gone for a moment, and the app would have to list everything.
+    const changes = await there.changes(token);
+    assert(changes.kind === 'ok');
+    assertEquals(changes.changed.map(({ name }) => name), ['x']);
+  });
+});
+
 Deno.test('after a restore Home takes the marks of the Facade, over several pages', async () => {
   await withConflicts(async (both, _phone, id, lost) => {
     await rollBack(both, async () => {
@@ -621,15 +648,43 @@ Deno.test('after a restore Home takes the marks of the Facade, over several page
     });
     const marks = await marksAt(both.facade);
     assertEquals([marks.length, await marksAt(both.home)], [3, []]);
+    for (const { replaces } of marks) assertEquals(replaces.length, 1);
     for (const rev of lost) assert((await revsAt(both.home, id)).includes(rev));
     // The exchange stops, and the next one still knows that Home was restored.
     const first = await exchange(both.home, both.facade, 'merged');
     assertEquals([first.full, first.falseMarks], [true, []]);
+    const [h, f] = [both.home, both.facade]
+      .map(({ store }) => new LinkStore(store));
+    const theirs = await f.greet(h.state(), go);
+    const { rollback, rolledBack } = await h.greeted(theirs, true, go);
+    assertEquals([rollback, rolledBack], [null, true]);
     assertEquals((await exchange(both.home, both.facade)).falseMarks, []);
     for (const node of [both.home, both.facade]) {
       assertEquals(await marksAt(node), marks);
       for (const rev of await revsAt(node, id)) assert(!lost.includes(rev));
     }
+  });
+});
+
+Deno.test('in `all` the marks are last, and each page goes on after the one before', async () => {
+  await withConflicts(async (both) => {
+    await clearAll(both.home);
+    await exchange(both.home, both.facade);
+    const link = new LinkStore(both.facade.store, { bytes: 1e6, items: 1 });
+    const revisions: string[] = [];
+    const marks: ClearedMark[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = link.all(cursor);
+      revisions.push(...page.revisions.map(({ rev }) => rev));
+      marks.push(...page.removed.cleared);
+      // When the clean-up takes a revision away meanwhile, what it replaced is in a mark by then.
+      if (page.revisions.length > 0) assertEquals(marks, []);
+      cursor = page.next;
+    } while (cursor !== null);
+    assertEquals(revisions.length, new Set(revisions).size);
+    assertEquals(revisions.length, (await both.facade.held()).length);
+    assertEquals(marks, await marksAt(both.facade));
   });
 });
 

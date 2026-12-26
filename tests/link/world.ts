@@ -1,7 +1,8 @@
 // Home, Facade, phones, clocks and the network, moved to the real code from the model of the protocol. Outside
 // the nodes the world remembers what really happened, so that the checks can judge what apps are shown.
 import { idle, seedRandom } from './idle.ts';
-import type { Id, Position } from '#altay/contract/ids.ts';
+import type { Id, Mark, Position } from '#altay/contract/ids.ts';
+import type { ClearedMark } from '#altay/contract/revision.ts';
 import type {
   Collection,
   NewItem,
@@ -9,6 +10,7 @@ import type {
   Session,
 } from '#altay/contract/vault.ts';
 import { clean } from '#altay/store/clean.ts';
+import { clearConflictsBefore } from '#altay/store/cleared.ts';
 import { rows } from '#altay/store/database.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import { readExchange } from '#altay/store/link/exchange.ts';
@@ -19,9 +21,28 @@ import { NotFilledError } from '#altay/store/vault.ts';
 import { OpenError } from '#altay/crypto/errors.ts';
 import { event, newPhone, type Phone as Secret, USER } from '../store/setup.ts';
 import * as admin from './admin.ts';
-import { checkRemovedDevices, checkSettled, judgeListing } from './checks.ts';
+import {
+  checkRemovedDevices,
+  checkSameState,
+  checkSettled,
+  judgeListing,
+} from './checks.ts';
+import {
+  checkCleared,
+  checkClearing,
+  checkConflictsCleared,
+  checkNothingLeft,
+  seenByApps,
+} from './cleared.ts';
 import { describe, SimNetwork, SimTime } from './network.ts';
-import { type Names, PROPS, SimNode, Struck } from './node.ts';
+import {
+  type Held,
+  type Names,
+  type Picture,
+  PROPS,
+  SimNode,
+  Struck,
+} from './node.ts';
 import { random, type Step } from './steps.ts';
 
 export const DAY = 86_400_000;
@@ -61,6 +82,20 @@ export type Truth = {
   wasLost: boolean;
   /** The present Facade removed it because of its age. */
   cleaned: boolean;
+  /** Some Facade once did. */
+  expired: boolean;
+  mark: Mark;
+  uid: string | null;
+  /** Home deleted it as a conflict (7.5). */
+  cleared: {
+    revision: Held;
+    /** What was shown instead. More than one if a restored Home did it again. */
+    winners: Position[];
+    /** What Home had under that name then. */
+    others: Set<Position>;
+    /** The present Facade knows. */
+    atFacade: boolean;
+  } | null;
 };
 
 /** An edit that got 412 and was kept (amendment 14). */
@@ -169,6 +204,17 @@ export class World implements Names {
     home: new Set(),
     facade: new Set(),
   };
+  /** The deleted conflicts that each node knows, after its last commit. */
+  readonly #marked: Record<Role, Set<Position>> = {
+    home: new Set(),
+    facade: new Set(),
+  };
+  /** False marks that were ever sent. */
+  readonly #forged = new Set<Position>();
+  /** After a rollback Home believes every mark, so there are no false ones then. */
+  #homeIsBack = false;
+  /** A full exchange has begun without a reason. */
+  #wasForced = false;
   #devices: Map<Id, string> = new Map();
   #merged: string | null = null;
   #decided = 'null';
@@ -194,6 +240,7 @@ export class World implements Names {
     this.network = new SimNetwork({
       isInvalid: (rev) =>
         (this.truth.get(rev) ?? this.refused.get(rev))?.invalid ?? false,
+      falseMarks: () => this.#falseMarks(),
       note: (text) => this.note(text),
     });
   }
@@ -243,6 +290,7 @@ export class World implements Names {
 
   #newNode(role: Role): SimNode {
     this.#present[role] = new Set();
+    this.#marked[role] = new Set();
     return new SimNode({
       role,
       root: this.root,
@@ -316,8 +364,10 @@ export class World implements Names {
   }
 
   /** What a commit has changed. Nothing else can have happened since. */
-  committed(node: SimNode): void {
+  committed(node: SimNode, before: Picture): void {
     type Row = {
+      mark: Mark;
+      uid: string | null;
       rev: Position;
       collection: Id;
       kind: string;
@@ -330,7 +380,8 @@ export class World implements Names {
     const all = node.look((db) =>
       rows<Row>(
         db,
-        `SELECT rev, collection, kind, time, place, replaces
+        `SELECT rev, collection, kind, time, place, replaces, mark,
+           uid_tag AS uid
          FROM revisions ORDER BY id`,
       )
     );
@@ -342,12 +393,18 @@ export class World implements Names {
     }
     const now = new Set(all.map(({ rev }) => rev));
     if (role === 'facade') {
+      const marks = [...node.picture.cleared.values()]
+        .flatMap((all) => [...all.values()].flat());
+      const named = new Set(marks);
       for (const rev of old) {
         const t = this.truth.get(rev);
-        if (t !== undefined && !now.has(rev)) t.cleaned = true;
+        // One that a mark names is not gone because of its age.
+        if (t === undefined || now.has(rev) || named.has(t.mark)) continue;
+        t.cleaned = t.expired = true;
       }
     }
     this.#present[role] = now;
+    this.#followCleared(node, before);
     if (role === 'home') {
       this.#recordsMade(node);
       this.#followRefused(node);
@@ -365,7 +422,9 @@ export class World implements Names {
 
   #created(
     { role }: SimNode,
-    { rev, collection, kind, time, replaces }: {
+    { rev, collection, kind, time, replaces, mark, uid }: {
+      mark: Mark;
+      uid: string | null;
       rev: Position;
       collection: Id;
       kind: string;
@@ -397,6 +456,10 @@ export class World implements Names {
       missing: null,
       wasLost: false,
       cleaned: false,
+      expired: false,
+      mark,
+      uid,
+      cleared: null,
     });
     writing.created.push(rev);
     this.note(
@@ -415,6 +478,109 @@ export class World implements Names {
     }
     t.lost = null;
     t.cleaned = false;
+  }
+
+  #followCleared(node: SimNode, before: Picture): void {
+    const { role } = node;
+    const now = [...node.picture.cleared.values()].flatMap((all) => [
+      ...all.keys(),
+    ]);
+    const fresh = now.filter((rev) => !this.#marked[role].has(rev));
+    this.#marked[role] = new Set(now);
+    if (role === 'home' && !this.#isTakeOver(node)) {
+      for (const rev of fresh) this.#conflictCleared(node, before, rev);
+    }
+    for (const rev of fresh) checkCleared(this, node, rev);
+  }
+
+  /** The last commit of Home was step 3 of a full exchange. */
+  #isTakeOver(home: SimNode): boolean {
+    const merged = home.look(readExchange).waiting?.merged ?? null;
+    return merged !== null && merged !== this.#merged;
+  }
+
+  /** Home itself deleted this conflict. What apps see cannot have changed meanwhile, so `before` has the winner. */
+  #conflictCleared(home: SimNode, before: Picture, rev: Position): void {
+    const t = this.truth.get(rev)!;
+    const { id, name } = t;
+    const others = home.revisions(id, name, before);
+    const revision = others.find((one) => one.rev === rev);
+    const { candidates, shown } = home.choice(id, name, before);
+    const { visible } = home.view(id, before);
+    const winner = shown?.rev === rev
+      ? [...visible.values()].find((one) => one.uidTag === t.uid)
+      : shown;
+    if (
+      revision === undefined || !candidates.includes(revision) || !winner ||
+      winner.rev === rev
+    ) {
+      return this.fail('8-never', `Home deletes ${rev}, which is no conflict`);
+    }
+    t.cleared ??= { revision, winners: [], others: new Set(), atFacade: false };
+    for (const one of others) t.cleared.others.add(one.rev);
+    if (!t.cleared.winners.includes(winner.rev)) {
+      t.cleared.winners.push(winner.rev);
+    }
+    this.count(
+      `conflict deleted${this.network.up ? '' : ', link down'}` +
+        (this.paired ? '' : ', no Facade'),
+    );
+    this.note(`    conflict ${rev} is deleted, ${winner.rev} beats it`);
+  }
+
+  /** For something that is shown, and a true one that also names something that is shown. */
+  #falseMarks(): ClearedMark[] {
+    const { picture } = this.home;
+    const marks: ClearedMark[] = [];
+    if (this.#homeIsBack) return marks;
+    for (const id of picture.held.keys()) {
+      const shown = [...this.home.view(id).visible.values()];
+      if (shown.length === 0) continue;
+      const { rev, mark, replaces } = shown[this.clock % shown.length];
+      marks.push({ collection: id, rev, replaces });
+      this.#forged.add(rev);
+      this.count('false mark sent');
+      const [known] = picture.cleared.get(id) ?? [];
+      if (known === undefined) continue;
+      const longer = [...known[1], mark];
+      marks.push({ collection: id, rev: known[0], replaces: longer });
+      this.count('true mark sent with a false list');
+    }
+    return marks;
+  }
+
+  /**
+   * When a full exchange that nothing asked for stops after `merged`, the next session goes on without `resume`. Home
+   * takes the `merged` that arrives with the log for it, and itself for rolled back. It never begins one itself.
+   */
+  greeted(says: boolean, told: boolean): void {
+    this.#homeIsBack = says;
+    if (!says || told) return;
+    if (this.#wasForced) this.count('needless exchange seen as a rollback');
+    else this.fail('0-rollback', 'Home was not rolled back');
+  }
+
+  tookOver(
+    marks: readonly ClearedMark[],
+    falseMarks: readonly ClearedMark[],
+    rolledBack: boolean,
+  ): void {
+    const { cleared, removedCollections } = this.home.picture;
+    const told = new Set(falseMarks.map(({ rev }) => rev));
+    for (const rev of told) {
+      this.count('false mark ignored and reported');
+      if (this.#forged.has(rev)) continue;
+      this.fail('8-ignored', `Home ignores the mark of ${rev}, which is true`);
+    }
+    for (const { rev, collection } of marks) {
+      const isKnown = cleared.get(collection)?.has(rev) ?? false;
+      if (rolledBack && !isKnown && !removedCollections.has(collection)) {
+        this.fail('8-not-taken', `Home lacks ${rev} after a rollback`);
+      }
+      if (rolledBack || isKnown || told.has(rev)) continue;
+      if (removedCollections.has(collection)) continue;
+      this.fail('8-silent', `nobody hears of the false mark of ${rev}`);
+    }
   }
 
   /** Follows which decisions of the admin the present records of Home stand for. */
@@ -1145,6 +1311,11 @@ export class World implements Names {
       )
         .map(({ rev }) => rev),
     );
+    this.#marked.home = new Set(
+      [...this.home.picture.cleared.values()].flatMap((all) => [
+        ...all.keys(),
+      ]),
+    );
     this.#devices = new Map(this.home.picture.devices);
     this.#merged = this.home.look(readExchange).waiting?.merged ?? null;
     this.#decided = JSON.stringify(this.home.look(readExchange).decided);
@@ -1177,6 +1348,7 @@ export class World implements Names {
     this.#loseRefused('lost Facade', true);
     for (const t of this.truth.values()) {
       if (!t.atHome) t.lost ??= 'lost Facade';
+      if (t.cleared !== null) t.cleared.atFacade = false;
       t.atFacade = false;
     }
     for (const device of this.removedDevices) {
@@ -1414,6 +1586,50 @@ export class World implements Names {
     await this.after();
   }
 
+  /** Home deletes what lost for so many days. 0 is harsher than any setting. */
+  async clear(days: number): Promise<void> {
+    const before = seenByApps(this);
+    const { store } = this.home;
+    const limit = this.home.clock() - days * DAY + 1;
+    await store.write((db) =>
+      Promise.resolve(store.commit(
+        () => clearConflictsBefore(store, db, limit),
+        { urgent: true },
+      ))
+    );
+    this.note(`conflicts of more than ${days} days are deleted`);
+    checkClearing(this, before);
+    await this.after();
+  }
+
+  /** It must be harmless (8.5). */
+  async exchangeAll(): Promise<void> {
+    this.network.forceFull = this.#wasForced = true;
+    this.note('the next exchange is a full one');
+    await this.abandon();
+  }
+
+  /** Two phones at the two nodes change one event without the link. */
+  async #clash(a: number, b: number, c: number): Promise<void> {
+    const [one, two] = [this.phones[a % 3], this.phones[(a + 1 + b % 2) % 3]];
+    if (one.wait || two.wait) return;
+    if (c % 4) await this.setLink(false);
+    one.at = 'home';
+    two.at = 'facade';
+    const path = PATHS[c % 2];
+    const items = [...one.paths.get(path)?.items.keys() ?? []];
+    const name = items.length > 0 ? items[b % items.length] : `n${b % 4}`;
+    const uid = c % 5 === 0 ? `invite${b % 2}` : undefined;
+    for (const phone of (a >> 4) % 2 ? [one, two] : [two, one]) {
+      const other = c % 5 === 0 && phone === two ? `${name}z` : name;
+      if ((a >> 6) % 7 === 0 && phone === two) this.erase(phone, path, other);
+      else this.edit(phone, path, other, uid);
+      await this.sync(phone, path, { read: (a >> 5) % 2 === 0 });
+      this.time.advance(1000);
+      await idle();
+    }
+  }
+
   /** What an app refreshes: its calendars and those the node lists. */
   #pathsOf(phone: Phone, ...more: string[]): string[] {
     const listed = this.node(phone.at).accessOf(phone.device).keys();
@@ -1565,6 +1781,16 @@ export class World implements Names {
         await this.jump([91, 100, 181, 200][b % 4]);
         if (c % 3) await this.cleanUp('home');
         if (c % 4) await this.cleanUp('facade');
+        if (c % 5) await this.clear(30);
+        break;
+      case 'clear':
+        await this.clear([0, 0, 30][c % 3]);
+        break;
+      case 'clash':
+        await this.#clash(a, b, c);
+        break;
+      case 'exchange':
+        await this.exchangeAll();
         break;
       case 'cleanup':
         await this.cleanUp(a % 2 ? 'home' : 'facade');
@@ -1648,6 +1874,14 @@ export class World implements Names {
       return;
     }
     checkSettled(this);
+    checkConflictsCleared(this);
+    // What waited for something else goes with the clean-up at the latest.
+    for (const role of ['home', 'facade', 'home'] as const) {
+      await this.cleanUp(role);
+      await this.calm();
+    }
+    if (this.paired) checkSameState(this);
+    checkNothingLeft(this);
   }
 
   /** Tries again like an app does after 503, with the link working. */
