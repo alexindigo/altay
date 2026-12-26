@@ -203,3 +203,31 @@ Deno.test('a token refused for another calendar does not make it forget what it 
     assertEquals(await write(await askEtag()), 204);
   });
 });
+
+Deno.test('a change between the reading and the move is not taken for read', async () => {
+  await withPhone(async ({ world, move, askEtag, write, shown }) => {
+    const { vault } = world;
+    const unlock = vault.unlock.bind(vault);
+    let isFirst = true;
+    vault.unlock = async (username, password) => {
+      const session = await unlock(username, password);
+      if (session === null || password !== PASSWORD) return session;
+      const { move } = session;
+      return Object.assign(session, {
+        move: async (...args: Parameters<typeof move>) => {
+          if (isFirst) {
+            isFirst = false;
+            const work = await session.collection('work');
+            if (typeof work === 'string' || 'kind' in work) throw new Error();
+            const contentType = ICS['content-type'];
+            await work.put('a.ics', { contentType, body: changed }, {});
+          }
+          return await move(...args);
+        },
+      });
+    };
+    await move();
+    assertEquals(await write(await askEtag()), 412);
+    assertEquals(await shown(), changed);
+  });
+});

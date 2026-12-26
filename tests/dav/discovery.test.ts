@@ -267,24 +267,25 @@ Deno.test('what the store cannot answer now is asked again, not taken for empty'
   await withServer(async ({ send, vault }) => {
     const unlock = vault.unlock.bind(vault);
     const later = () => Promise.reject(new NotNowError());
-    const ask = async () => {
+    const ask = async (root: number) => {
       for (const path of ['/dav/', '/dav/calendars/anna/work/']) {
         const { status, headers } = await send('PROPFIND', path, {
           headers: { depth: '0' },
         });
+        const expected = path === '/dav/' ? root : 503;
+        assertEquals([path, status], [path, expected]);
         const wait = headers.get('retry-after');
-        if (status !== 207) assertEquals([status, wait], [503, '60']);
-        else assertEquals(path, '/dav/');
+        assertEquals(wait, status === 503 ? '60' : null);
       }
     };
     // Nothing can be told yet, not even whether the password is right.
     vault.unlock = later;
-    await ask();
+    await ask(503);
     // The access is taken away during the request.
     vault.unlock = async (username, password) => {
       const session = await unlock(username, password);
       return session && Object.assign(session, { collection: later });
     };
-    await ask();
+    await ask(207);
   });
 });
