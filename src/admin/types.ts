@@ -44,7 +44,7 @@
 // | 40 | POST   /server                     | Admin   | PairingCode      | Server        | bad_pairing_code, pairing_expired,          |
 // |    |                                    |         |                  |               | server_taken, already_paired,               |
 // |    |                                    |         |                  |               | server_unreachable, server_version          |
-// | 41 | DELETE /server                     | Admin   |                  | Server        | not_paired                                  |
+// | 41 | DELETE /server                     | Admin   | RemoveServer     | Server        | not_paired                                  |
 // | 42 | GET    /recovery                   | Admin   |                  | Recovery      |                                             |
 // | 43 | POST   /recovery/accept-loss       | Admin   | AcceptLoss       | Recovery      | changed                                     |
 // | 44 | POST   /recovery/finish            | Admin   |                  | Recovery      | not_ready                                   |
@@ -163,7 +163,12 @@ export type SignedIn = {
   person: { id: Id; name: string; username: string; role: Role };
   /** Of the running program, such as `1.0.0`. */
   version: string;
+  /** Decides which commands the pages show. `null` when it is not known. */
+  installation: Installation | null;
 };
+
+export const INSTALLATIONS = ['compose', 'docker', 'service'] as const;
+export type Installation = typeof INSTALLATIONS[number];
 
 export type SignIn = { username: string; password: string };
 
@@ -370,6 +375,11 @@ export type Overview = {
 };
 
 export type Attention =
+  /**
+   * Somebody may have had the removed public server, and so many collections still have a key that it knew. Home tries
+   * again by itself, and it ends when all have a new one.
+   */
+  | { kind: 'keys'; collections: number }
   /** No room on the disk of Home: new changes are refused, and only deletions still work. It ends by itself. */
   | { kind: 'home-full' }
   | { kind: 'conflict'; item: ConflictItem; clockDifference: number | null }
@@ -445,6 +455,13 @@ export type Certificate =
 
 /** The whole text that the public server printed. */
 export type PairingCode = { code: string };
+
+/**
+ * `exposed`: somebody may have had access to the public server. Home then has its certificate revoked at once and gives
+ * every collection a new key, and goes on with that until it has worked. The passwords of the devices stay: each device
+ * has to be removed and added again.
+ */
+export type RemoveServer = { exposed: boolean };
 
 // Conflicts and history
 
@@ -708,7 +725,7 @@ export type Routes = {
   'POST /unreadable/:edit/checked': { request: null; answer: null };
   'GET /server': { request: null; answer: Server };
   'POST /server': { request: PairingCode; answer: Server };
-  'DELETE /server': { request: null; answer: Server };
+  'DELETE /server': { request: RemoveServer; answer: Server };
   'GET /recovery': { request: null; answer: Recovery };
   'POST /recovery/accept-loss': { request: AcceptLoss; answer: Recovery };
   'POST /recovery/finish': { request: null; answer: Recovery };

@@ -12,6 +12,7 @@ import {
 } from '#altay/store/admin/items.ts';
 import { countPeople } from '#altay/store/admin/people.ts';
 import { recoveryState } from '#altay/store/admin/restores.ts';
+import { countExposed } from '#altay/store/link/keep.ts';
 import { minutesOf } from './link-minutes.ts';
 import type { Found, LinkStatus, PublicServer } from './ports.ts';
 import type { Address } from './profile.ts';
@@ -95,6 +96,8 @@ async function attentionOf(
 ): Promise<{ first: Attention[]; total: number }> {
   const all: (() => Attention | Promise<Attention>)[] = [];
   if (isFull) all.push(() => ({ kind: 'home-full' }));
+  const exposed = countExposed(db);
+  if (exposed > 0) all.push(() => ({ kind: 'keys', collections: exposed }));
   const recovery = recoveryState(db, found);
   if (recovery !== 'none') {
     all.push(() => ({ kind: 'recovery', state: recovery }));

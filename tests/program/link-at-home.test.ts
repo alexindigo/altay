@@ -38,13 +38,13 @@ Deno.test('an unpairing that fails leaves the pairing as it was', async () => {
     `CREATE TRIGGER no BEFORE UPDATE ON node BEGIN SELECT RAISE(ABORT, 'no'); END`,
   );
   await until(() => Promise.resolve(calls > 0), 'the first call');
-  await assertRejects(() => link.unpair());
+  await assertRejects(() => link.unpair(true));
   const before = calls;
   await until(
     () => Promise.resolve(calls > before),
     'a call after the failure',
   );
   await node.sql('DROP TRIGGER no');
-  await link.unpair();
+  await link.unpair(false);
   assertEquals(link.link(), null);
 });

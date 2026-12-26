@@ -101,21 +101,55 @@ export class StoredCertificate implements CertificateStore {
   }
 }
 
-/** Home's part: the keys it made, and the last chain from the Facade with its key. */
+/** Home's part. The keys are its own, and the chains come from the Facade. */
 export type HomeCertificate = {
+  /** For the present Facade, and for no other one. */
   wanted: PutTlsRequest | null;
+  /** The last good one, also from a Facade before. */
   served: Credential | null;
+  /** Certificates of earlier Facades. The authority has not confirmed yet that they are revoked. */
+  revoke: Credential[];
+  /** Collections whose keys somebody may have read on a Facade, and that have no new one yet. */
+  exposed: Id[];
 };
+
+const NO_CERTIFICATE: HomeCertificate = {
+  wanted: null,
+  served: null,
+  revoke: [],
+  exposed: [],
+};
+
+function readHomeCertificate(db: Database): HomeCertificate {
+  return {
+    ...NO_CERTIFICATE,
+    ...readLink<Partial<HomeCertificate>>(db, 'certificate'),
+  };
+}
+
+/** How many collections still have a key that a removed Facade knew. */
+export function countExposed(db: Database): number {
+  return readHomeCertificate(db).exposed.length;
+}
+
+export type CertificateChange = (state: HomeCertificate) => HomeCertificate;
+
+/** Part of a transaction. */
+export function changeHomeCertificate(
+  db: Database,
+  change: CertificateChange,
+): void {
+  writeLink(db, 'certificate', change(readHomeCertificate(db)));
+}
 
 export class StoredHomeCertificate {
   constructor(private readonly store: Store) {}
 
   read(): HomeCertificate {
-    return look<HomeCertificate>(this.store, 'certificate') ??
-      { wanted: null, served: null };
+    return this.store.look(readHomeCertificate);
   }
 
-  write(state: HomeCertificate): void {
-    this.store.commitNow((db) => writeLink(db, 'certificate', state));
+  change(change: CertificateChange): void {
+    this.store.commitNow((db) => changeHomeCertificate(db, change));
   }
 }

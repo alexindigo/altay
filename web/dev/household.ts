@@ -6,6 +6,7 @@ import type {
   Collection,
   Contents,
   DeviceKind,
+  Installation,
   ItemContent,
   ItemRef,
   Link,
@@ -63,6 +64,7 @@ export type Household = {
   setupDone: boolean;
   /** Who is signed in. */
   session: string | null;
+  installation: Installation | null;
   failures: number;
   pausedUntil: number | null;
   people: Member[];
@@ -75,6 +77,8 @@ export type Household = {
   certificate: Certificate;
   /** The disk of Home. */
   isFull: boolean;
+  /** Collections with a key that a removed server knew. */
+  keysLeft: number;
   browsers: Browser[];
   settings: Settings;
   recovery:
@@ -363,6 +367,7 @@ function everyday(): Household {
     publicName: 'sync.vale.example',
     setupDone: true,
     session: 'mara',
+    installation: 'compose',
     failures: 0,
     pausedUntil: null,
     people: people.map((one) => ({ ...one })),
@@ -378,6 +383,7 @@ function everyday(): Household {
       source: 'server',
     },
     isFull: false,
+    keysLeft: 0,
     browsers: [
       { id: 'mac', name: 'Safari on Mac', lastUsed: NOW, current: true },
       {
@@ -537,6 +543,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     browsers: [],
   }),
   'signed-out': () => ({ session: null }),
+  'unknown-installation': () => ({ installation: null }),
   paused: () => ({
     session: null,
     failures: 10,
@@ -565,6 +572,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   }),
   'expired-files': () => ({ certificate: expiredFiles }),
   'home-full': () => ({ isFull: true }),
+  'keys-left': () => ({ ...localOnly(), keysLeft: 2 }),
   'storage-full': () => ({
     link: {
       ...healthy(),

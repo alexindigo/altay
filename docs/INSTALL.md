@@ -140,6 +140,34 @@ new code, and the code is gone when there is an admin.
 A device can only be added when Altay has a public name and a certificate that
 is valid.
 
+### A forgotten web password
+
+The admin can give everybody else a new one in the pages. For the admin there is
+a command, which works while Altay runs. It asks for the new password twice, and
+then signs out all browsers of that person. Devices are not affected.
+
+With Compose, in the folder `deploy/docker`:
+
+```sh
+docker compose exec altay altay password anna
+```
+
+With Docker alone:
+
+```sh
+docker exec -it altay altay password anna
+```
+
+As a service:
+
+```sh
+(cd /etc/altay && runuser -u altay -- altay password anna)
+```
+
+`anna` is the username. Never write the password into the command: other users
+of the machine could read it. Another program can give it as one line on the
+standard input.
+
 ## 6. Add a Facade
 
 You need a small server with a public address, such as a VPS, x86_64 or arm64,
@@ -210,6 +238,25 @@ It then starts as a new Facade, with a new code in its log. Changes that Home
 had not received are gone. Altay never removes the data of a Home this way. If
 it cannot read what is there, it keeps it as `before-unpair-<time>.sqlite` and
 says so.
+
+A new Facade always gets a new key for HTTPS. Phones at home use the old
+certificate until the new one is there. Then Home has the old one revoked.
+
+### If somebody may have had access to the Facade
+
+1. Turn that server off. While the public name points at it, it could get a new
+   certificate.
+2. In the pages of Home, remove the public server and choose **Somebody may have
+   had access to it**. Home then has the certificate revoked at once and gives
+   every calendar and address book a new key. If something of that fails, Home
+   tries again until it has worked, also after a restart. While a calendar or
+   address book has no new key yet, the overview says so. Phones at home may not
+   connect until there is a new certificate.
+3. Pair a new Facade on a clean server.
+4. Remove each device and add it again: the running server could see their
+   passwords. Home cannot do this for you.
+
+What was on the old server by then stays readable for whoever took it.
 
 ## 7. Where things are
 
@@ -291,6 +338,24 @@ from after the backup are not in it, so a device that you had removed since then
 is back. With a Facade, Home gets back the calendars and contacts that crossed,
 but not edits that were listed as not applied after the backup.
 
+### Get back what was deleted
+
+Without a Facade, a restore brings back everything that is in the backup. With a
+Facade it does not bring back what was deleted since then: the Facade still
+knows the deletions and sends them again.
+
+- **One event, task or contact** needs no restore. Open its history in the pages
+  of Home, under **Conflicts and history**, and restore the version from before.
+- **A whole calendar, or many events**, need the backup and a Facade that has
+  forgotten its Home. What only the Facade has is lost then, and so is every
+  change since the backup:
+
+  1. End the pairing on the Facade with `altay unpair --yes`, as in section 6.
+  2. Restore the backup at home, as above.
+  3. In the pages of Home, remove the public server. The backup still has the
+     old one.
+  4. Pair again, with the new code from the log of the Facade.
+
 ### Restore on another machine
 
 Install Altay there first, as in section 3 or 4. Then bring the file to the
@@ -329,16 +394,17 @@ database. [defaults/altay.toml](../defaults/altay.toml) explains all of them. A
 variable wins over the file `altay.toml`, which Altay reads from the folder
 where it starts, or from the path in `ALTAY_CONFIG`.
 
-| # | Variable                                     | Meaning                                          | Default                                 |
-| - | -------------------------------------------- | ------------------------------------------------ | --------------------------------------- |
-| 1 | `ALTAY_ROLE`                                 | `home` or `facade`                               | `home`                                  |
-| 2 | `ALTAY_DATA`                                 | Folder of the database                           | `data`, in the image `/data`            |
-| 3 | `ALTAY_NAME`                                 | The name that apps use                           | None. No device can be added without it |
-| 4 | `ALTAY_HTTPS_BIND`, `ALTAY_HTTPS_PORT`       | Address and port for apps. `::` is IPv4 and IPv6 | `0.0.0.0`, `443`                        |
-| 5 | `ALTAY_HTTPS_CERTIFICATE`, `ALTAY_HTTPS_KEY` | The certificate files                            | None                                    |
-| 6 | `ALTAY_HTTP_BIND`, `ALTAY_HTTP_PORT`         | Address and port for the browser                 | `0.0.0.0`, `80`                         |
-| 7 | `ALTAY_LINK_BIND`, `ALTAY_LINK_PORT`         | Facade only: where Home connects                 | `0.0.0.0`, `8443`                       |
-| 8 | `ALTAY_LOG_LEVEL`                            | `error`, `warning`, `info` or `debug`            | `info`                                  |
+| # | Variable                                     | Meaning                                                         | Default                                             |
+| - | -------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------- |
+| 1 | `ALTAY_ROLE`                                 | `home` or `facade`                                              | `home`                                              |
+| 2 | `ALTAY_DATA`                                 | Folder of the database                                          | `data`, in the image `/data`                        |
+| 3 | `ALTAY_NAME`                                 | The name that apps use                                          | None. No device can be added without it             |
+| 4 | `ALTAY_HTTPS_BIND`, `ALTAY_HTTPS_PORT`       | Address and port for apps. `::` is IPv4 and IPv6                | `0.0.0.0`, `443`                                    |
+| 5 | `ALTAY_HTTPS_CERTIFICATE`, `ALTAY_HTTPS_KEY` | The certificate files                                           | None                                                |
+| 6 | `ALTAY_HTTP_BIND`, `ALTAY_HTTP_PORT`         | Address and port for the browser                                | `0.0.0.0`, `80`                                     |
+| 7 | `ALTAY_LINK_BIND`, `ALTAY_LINK_PORT`         | Facade only: where Home connects                                | `0.0.0.0`, `8443`                                   |
+| 8 | `ALTAY_LOG_LEVEL`                            | `error`, `warning`, `info` or `debug`                           | `info`                                              |
+| 9 | `ALTAY_INSTALLATION`                         | `compose`, `docker` or `service`: which commands the pages show | Set by the image, the Compose files and the service |
 
 A wrong or unknown setting stops the start, and the log names all of them at
 once. The log never has names of people, calendars or files, and no passwords.

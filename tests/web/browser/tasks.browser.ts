@@ -673,6 +673,40 @@ Deno.test('tasks', async (t) => {
       await page.sees('Home only');
     });
 
+    await task('see that a removed server still knows keys', {
+      scenario: 'keys-left',
+    }, async (page) => {
+      await page.sees('Some keys are not replaced yet');
+      await page.sees('2 calendars or address books still have');
+    });
+
+    await task('what a restore says of deletions, also with an old backup', {
+      scenario: 'restored',
+      hash: '#/recovery',
+    }, async (page) => {
+      await page.sees('Deleted items may reappear.');
+      await page.sees('Most of what was deleted since the backup stays');
+      await page.sees('deletions of the last 180 days');
+    });
+
+    await task('remove a public server that somebody broke into', {
+      hash: '#/server/remove',
+    }, async (page) => {
+      const left = 'remove each device and add it again';
+      assertEquals(await page.has(left), false);
+      await page.click('Somebody may have had access to it.');
+      await page.sees(left);
+      await page.click('Somebody may have had access to it.');
+      assertEquals(await page.has(left), false);
+      await page.click('Somebody may have had access to it.');
+      await page.click(
+        'I understand that changes still waiting to reach Home will be lost.',
+      );
+      await page.click('Remove public server');
+      await page.title('Devices');
+      await page.sees(`Now ${left}.`);
+    });
+
     await task('remove a person and hand a calendar over', {
       scenario: 'shared-by-member',
       hash: '#/people/theo/remove',

@@ -3,7 +3,7 @@ import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import { decodePairingCode } from '#altay/net/pairing-code.ts';
 import type { PublicServer } from './ports.ts';
 import { Refusal } from './refusal.ts';
-import type { ErrorCode } from './types.ts';
+import type { ErrorCode, RemoveServer } from './types.ts';
 
 export async function pairServer(
   server: PublicServer,
@@ -19,9 +19,12 @@ export async function pairServer(
   }
 }
 
-export async function unpairServer(server: PublicServer): Promise<void> {
+export async function unpairServer(
+  server: PublicServer,
+  { exposed }: RemoveServer,
+): Promise<void> {
   if (server.link() === null) throw new Refusal('not_paired');
-  await server.unpair();
+  await server.unpair(exposed);
 }
 
 function refusalOf(error: unknown): Refusal | null {

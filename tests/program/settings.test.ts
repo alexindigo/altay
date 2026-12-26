@@ -26,6 +26,7 @@ Deno.test('the defaults are complete', () => {
     role: 'home',
     data: 'data',
     name: '',
+    installation: '',
     https: { bind: '0.0.0.0', port: 443, certificate: '', key: '' },
     http: { bind: '0.0.0.0', port: 80 },
     link: { bind: '0.0.0.0', port: 8443 },
@@ -69,7 +70,7 @@ Deno.test('a missing default is a mistake, not a guess', () => {
     () => readSettings({ defaults: '', file: null, environment: {} }),
     SettingsError,
   );
-  assertEquals(problems.length, 12);
+  assertEquals(problems.length, 13);
   assertEquals(problems[0], 'role (ALTAY_ROLE) is missing');
 });
 
@@ -95,4 +96,14 @@ Deno.test('a file that the operator names has to be there', async () => {
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
+});
+
+Deno.test('the installation is one that Altay knows, or not known', () => {
+  const installed = (value: string) =>
+    read(null, { ALTAY_INSTALLATION: value });
+  assertEquals(installed('compose').installation, 'compose');
+  assertEquals(installed('').installation, '');
+  assertEquals(problemsOf(null, { ALTAY_INSTALLATION: 'snap' }), [
+    'installation (ALTAY_INSTALLATION) must be one of: compose, docker, service',
+  ]);
 });

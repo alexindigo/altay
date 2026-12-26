@@ -7,7 +7,7 @@ export type Screen = {
   as?: string;
   hash: string;
   /** What has to be done on the page to get there. */
-  steps?: 'sign-in' | 'code' | 'person' | 'expired' | {
+  steps?: 'sign-in' | 'code' | 'person' | 'expired' | 'exposed' | {
     connect: 'iPhone' | 'Mac' | 'DAVx5' | 'Thunderbird';
   };
   /** Not one of the pictures of the design. */
@@ -143,6 +143,7 @@ export const screens: Screen[] = [
   extra('x-restarted', 'Home was restarted, link down', '#/', 'restarted'),
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
   extra('x-home-full', 'Home full', '#/', 'home-full'),
+  extra('x-keys-left', 'Keys not replaced yet', '#/', 'keys-left'),
   extra(
     'x-expired-files',
     'Certificate files have expired',
@@ -190,6 +191,19 @@ export const screens: Screen[] = [
     'Review without a public server',
     '#/recovery',
     'restored-unpaired',
+  ),
+  extra(
+    'x-unpair-exposed',
+    'Remove a public server that somebody had access to',
+    '#/server/remove',
+    'everyday',
+    { steps: 'exposed' },
+  ),
+  extra(
+    'x-all-commands',
+    'Backup, installation not known',
+    '#/settings/backup',
+    'unknown-installation',
   ),
   extra('x-no-review', 'Nothing to review', '#/recovery', 'everyday'),
   extra('x-missing', 'No such page', '#/nothing', 'everyday'),

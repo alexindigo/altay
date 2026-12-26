@@ -1,6 +1,12 @@
 // The files of a database, as files. SQLite keeps two more beside each.
 import { join } from '@std/path';
+import type { Database } from '#altay/store/database.ts';
 import { localTime } from './log.ts';
+
+/** For `using`. */
+export function closing(db: Database): Disposable & { db: Database } {
+  return { db, [Symbol.dispose]: () => db.close() };
+}
 
 export function exists(path: string): boolean {
   try {

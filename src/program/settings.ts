@@ -1,4 +1,5 @@
 // The settings of the program: the complete defaults, then the file of the operator, then the environment.
+import { type Installation, INSTALLATIONS } from '#altay/admin/types.ts';
 import { parseToml, type Value } from './toml.ts';
 
 export type Address = { bind: string; port: number };
@@ -7,6 +8,7 @@ export type Settings = {
   role: 'home' | 'facade';
   data: string;
   name: string;
+  installation: Installation | '';
   https: Address & { certificate: string; key: string };
   http: Address;
   link: Address;
@@ -44,7 +46,9 @@ const port: Check = (value) =>
     ? null
     : 'must be a number from 0 to 65535';
 const oneOf = (words: readonly string[]): Check => (value) =>
-  words.includes(String(value)) ? null : `must be one of: ${words.join(', ')}`;
+  words.includes(String(value))
+    ? null
+    : `must be one of: ${words.filter(Boolean).join(', ')}`;
 const hostname: Check = (value) =>
   value === '' || typeof value === 'string' && NAME.test(value)
     ? null
@@ -55,6 +59,7 @@ const CHECKS: Record<string, Check> = {
   'role': oneOf(['home', 'facade']),
   'data': filled,
   'name': hostname,
+  'installation': oneOf(['', ...INSTALLATIONS]),
   'https.bind': filled,
   'https.port': port,
   'https.certificate': text,

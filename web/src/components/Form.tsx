@@ -328,6 +328,26 @@ export function RadioGroup(
   );
 }
 
+/** Something that can be true or not. */
+export function CheckBox(
+  props: {
+    name: string;
+    onChange(checked: boolean): void;
+    children: JSX.Element;
+  },
+) {
+  return (
+    <label class='pick'>
+      <input
+        type='checkbox'
+        name={props.name}
+        onChange={(event) => props.onChange(event.currentTarget.checked)}
+      />
+      <span>{props.children}</span>
+    </label>
+  );
+}
+
 /** For something that cannot be undone. */
 export function Acknowledge(props: { children: JSX.Element }) {
   const problem = useContext(Problems);

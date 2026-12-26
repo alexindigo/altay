@@ -97,3 +97,36 @@ Deno.test('the clean-up runs from time to time, and goes on after a failure', as
   assertEquals([reports.length, await count()], [1, 1]);
   await cleaning.close();
 });
+
+Deno.test('a clean-up that is asked for does not wait, also not for the next time', async () => {
+  const { node } = await single();
+  await using _ = node;
+  const time = new SimTime(0);
+  let runs = 0;
+  const { write } = node.store;
+  const cleaning = startCleanUp(node.store, { timing: time.timing });
+  let atWork = Promise.withResolvers<void>();
+  node.store.write = async (work) => {
+    runs++;
+    await atWork.promise;
+    return await write.call(node.store, work) as never;
+  };
+  cleaning.now();
+  await idle();
+  assertEquals(runs, 1);
+  // It has begun with the old settings, so there is one more.
+  cleaning.now();
+  atWork.resolve();
+  await idle();
+  assertEquals(runs, 2);
+  time.advance(60_000);
+  await idle();
+  assertEquals(runs, 2);
+  atWork = Promise.withResolvers();
+  cleaning.now();
+  await idle();
+  const closing = cleaning.close();
+  atWork.resolve();
+  await closing;
+  assertEquals(runs, 3);
+});

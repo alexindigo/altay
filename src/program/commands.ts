@@ -1,5 +1,7 @@
 // The commands besides `serve`. They speak to a person and not to a log.
 import { backUp, restore } from './backup.ts';
+import { giveNewPassword } from './new-password.ts';
+import { type Input, readNewPassword } from './password-input.ts';
 import { isHealthy } from './health.ts';
 import { loadSettings, type Settings, SettingsError } from './settings.ts';
 import { StartError } from './start-error.ts';
@@ -58,6 +60,25 @@ To do it, stop Altay and use: altay unpair --yes`,
       : `This data could not be read, so it was not removed: perhaps it is not from a Facade. It is kept as ${kept}.
 Remove it yourself when you are sure that nobody needs it.`;
     return Promise.resolve(`${done}\nStart Altay for a new pairing code.`);
+  });
+}
+
+/** For someone who forgot theirs, above all the admin, whom nobody else can help. */
+export function runPassword(
+  username: string,
+  input: Input = Deno.stdin,
+  say = (text: string) =>
+    void Deno.stderr.writeSync(new TextEncoder().encode(text)),
+): Promise<number> {
+  return run(async ({ role, data }) => {
+    if (role !== 'home') {
+      throw new StartError(
+        'not-home',
+        'This is for Home. A Facade has no web pages.',
+      );
+    }
+    await giveNewPassword(data, username, () => readNewPassword(input, say));
+    return 'The new web password works now. All browsers of this person are signed out.';
   });
 }
 

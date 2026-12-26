@@ -46,6 +46,31 @@ export class Bell {
   }
 }
 
+/** A bell for one who may be busy: a ring that nobody waited for ends the next wait. */
+export class Alarm {
+  readonly #bell = new Bell();
+  #rung = false;
+
+  ring(): void {
+    this.#rung = true;
+    this.#bell.ring();
+  }
+
+  /** `ms` is `null` when only a ring or `signal` ends it. */
+  async wait(
+    ms: number | null,
+    timing: Timing,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (!this.#rung) {
+      await (ms === null
+        ? this.#bell.next(signal)
+        : ringOrTime(this.#bell, ms, timing, signal));
+    }
+    this.#rung = false;
+  }
+}
+
 /** The bell or the time, whichever is first. Leaves nothing behind. */
 export async function ringOrTime(
   bell: Bell,

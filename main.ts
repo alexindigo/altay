@@ -4,6 +4,7 @@ import {
   isFileCommand,
   runFileCommand,
   runHealth,
+  runPassword,
   runUnpair,
 } from './src/program/commands.ts';
 import { serve } from './src/program/serve.ts';
@@ -14,6 +15,7 @@ const USAGE = `Usage: altay [command]
   backup <file>    Copy the data of Home into a new file, also while it runs
   restore <file>   Put a backup in place of the data of a stopped Home
   unpair           End the pairing of a stopped Facade, and remove its data
+  password <name>  Set a new web password for this username, also while it runs
   health           Ask the Altay on this machine whether it works
   --version        Show the version
   --help           Show this text
@@ -33,6 +35,13 @@ async function main(args: string[]): Promise<number> {
     return rest.length === (isCertain ? 1 : 0)
       ? await runUnpair(isCertain)
       : misused();
+  }
+  if (command === 'password') {
+    if (rest.length === 1) return await runPassword(rest[0]);
+    console.error(
+      'Use: altay password <name>. It asks for the password, which must not be a part of the command.',
+    );
+    return 2;
   }
   if (rest.length > 0) return misused();
   switch (command) {

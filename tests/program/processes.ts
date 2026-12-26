@@ -1,6 +1,6 @@
 // Altay in processes of its own, as an operator runs it. They can reach nothing but this machine, whatever the
 // code does.
-import { assertEquals } from '@std/assert';
+import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { fromFileUrl } from '@std/path';
 
 const PERMISSIONS = [
@@ -10,7 +10,7 @@ const PERMISSIONS = [
   '--allow-net=127.0.0.1',
 ];
 const MAIN = fromFileUrl(new URL('../../main.ts', import.meta.url));
-const FACADE = fromFileUrl(new URL('./facade-process.ts', import.meta.url));
+const SERVE = fromFileUrl(new URL('./serve-process.ts', import.meta.url));
 
 type Environment = Record<string, string>;
 type Ports = { https: number; http: number; link: number };
@@ -20,6 +20,7 @@ function command(
   args: string[],
   environment: Environment,
   stderr: 'inherit' | 'piped',
+  stdin: 'null' | 'piped' = 'null',
 ): Deno.Command {
   // Of the settings of whoever runs the test, nothing may reach Altay.
   const own = ['HOME', 'PATH', 'TMPDIR', 'DENO_DIR'].flatMap((name) => {
@@ -30,7 +31,7 @@ function command(
     args: ['run', '--quiet', ...PERMISSIONS, script, ...args],
     clearEnv: true,
     env: { ...Object.fromEntries(own), ...environment },
-    stdin: 'null',
+    stdin,
     stdout: 'piped',
     stderr,
   });
@@ -52,6 +53,34 @@ export async function altay(
   return text;
 }
 
+/**
+ * `altay password`, with the password from another program. While it runs, nothing that other users of the machine can
+ * read may have it.
+ */
+export async function altayPassword(
+  username: string,
+  password: string,
+  environment: Environment,
+): Promise<string> {
+  const args = ['password', username];
+  const child = command(MAIN, args, environment, 'piped', 'piped').spawn();
+  const known = await Promise.all(
+    ['cmdline', 'environ'].map((name) =>
+      Deno.readTextFile(`/proc/${child.pid}/${name}`)
+    ),
+  );
+  assertStringIncludes(known[0], username);
+  const writer = child.stdin.getWriter();
+  await writer.write(new TextEncoder().encode(`${password}\n`));
+  await writer.close();
+  const { code, stdout, stderr } = await child.output();
+  const text = [stdout, stderr].map((one) => new TextDecoder().decode(one))
+    .join('');
+  assertEquals(code, 0, text);
+  assert(![...known, text].join('').includes(password));
+  return text;
+}
+
 /** One node, from its start until it is asked to stop. */
 export class Program implements AsyncDisposable {
   readonly log: string[] = [];
@@ -66,18 +95,14 @@ export class Program implements AsyncDisposable {
     this.#reading = this.#read();
   }
 
-  static home(environment: Environment): Promise<Program> {
-    return this.#start(command(MAIN, [], environment, 'inherit'));
-  }
-
   /** `root` is the file with the certificate of the authority whose directory is at `directory`. */
-  static facade(
+  static serve(
     environment: Environment,
     directory: string,
     root: string,
   ): Promise<Program> {
     const args = [directory, root];
-    return this.#start(command(FACADE, args, environment, 'inherit'));
+    return this.#start(command(SERVE, args, environment, 'inherit'));
   }
 
   static async #start(made: Deno.Command): Promise<Program> {

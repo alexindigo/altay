@@ -1,7 +1,7 @@
-// For tests only: `altay serve` as a Facade that gets its certificate from an authority on this machine. The real
-// `main.ts` would ask Let's Encrypt as soon as it is paired.
+// For tests only: `altay serve` with an authority on this machine. After pairing, the real `main.ts` would ask Let's
+// Encrypt: as a Facade for a certificate, and as Home to revoke an old one.
 //
-//   deno run --allow-net=127.0.0.1 ... tests/program/facade-process.ts <directory URL> <file with the root>
+//   deno run --allow-net=127.0.0.1 ... tests/program/serve-process.ts <directory URL> <file with the root>
 import { serve } from '#altay/program/serve.ts';
 
 const [directory, root] = Deno.args;

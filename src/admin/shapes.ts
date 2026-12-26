@@ -20,6 +20,7 @@ import type {
   PairingCode,
   PersonChange,
   RemovePerson,
+  RemoveServer,
   RestoreVersion,
   Settings,
   Setup,
@@ -80,6 +81,11 @@ export const restoreVersion = object<RestoreVersion>({
   seen: list(any),
 });
 export const pairingCode = object<PairingCode>({ code: any });
+const yesOrNo: Shape<boolean> = (value) => {
+  if (typeof value !== 'boolean') throw new BadShape();
+  return value;
+};
+export const removeServer = object<RemoveServer>({ exposed: yesOrNo });
 /** Which numbers are days is said later. */
 const number: Shape<number> = (value) => {
   if (typeof value !== 'number') throw new BadShape();
