@@ -1,0 +1,25 @@
+{
+  "name": "altay",
+  "version": "0.0.0",
+  "description": "Self-hosted calendar and contacts server",
+  "license": "AGPL-3.0-or-later",
+  "exports": "./main.ts",
+  "nodeModulesDir": "none",
+  "lock": { "path": "./deno.lock", "frozen": true },
+  "tasks": {
+    "check": "deno fmt --check && deno lint && deno check",
+    "test": "deno test --allow-read --allow-write --allow-net --allow-env"
+  },
+  "imports": {
+    "#altay/": "./src/",
+    "@pathfinder/pathfinder": "jsr:@pathfinder/pathfinder@0.2.4",
+    "@std/assert": "jsr:@std/assert@1.0.19",
+    "@std/encoding": "jsr:@std/encoding@1.0.11",
+    "@std/path": "jsr:@std/path@1.1.6",
+    "@std/xml": "jsr:@std/xml@0.2.0",
+    "ical.js": "npm:ical.js@2.2.1"
+  },
+  "fmt": { "singleQuote": true, "exclude": ["model", "tests/fixtures"] },
+  "lint": { "exclude": ["model", "tests/fixtures"] },
+  "exclude": ["model"]
+}
