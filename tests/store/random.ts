@@ -44,18 +44,32 @@ export function histories(name: string, usual: number) {
   return { count, seed };
 }
 
-/** Runs one history after the other, each with its own seed, and names the one that fails. */
+/**
+ * Runs many histories, each with its own seed, and names the one that fails. Every lane works through
+ * its share alone, at the same time as the others.
+ */
 export async function runHistories(
   name: string,
   usual: number,
-  history: (random: Random, index: number) => void | Promise<void>,
+  history: (random: Random, index: number, lane: number) => unknown,
+  lanes = 1,
 ): Promise<void> {
   const { count, seed } = histories(name, usual);
-  for (let index = 0; index < count; index++) {
-    try {
-      await history(new Random(seed + index), index);
-    } catch (error) {
-      throw new Error(`${name}: seed ${seed + index} fails`, { cause: error });
+  let next = 0;
+  const work = async (lane: number) => {
+    while (next < count) {
+      const index = next++;
+      try {
+        await history(new Random(seed + index), index, lane);
+      } catch (error) {
+        next = count;
+        throw new Error(`${name}: seed ${seed + index} fails`, {
+          cause: error,
+        });
+      }
     }
-  }
+  };
+  const all = Array.from({ length: lanes }, (_, lane) => work(lane));
+  const ends = await Promise.allSettled(all);
+  for (const end of ends) if (end.status === 'rejected') throw end.reason;
 }
