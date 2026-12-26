@@ -32,6 +32,7 @@ type Shelf = {
   known: Set<string>;
   /** An app showed a token from the future. Its next listing must not be older. */
   lagging: boolean;
+  refused: { name: string; item: NewItem }[];
 };
 type Place = { shelf: Shelf; access: Access };
 type User = { password: string; places: Map<string, Place> };
@@ -100,6 +101,7 @@ export class FakeVault implements Vault {
       entries: new Map(),
       known: new Set(),
       lagging: false,
+      refused: [],
     };
     this.#user(username).places.set(path, { shelf, access: 'write' });
   }
@@ -201,6 +203,7 @@ export class FakeVault implements Vault {
       entries: new Map(),
       known: new Set(),
       lagging: false,
+      refused: [],
     };
     user.places.set(path, { shelf, access: 'write' });
     return { kind: 'ok', etag: null, created: true };
@@ -274,10 +277,11 @@ export class FakeVault implements Vault {
   ): Keeping {
     if (this.#full) return { kind: 'failed', reason: 'StorageFullError' };
     const isKnown = shelf.entries.get(name)?.shown?.item.body === item.body ||
-      this.refused.some((one) =>
-        one.path === path && one.name === name && one.item.body === item.body
+      shelf.refused.some((one) =>
+        one.name === name && one.item.body === item.body
       );
     if (isKnown) return { kind: 'not-kept' };
+    shelf.refused.push({ name, item });
     this.refused.push({ path, name, item });
     return { kind: 'kept' };
   }
