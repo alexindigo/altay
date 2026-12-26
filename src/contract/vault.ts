@@ -30,15 +30,18 @@ export interface Collection {
   /** Also the value of `getctag`. */
   readonly token: string;
   setProps(change: Partial<Omit<Props, 'components'>>): Promise<Result>;
-  /** One consistent view. */
-  list(): Promise<{ token: string; items: Listed[] }>;
+  /** One consistent view. `behind`: an older list would make the app remove or revert events. */
+  list(): Promise<Listing | Behind>;
   /** `null` for each name that does not exist. */
   get(names: string[]): Promise<(Item | null)[]>;
-  all(): AsyncIterable<Item>;
+  /** For queries over the whole collection. `behind` as for `list`. */
+  all(): Promise<AsyncIterable<Item> | Behind>;
   put(name: string, item: NewItem, when: Condition): Promise<Result>;
   remove(name: string, when: Condition): Promise<Result>;
   changes(token: string): Promise<Changes>;
 }
+
+export type Listing = { kind: 'ok'; token: string; items: Listed[] };
 
 export type Behind = { kind: 'behind'; retryAfter: number };
 
