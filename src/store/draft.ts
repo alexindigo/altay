@@ -1,23 +1,36 @@
 // A write that is being prepared: its positions, its log entries and its sealed revisions.
 import type { Id, Position } from '#altay/contract/ids.ts';
-import type { Entry, OtherEntry, Plain } from '#altay/contract/revision.ts';
+import type {
+  Entry,
+  OtherEntry,
+  Plain,
+  Revision,
+} from '#altay/contract/revision.ts';
 import { formatPosition } from '#altay/crypto/ids.ts';
 import type { CollectionKeys } from '#altay/crypto/keys.ts';
 import { type Edit, sealRevision } from '#altay/crypto/revision.ts';
 import type { Database } from './database.ts';
 import { appendEntries, readNode, setLatest } from './log.ts';
+import type { Device } from './place.ts';
+import { endedBy } from './refuse.ts';
+import { deleteRefused, insertRefused } from './refused.ts';
 import { holdRevisions, type Marked, withMark } from './revisions.ts';
 import type { Store } from './store.ts';
 
 export class Draft {
   readonly entries: Entry[] = [];
   readonly revisions: Marked[] = [];
+  readonly refused: { revision: Revision; device: Device }[] = [];
+  /** Refused edits that a new version makes needless. */
+  readonly ended: Position[] = [];
   readonly #run: Id;
+  readonly #db: Database;
   #seq: number;
 
   /** Only within a write, so that nobody else takes the same positions. */
   constructor(run: Id, db: Database) {
     this.#run = run;
+    this.#db = db;
     this.#seq = readNode(db).seq;
   }
 
@@ -41,7 +54,24 @@ export class Draft {
     );
     this.entries.push({ at, type: 'revision', revision: marked.revision });
     this.revisions.push(marked);
+    this.ended.push(
+      ...await endedBy(this.#db, keys, marked.revision, plain),
+    );
     return marked;
+  }
+
+  /** An edit that an app lost with 412. It is no version of anything. */
+  async refuse(
+    keys: CollectionKeys,
+    edit: Omit<Edit, 'rev' | 'replaces'>,
+    plain: Plain,
+    device: Device,
+  ): Promise<void> {
+    const at = this.next();
+    const whole = { ...edit, rev: at, replaces: [] };
+    const revision = await sealRevision(keys, whole, plain);
+    this.entries.push({ at, type: 'refused', device: device.id, revision });
+    this.refused.push({ revision, device });
   }
 }
 
@@ -62,5 +92,10 @@ export function applyDraft(
     holdRevisions(db, collection, added, shared);
     setLatest(db, collection, store.role, added.at(-1)!.revision.rev);
   }
+  for (const rev of draft.ended) deleteRefused(db, rev);
   appendEntries(db, store.run, draft.entries);
+  for (const { revision, device } of draft.refused) {
+    const account = store.role === 'home' ? device.account : null;
+    insertRefused(db, { revision, device: device.id, account, learned: now });
+  }
 }

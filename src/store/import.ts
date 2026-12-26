@@ -1,6 +1,11 @@
 // Revisions from the peer, in any order and any number of times. See the Home-Facade API, sections 7.4 and 9.
 import type { Id, Position } from '#altay/contract/ids.ts';
-import type { Entry, Revision } from '#altay/contract/revision.ts';
+import type {
+  CollectionRoots,
+  Entry,
+  Plain,
+  Revision,
+} from '#altay/contract/revision.ts';
 import { revisionData } from '#altay/crypto/associated.ts';
 import { fromBase64 } from '#altay/crypto/bytes.ts';
 import { type CollectionKeys, collectionKeys } from '#altay/crypto/keys.ts';
@@ -9,6 +14,8 @@ import { rootsOf } from './access.ts';
 import { type Database, row, run } from './database.ts';
 import { Draft } from './draft.ts';
 import { appendEntries } from './log.ts';
+import { endedBy } from './refuse.ts';
+import { deleteRefused } from './refused.ts';
 import {
   affectedBy,
   holdRevisions,
@@ -19,8 +26,12 @@ import {
 } from './revisions.ts';
 import type { Store } from './store.ts';
 
-/** `genuine`: Home opened it and it is what it says. A Facade cannot check and trusts Home. */
-export type Arrival = Marked & { genuine: boolean };
+export type Arrival = Marked & {
+  /** Home opened it and it is what it says. A Facade cannot check and trusts Home. */
+  genuine: boolean;
+  /** Home: the refused edits that say the same, and end with it. */
+  ends: Position[];
+};
 
 export async function importRevisions(
   store: Store,
@@ -33,41 +44,58 @@ export async function importRevisions(
   });
 }
 
+export type KeysOf = (collection: Id) => Promise<CollectionKeys | null>;
+
+/** Derives the keys of each collection once. */
+export function keysFrom(
+  roots: (collection: Id) => CollectionRoots | null,
+): KeysOf {
+  const known = new Map<Id, CollectionKeys | null>();
+  return async (collection) => {
+    let keys = known.get(collection);
+    if (keys === undefined) {
+      const found = roots(collection);
+      keys = found && await collectionKeys(found);
+      known.set(collection, keys);
+    }
+    return keys;
+  };
+}
+
 /** What needs keys or time, before the transaction. Throws for something that is no revision at all. */
 export async function prepareImport(
   store: Store,
   db: Database,
   revisions: readonly Revision[],
+  keysOf: KeysOf = keysFrom((collection) => rootsOf(db, collection)),
 ): Promise<Arrival[]> {
-  const keys = new Map<Id, CollectionKeys | null>();
   const arrivals: Arrival[] = [];
   for (const revision of revisions) {
     revisionData(revision);
     if (fromBase64(revision.sealed).length === 0) {
       throw new TypeError('malformed revision');
     }
-    const { collection } = revision;
-    if (store.role === 'home' && !keys.has(collection)) {
-      const roots = rootsOf(db, collection);
-      keys.set(collection, roots && await collectionKeys(roots));
+    const marked = await withMark(revision);
+    if (store.role === 'facade') {
+      arrivals.push({ ...marked, genuine: true, ends: [] });
+      continue;
     }
-    const genuine = store.role === 'facade' ||
-      await opens(keys.get(collection) ?? null, revision);
-    arrivals.push({ ...await withMark(revision), genuine });
+    const keys = await keysOf(revision.collection);
+    const plain = keys && await opened(keys, revision);
+    const ends = keys && plain ? await endedBy(db, keys, revision, plain) : [];
+    arrivals.push({ ...marked, genuine: plain !== null, ends });
   }
   return arrivals;
 }
 
-async function opens(
-  keys: CollectionKeys | null,
+async function opened(
+  keys: CollectionKeys,
   revision: Revision,
-): Promise<boolean> {
-  if (keys === null) return false;
+): Promise<Plain | null> {
   try {
-    await openRevision(keys, revision);
-    return true;
+    return await openRevision(keys, revision);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -90,6 +118,7 @@ export function applyImport(
       refused.push(arrival);
     } else if (!isRemoved(db, collection)) {
       held.set(collection, [...held.get(collection) ?? [], arrival]);
+      for (const one of arrival.ends) deleteRefused(db, one);
     } else if (store.role === 'home') {
       insertRevision(db, arrival, 'removed', now);
     }
