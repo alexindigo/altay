@@ -24,57 +24,99 @@ type Send = (
 const WAIT = 15_000;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-async function readPort(folder: string): Promise<string> {
+/** The runners of GitHub forbid the sandbox of Chromium. The tests only open pages of our own. */
+export function argumentsFor(folder: string, isOnGitHub: boolean): string[] {
+  return [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${folder}`,
+    '--no-first-run',
+    '--disable-background-networking',
+    '--disable-gpu',
+    '--force-color-profile=srgb',
+    '--hide-scrollbars',
+    ...(isOnGitHub ? ['--no-sandbox'] : []),
+    'about:blank',
+  ];
+}
+
+/** The last of what it prints, which nobody wants to see unless it fails. */
+class Words {
+  text = '';
+  readonly end: Promise<void>;
+
+  constructor(stream: ReadableStream<Uint8Array<ArrayBuffer>>) {
+    this.end = this.#read(stream);
+  }
+
+  async #read(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<void> {
+    for await (const part of stream.pipeThrough(new TextDecoderStream())) {
+      this.text = (this.text + part).slice(-4000);
+    }
+  }
+}
+
+/** One that has ended by itself is no error. */
+async function kill(process: Deno.ChildProcess): Promise<void> {
+  try {
+    process.kill('SIGKILL');
+  } catch {
+    // It was faster.
+  }
+  await process.status;
+}
+
+async function readPort(
+  folder: string,
+  process: Deno.ChildProcess,
+): Promise<string> {
+  let ended: number | null = null;
+  void process.status.then(({ code }) => ended = code);
   const end = Date.now() + WAIT;
   while (Date.now() < end) {
     const text = await Deno.readTextFile(`${folder}/DevToolsActivePort`)
       .catch(() => '');
     const [port, path] = text.split('\n');
     if (port && path) return `ws://127.0.0.1:${port}${path}`;
+    if (ended !== null) throw new Error(`Chromium ended with code ${ended}`);
     await pause(50);
   }
   throw new Error('Chromium did not start');
 }
 
-type Started = { process: Deno.ChildProcess; socket: WebSocket };
+type Started = { process: Deno.ChildProcess; socket: WebSocket; words: Words };
 
-async function launch(folder: string): Promise<Started> {
-  const process = new Deno.Command(findBrowser(), {
-    args: [
-      '--headless=new',
-      '--remote-debugging-port=0',
-      `--user-data-dir=${folder}`,
-      '--no-first-run',
-      '--disable-background-networking',
-      '--disable-gpu',
-      '--force-color-profile=srgb',
-      '--hide-scrollbars',
-      'about:blank',
-    ],
+async function launch(folder: string, browser: string): Promise<Started> {
+  const process = new Deno.Command(browser, {
+    args: argumentsFor(folder, Deno.env.get('GITHUB_ACTIONS') === 'true'),
     stdout: 'null',
-    stderr: 'null',
+    stderr: 'piped',
   }).spawn();
+  const words = new Words(process.stderr);
   try {
-    const socket = new WebSocket(await readPort(folder));
+    const socket = new WebSocket(await readPort(folder, process));
     await new Promise((open, fail) => {
       socket.onopen = open;
       socket.onerror = () => fail(new Error('Chromium does not answer'));
     });
-    return { process, socket };
+    return { process, socket, words };
   } catch (error) {
-    process.kill('SIGKILL');
-    await process.status;
-    throw error;
+    await kill(process);
+    // A process that it has left behind may still hold the stream.
+    await Promise.race([words.end, pause(1000)]);
+    throw new Error(`${(error as Error).message}. It said:\n${words.text}`);
   }
 }
 
-export async function startChromium() {
+export async function startChromium(browserFile = findBrowser()) {
   const folder = await Deno.makeTempDir({ prefix: 'altay-chromium-' });
   const removeFolder = () => Deno.remove(folder, { recursive: true });
-  const { process, socket } = await launch(folder).catch(async (error) => {
-    await removeFolder();
-    throw error;
-  });
+  const { process, socket, words } = await launch(folder, browserFile).catch(
+    async (error) => {
+      await removeFolder();
+      throw error;
+    },
+  );
 
   let count = 0;
   const waiting = new Map<
@@ -192,9 +234,10 @@ export async function startChromium() {
       await browser('Browser.close').catch(() => {});
       lose();
       socket.close();
-      const timer = setTimeout(() => process.kill('SIGKILL'), WAIT);
+      const timer = setTimeout(() => void kill(process), WAIT);
       await process.status;
       clearTimeout(timer);
+      await words.end;
       await removeFolder();
     },
   };

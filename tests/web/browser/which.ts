@@ -15,10 +15,12 @@ export function chooseBrowser(
   throw new Error(`no browser found: set ALTAY_BROWSER, or install Chromium`);
 }
 
-function isInPath(name: string): boolean {
-  return (Deno.env.get('PATH') ?? '').split(':').some((folder) => {
+/** `path` as in the variable of that name. A folder without a name in it is left out. */
+export function isInPath(name: string, path: string): boolean {
+  return path.split(':').filter(Boolean).some((folder) => {
     try {
-      return Deno.statSync(`${folder}/${name}`).isFile;
+      const { isFile, mode } = Deno.statSync(`${folder}/${name}`);
+      return isFile && ((mode ?? 0) & 0o111) !== 0;
     } catch {
       return false;
     }
@@ -26,5 +28,8 @@ function isInPath(name: string): boolean {
 }
 
 export function findBrowser(): string {
-  return chooseBrowser(Deno.env.get('ALTAY_BROWSER'), isInPath);
+  return chooseBrowser(
+    Deno.env.get('ALTAY_BROWSER'),
+    (name) => isInPath(name, Deno.env.get('PATH') ?? ''),
+  );
 }

@@ -1,6 +1,6 @@
 // The driver itself: a browser that goes away is a failure, not an endless wait.
-import { assertEquals, assertRejects } from '@std/assert';
-import { isOutside, startChromium } from './chromium.ts';
+import { assert, assertEquals, assertRejects } from '@std/assert';
+import { argumentsFor, isOutside, startChromium } from './chromium.ts';
 
 Deno.test('pending and later calls fail when Chromium goes away', async () => {
   const chromium = await startChromium();
@@ -13,6 +13,26 @@ Deno.test('pending and later calls fail when Chromium goes away', async () => {
   await chromium.close();
   await pending;
   await assertRejects(() => page.evaluate('1'), Error, 'gone');
+});
+
+Deno.test('a browser that ends at once says why', async () => {
+  const folder = await Deno.makeTempDir();
+  const browser = `${folder}/browser`;
+  const script = '#!/bin/sh\necho "no usable sandbox" >&2\nexit 3\n';
+  await Deno.writeTextFile(browser, script, { mode: 0o755 });
+  try {
+    const error = await assertRejects(() => startChromium(browser), Error);
+    assert(error.message.includes('ended with code 3'), error.message);
+    assert(error.message.includes('no usable sandbox'), error.message);
+  } finally {
+    await Deno.remove(folder, { recursive: true });
+  }
+});
+
+Deno.test('only the runners of GitHub go without the sandbox', () => {
+  const has = (isOnGitHub: boolean) =>
+    argumentsFor('/x', isOnGitHub).includes('--no-sandbox');
+  assertEquals([has(true), has(false)], [true, false]);
 });
 
 Deno.test('only this machine is not outside', () => {
