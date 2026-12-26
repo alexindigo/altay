@@ -18,7 +18,7 @@
 // | 14 | POST   /people                     | Admin   | NewPerson        | PersonView    | username_taken                              |
 // | 15 | GET    /people/:person             | Admin   |                  | PersonView    | not_found                                   |
 // | 16 | PATCH  /people/:person             | Admin   | PersonChange     | PersonView    | not_found                                   |
-// | 17 | DELETE /people/:person             | Admin   |                  | null          | not_found, last_admin                       |
+// | 17 | DELETE /people/:person             | Admin   | RemovePerson     | null          | not_found, last_admin                       |
 // | 18 | GET    /devices                    | Admin   |                  | DeviceList    |                                             |
 // | 19 | POST   /devices                    | Admin   | NewDevice        | DeviceSetup   | no_certificate                              |
 // | 20 | GET    /devices/:device            | Admin   |                  | DeviceView    | not_found                                   |
@@ -86,6 +86,7 @@ export type FieldName =
   | 'color'
   | 'contents'
   | 'current'
+  | 'handOver'
   | 'kind'
   | 'name'
   | 'next'
@@ -251,11 +252,12 @@ export type Person = PersonRef & {
 
 export type PersonView = PersonRef & {
   role: Role;
+  /** They can sign in to the pages. */
+  hasPassword: boolean;
   devices: Device[];
-  /**
-   * The `owned` ones are removed together with the person, for everyone.
-   */
   collections: AccessRow[];
+  /** The `owned` ones again, with everyone who loses them when the person is removed. */
+  owned: CollectionView[];
 };
 
 /**
@@ -269,7 +271,18 @@ export type NewPerson = {
   password: string | null;
 };
 
-export type PersonChange = { name: string };
+/**
+ * `password` sets a new web password, for a person who forgot theirs or never had one, and ends all their sessions.
+ * It is `invalid` for the admin who asks: their own needs the present one, with route 9.
+ */
+export type PersonChange = { name?: string; password?: string };
+
+/**
+ * Removes the person, their devices and every collection that they own, also shared ones, except those in `handOver`.
+ * These go to the new owner, and everyone else keeps their access. All in one transaction. `invalid` with the field
+ * `handOver` when a collection is not theirs or the new owner is the same person or does not exist.
+ */
+export type RemovePerson = { handOver: { collection: Id; owner: Id }[] };
 
 /** At least one character, no spaces and no `@`. A `:` or `/` would break the password or the address in apps. */
 export const USERNAME = /^[^\s@:/\p{Cc}]+$/u;
@@ -449,7 +462,10 @@ export type Conflicts = {
 /** Items with more than one kept version, the latest change first. */
 export type HistoryPage = { items: ItemRef[]; next: string | null };
 
-/** An edit from the public server that Home could not open or check, and has set aside. */
+/**
+ * An edit from the public server that Home could not open or check, and has set aside. `checked` ends the notice, and
+ * the edit is no longer listed. Home still keeps it until the usual clean-up.
+ */
 export type UnreadableEdit = {
   id: string;
   /** `null` when Home does not know the collection. */
@@ -591,7 +607,7 @@ export type Routes = {
   'POST /people': { request: NewPerson; answer: PersonView };
   'GET /people/:person': { request: null; answer: PersonView };
   'PATCH /people/:person': { request: PersonChange; answer: PersonView };
-  'DELETE /people/:person': { request: null; answer: null };
+  'DELETE /people/:person': { request: RemovePerson; answer: null };
   'GET /devices': { request: null; answer: DeviceList };
   'POST /devices': { request: NewDevice; answer: DeviceSetup };
   'GET /devices/:device': { request: null; answer: DeviceView };
