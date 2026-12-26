@@ -5,26 +5,21 @@ import { cardMatches } from './contact-filter.ts';
 import { expandCalendar } from './expand.ts';
 import { inspectText } from './inspect.ts';
 import { Budget, ContentError, Undecided } from './limits.ts';
+import { parseTree } from './lines.ts';
 import { Zones } from './timing.ts';
-import { parseTree } from './tree.ts';
 import { UTC, writtenZone, type Zone } from './zone.ts';
 
 /** The zone for floating times. The text is a VTIMEZONE, alone or in a VCALENDAR. */
 export function floatingZone(timezone: string | null, budget: Budget): Zone {
   if (timezone === null) return UTC;
-  try {
+  return whenReadable(UTC, () => {
     const root = parseTree(timezone);
-    const found = root[0] === 'vtimezone'
-      ? root
-      : root[2].find(([name]) => name === 'vtimezone');
+    const found = [root, ...root.components]
+      .find(({ name }) => name === 'vtimezone');
     return found ? writtenZone(found, budget) : UTC;
-  } catch (error) {
-    if (error instanceof ContentError) return UTC;
-    throw error;
-  }
+  });
 }
 
-/** `fallback` for text that is not readable. `inspect` keeps such text out of the store. */
 function whenReadable<T>(fallback: T, read: () => T): T {
   try {
     return read();
@@ -37,32 +32,29 @@ function whenReadable<T>(fallback: T, read: () => T): T {
 export const content: Content = {
   inspect: inspectText,
 
+  // What cannot be read matches: a missing item is worse than one too many.
   matchesCalendar: (body, filter, timezone) =>
-    whenReadable(false, () => {
+    whenReadable(true, () => {
       const budget = new Budget();
       const calendar = parseTree(body);
-      try {
-        const zones = new Zones(
-          calendar,
-          floatingZone(timezone, budget),
-          budget,
-        );
-        return calendarMatches(filter, calendar, { zones, budget });
-      } catch (error) {
-        // An app can handle an item too many, but not one that is missing.
-        if (error instanceof Undecided) return true;
-        throw error;
-      }
+      const zones = new Zones(calendar, floatingZone(timezone, budget), budget);
+      return calendarMatches(filter, calendar, { zones, budget });
     }),
 
   matchesContact: (body, filter) =>
-    whenReadable(false, () => cardMatches(filter, parseTree(body))),
+    whenReadable(true, () => cardMatches(filter, parseTree(body))),
 
+  // What cannot be read stays as it is.
   expand: (body, range) =>
-    whenReadable(body, () => {
+    whenReadable<string | null>(body, () => {
       const budget = new Budget();
       const calendar = parseTree(body);
       const zones = new Zones(calendar, UTC, budget);
-      return expandCalendar(calendar, range, zones, budget);
+      try {
+        return expandCalendar(calendar, range, zones, budget);
+      } catch (error) {
+        if (error instanceof Undecided) return null;
+        throw error;
+      }
     }),
 };

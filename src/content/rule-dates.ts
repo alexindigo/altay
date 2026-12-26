@@ -18,7 +18,7 @@ import {
   weekday,
   weekOf,
 } from './dates.ts';
-import { type Budget, Undecided } from './limits.ts';
+import type { Budget } from './limits.ts';
 import type { Rule } from './rule.ts';
 
 /** Wall times. Dates outside may be left out. */
@@ -296,7 +296,6 @@ export function* ruleStarts(
   budget: Budget,
 ): Generator<number> {
   yield start;
-  if (rule.foreign) throw new Undecided('unsupported calendar system');
   let left = rule.count === null ? Infinity : rule.count - 1;
   if (left <= 0) return;
   const repeatsByClock = ['HOURLY', 'MINUTELY', 'SECONDLY']

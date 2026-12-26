@@ -1,8 +1,7 @@
 import { assertEquals } from '@std/assert';
 import type { TextMatch } from '#altay/contract/content.ts';
-import { matchesParam, matchesText, valueText } from '#altay/content/match.ts';
-import { parseTree, propertyOf } from '#altay/content/tree.ts';
-import { card, event } from './text.ts';
+import { readLine } from '#altay/content/lines.ts';
+import { matchesParam, matchesText } from '#altay/content/match.ts';
 
 function match(text: string, change: Partial<TextMatch> = {}): TextMatch {
   return {
@@ -45,46 +44,10 @@ Deno.test('a negated match needs that no value matches', () => {
   assertEquals(matchesText(match('a', { negate: true }), ['b', 'a']), false);
 });
 
-Deno.test('values are compared as they are written, without escapes', () => {
-  const inEvent = (line: string) => {
-    const [found] = parseTree(event(line))[2];
-    return valueText(
-      propertyOf(found, line.split(/[:;]/)[0].toLowerCase())!,
-      'icalendar',
-    );
-  };
-  assertEquals(inEvent('SUMMARY:Tea\\, cake\\; more\\n'), 'Tea, cake; more\n');
-  assertEquals(inEvent('CATEGORIES:garden,family'), 'garden,family');
-  assertEquals(
-    inEvent('DTSTART;TZID=Europe/Berlin:20260105T090000'),
-    '20260105T090000',
-  );
-  assertEquals(
-    inEvent('RRULE:FREQ=WEEKLY;BYDAY=MO,TU'),
-    'FREQ=WEEKLY;BYDAY=MO,TU',
-  );
-  assertEquals(inEvent('GEO:52.5;13.4'), '52.5;13.4');
-  assertEquals(inEvent('PRIORITY:5'), '5');
-  assertEquals(inEvent('X-MOOD:good, really'), 'good, really');
-
-  const inCard = (line: string) => {
-    const found = parseTree(card(line));
-    return valueText(
-      propertyOf(found, line.split(/[:;]/)[0].toLowerCase())!,
-      'vcard',
-    );
-  };
-  assertEquals(inCard('N:Holm;Mira,Jo;;;'), 'Holm;Mira,Jo;;;');
-  assertEquals(inCard('BDAY:19850412'), '19850412');
-  assertEquals(inCard('BDAY;VALUE=date:1985-04-12'), '19850412');
-  assertEquals(inCard('TEL;TYPE=home:+49 30 1'), '+49 30 1');
-});
-
 Deno.test('parameters', () => {
-  const property = propertyOf(
-    parseTree(card('item1.TEL;TYPE=home,voice;X-A=1:+49 30 1')),
-    'tel',
-  )!;
+  const property = readLine(
+    'item1.TEL;VALUE=uri;TYPE=home,voice;X-A=1:tel:+49 30 1',
+  );
   const param = (
     name: string,
     absent: boolean,
@@ -103,6 +66,8 @@ Deno.test('parameters', () => {
   assertEquals(param('PREF', true), true);
   assertEquals(param('PREF', false), false);
   assertEquals(param('PREF', false, 'x', true), false);
+  assertEquals(param('VALUE', false, 'uri'), true);
+  assertEquals(param('VALUE', false, 'text'), false);
   assertEquals(param('GROUP', false), false);
   assertEquals(param('constructor', false), false);
 });

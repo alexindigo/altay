@@ -1,10 +1,9 @@
 import { assertEquals, assertNotMatch } from '@std/assert';
 import { content } from '#altay/content/content.ts';
-import { MAX_EXPANDED } from '#altay/content/expand.ts';
 import { at, BERLIN, calendar, card, component, event } from './text.ts';
 
 function expand(body: string, start: string, end: string): string[] {
-  const text = content.expand(body, { start: at(start), end: at(end) });
+  const text = content.expand(body, { start: at(start), end: at(end) })!;
   assertNotMatch(text, /RRULE|EXDATE|RDATE|TZID|VTIMEZONE/);
   assertEquals(content.expand(text, { start: at(start), end: at(end) }), text);
   return text.trimEnd().split('\r\n').slice(3, -1);
@@ -181,19 +180,40 @@ Deno.test('items outside the range are left out, and tasks without dates stay', 
   );
 });
 
-Deno.test('text that cannot be expanded comes back unchanged', () => {
-  for (const text of ['hello', card('FN:Mira Holm')]) {
-    assertEquals(content.expand(text, { start: 0, end: 1 }), text);
-  }
+Deno.test('what cannot be read comes back unchanged', () => {
+  const range = { start: at('20260101T000000'), end: at('20260201T000000') };
+  for (
+    const text of [
+      'hello',
+      card('FN:Mira Holm'),
+      event('DTSTART:soon'),
+      event('DTSTART:20260105T090000Z', 'RRULE:FREQ=SOMETIMES'),
+      event('DTSTART;TZID=Nowhere:20260105T200000'),
+    ]
+  ) assertEquals(content.expand(text, range), text);
 });
 
-Deno.test('the answer has a largest size', () => {
-  const body = event(
+Deno.test('lines that are not about time stay exactly as they are', () => {
+  const lines = [
+    'ATTENDEE;RSVP;CN="Holm, Mira";PARTSTAT=accepted:mailto:mira@altay.test',
+    'X-ODD;VALUE=INTEGER:five\\\\, six',
+    'just some words',
+  ];
+  const body = event('DTSTART:20260105T090000Z', ...lines);
+  assertEquals(
+    expand(body, '20260105T000000', '20260106T000000').slice(3, -1),
+    lines,
+  );
+});
+
+Deno.test('an answer that would be too large is null', () => {
+  const range = { start: at('20260101T000000'), end: at('20270101T000000') };
+  const minutes = event(
     'DTSTART:20260101T000000Z',
     'RRULE:FREQ=MINUTELY',
     `DESCRIPTION:${'x'.repeat(1024 * 1024)}`,
   );
-  const range = { start: at('20260101T000000'), end: at('20270101T000000') };
-  const { length } = content.expand(body, range);
-  assertEquals(length > 1024 * 1024 && length < MAX_EXPANDED * 1.1, true);
+  const seconds = event('DTSTART:20260101T000000Z', 'RRULE:FREQ=SECONDLY');
+  assertEquals(content.expand(minutes, range), null);
+  assertEquals(content.expand(seconds, range), null);
 });

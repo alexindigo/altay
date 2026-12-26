@@ -256,11 +256,9 @@ Deno.test('dates and floating times use the zone of the query', () => {
   }
 });
 
-Deno.test('a zone without a description is taken from the system, else it is floating', () => {
+Deno.test('a zone without a description is taken from the system', () => {
   const named = event('DTSTART;TZID=America/New_York:20260105T200000');
   assertEquals(onDay(named, '20260106'), true);
-  const unknown = event('DTSTART;TZID=Nowhere:20260105T200000');
-  assertEquals(onDay(unknown, '20260105'), true);
 });
 
 Deno.test('alarms before the start, after the end, and of a task with only DUE', () => {
@@ -358,4 +356,84 @@ Deno.test('a time range on other components never matches', () => {
     content.matchesCalendar(body, comp('VCALENDAR', { range }), null),
     false,
   );
+});
+
+Deno.test('a time that cannot be read is in every range', () => {
+  const start = 'DTSTART:20260105T090000Z';
+  for (
+    const list of [
+      [],
+      ['DTSTART'],
+      ['DTSTART:soon'],
+      ['DTSTART;TZID=Nowhere:20260105T200000'],
+      [start, 'DTEND:later'],
+      [start, 'DURATION:long'],
+      [start, 'RRULE:FREQ=SOMETIMES'],
+      [start, 'RRULE:INTERVAL=2'],
+      [start, 'RRULE:FREQ=DAILY;UNTIL=never'],
+      [start, 'RRULE:RSCALE=CHINESE;FREQ=YEARLY'],
+      [start, 'EXDATE:x'],
+      [start, 'RDATE:x'],
+      [start, 'RECURRENCE-ID:x'],
+      [start, start],
+    ]
+  ) assertEquals(onDay(event(...list), '20300101'), true, list.join());
+});
+
+Deno.test('a time that cannot be read does not change other conditions', () => {
+  const body = event('DTSTART:soon', 'CREATED:x', 'SUMMARY:Choir');
+  const range = between('20300101T000000', '20300102T000000');
+  const has = (text: string, name: string) =>
+    finds(
+      body,
+      comp('VEVENT', {
+        range,
+        props: [
+          prop('SUMMARY', { match: contains(text) }),
+          prop(name, { range }),
+        ],
+      }),
+    );
+  assertEquals(has('choir', 'DTSTART'), true);
+  assertEquals(has('choir', 'CREATED'), true);
+  assertEquals(has('tennis', 'CREATED'), false);
+  assertEquals(finds(body, comp('VTODO', { range })), false);
+});
+
+Deno.test('an alarm that cannot be read is in every range', () => {
+  const range = between('20300101T000000', '20300102T000000');
+  for (const trigger of ['TRIGGER:soon', 'ACTION:AUDIO']) {
+    const body = event(
+      'DTSTART:20260105T090000Z',
+      'BEGIN:VALARM',
+      trigger,
+      'END:VALARM',
+    );
+    const alarms = comp('VEVENT', { comps: [comp('VALARM', { range })] });
+    assertEquals(finds(body, alarms), true);
+  }
+});
+
+Deno.test('text that is not readable matches', () => {
+  assertEquals(content.matchesCalendar('hello', comp('VCALENDAR'), null), true);
+});
+
+Deno.test('a rule in lowercase is read, and VALUE can be asked for', () => {
+  const body = event(
+    'DTSTART;VALUE=DATE:20260105',
+    'RRULE:freq=weekly;byday=mo',
+  );
+  assertEquals(onDay(body, '20260112'), true);
+  assertEquals(onDay(body, '20260113'), false);
+  const typed = (value: string) =>
+    finds(
+      body,
+      comp('VEVENT', {
+        props: [prop('DTSTART', {
+          params: [{ name: 'VALUE', absent: false, match: contains(value) }],
+        })],
+      }),
+    );
+  assertEquals(typed('DATE'), true);
+  assertEquals(typed('PERIOD'), false);
 });

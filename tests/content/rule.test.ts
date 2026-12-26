@@ -159,10 +159,8 @@ Deno.test('a huge interval ends', () => {
 });
 
 Deno.test('another calendar system is not guessed', () => {
-  assertThrows(
-    () => starts('20260217T090000', 'RSCALE=CHINESE;FREQ=YEARLY', 5),
-    Undecided,
-  );
+  assertThrows(() => parseRule('RSCALE=CHINESE;FREQ=YEARLY'), ContentError);
+  parseRule('RSCALE=GREGORIAN;SKIP=OMIT;FREQ=YEARLY');
 });
 
 Deno.test('a rule needs a frequency', () => {

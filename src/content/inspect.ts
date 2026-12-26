@@ -1,16 +1,11 @@
-// What an app may store: one calendar item or one contact, with one UID.
-// Home-Facade API, section 5.3, and RFC 4791, section 4.1.
+// What an app may store: one calendar item or one contact, with one UID. Home-Facade API, section 5.3.
+//
+// An app may throw away an edit that is refused, so only text whose kind or UID cannot be told is refused,
+// and text that could harm. Nothing here looks at dates or rules.
 import type { Inspection } from '#altay/contract/content.ts';
-import { Budget, ContentError } from './limits.ts';
-import { readTiming, Zones } from './timing.ts';
-import {
-  type Component,
-  parseTree,
-  propertiesOf,
-  propertyOf,
-  uidsOf,
-} from './tree.ts';
-import { UTC } from './zone.ts';
+import { ContentError } from './limits.ts';
+import { type Component, parseTree } from './lines.ts';
+import { uidsOf } from './tree.ts';
 
 const TYPES = new Map([
   ['text/calendar', 'vcalendar'],
@@ -22,47 +17,32 @@ const TYPES = new Map([
 
 const ITEMS = ['vevent', 'vtodo', 'vjournal'];
 
+/** The one UID of the components, or `null`. */
+function commonUid(components: Component[]): string | null {
+  const uids = new Set(components.flatMap(uidsOf));
+  if (uids.size > 1) throw new ContentError('more than one UID');
+  return uids.values().next().value ?? null;
+}
+
 function inspectCalendar(calendar: Component): Inspection {
-  if (propertyOf(calendar, 'method')) {
-    throw new ContentError('a METHOD is only for messages');
-  }
-  const items = calendar[2].filter(([name]) => name !== 'vtimezone');
+  // Components that only one app knows do not make it another kind of item.
+  const items = calendar.components.filter(({ name }) =>
+    name !== 'vtimezone' && !name.startsWith('x-')
+  );
   if (items.length === 0) throw new ContentError('no component');
-  const [name] = items[0];
+  const [{ name }] = items;
   if (!ITEMS.includes(name)) throw new ContentError('unsupported component');
-  if (items.some((item) => item[0] !== name)) {
+  if (items.some((item) => item.name !== name)) {
     throw new ContentError('components of different types');
   }
-  const uids = new Set<string>();
-  // Only reads the values. Nothing here takes steps.
-  const zones = new Zones(calendar, UTC, new Budget(0));
-  for (const item of items) {
-    const own = uidsOf(item);
-    if (own.length === 0) throw new ContentError('a component has no UID');
-    own.forEach((uid) => uids.add(uid));
-    const timing = readTiming(item, zones);
-    if (name === 'vevent' && !timing.start) {
-      throw new ContentError('an event has no start');
-    }
-  }
-  if (uids.size > 1) throw new ContentError('more than one UID');
-  const [uid] = uids;
+  const uid = commonUid(items);
+  if (uid === null) throw new ContentError('no UID');
   return { kind: 'ok', type: 'calendar', uid, component: name.toUpperCase() };
 }
 
 function inspectCard(card: Component): Inspection {
-  const versions = propertiesOf(card, 'version').map((version) => version[3]);
-  if (versions.length !== 1 || !['3.0', '4.0'].includes(String(versions[0]))) {
-    throw new ContentError('not vCard 3.0 or 4.0');
-  }
-  const uids = uidsOf(card);
-  if (uids.length > 1) throw new ContentError('more than one UID');
-  return {
-    kind: 'ok',
-    type: 'contacts',
-    uid: uids[0] ?? null,
-    component: 'VCARD',
-  };
+  const uid = commonUid([card]);
+  return { kind: 'ok', type: 'contacts', uid, component: 'VCARD' };
 }
 
 /** Without a content type, the text itself says what it is. */
@@ -74,11 +54,11 @@ export function inspectText(contentType: string, body: string): Inspection {
   }
   try {
     const root = parseTree(body);
-    if (expected && root[0] !== expected) {
+    if (expected && root.name !== expected) {
       throw new ContentError('not what the content type says');
     }
-    if (root[0] === 'vcalendar') return inspectCalendar(root);
-    if (root[0] === 'vcard') return inspectCard(root);
+    if (root.name === 'vcalendar') return inspectCalendar(root);
+    if (root.name === 'vcard') return inspectCard(root);
     throw new ContentError('neither a calendar nor a contact');
   } catch (error) {
     if (!(error instanceof ContentError)) throw error;

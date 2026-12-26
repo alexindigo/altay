@@ -1,6 +1,8 @@
 // Whether something takes place in a time range: the tables of RFC 4791, section 9.9.
 import { DAY } from './dates.ts';
-import { type Component, paramOf, propertyOf } from './tree.ts';
+import { ContentError } from './limits.ts';
+import type { Component } from './lines.ts';
+import { paramOf, propertyOf, valuesOf } from './tree.ts';
 import type { Instance, Range, Reach } from './schedule.ts';
 import type { Timing } from './timing.ts';
 import {
@@ -15,15 +17,10 @@ export function isWithin(utc: number, range: Range): boolean {
   return range.start <= utc && range.end > utc;
 }
 
-/** A date and time that must be in UTC, such as CREATED. `null` if it is missing or not readable. */
+/** A date and time that must be in UTC, such as CREATED. `null` if it is missing. */
 export function utcProperty(component: Component, name: string): number | null {
   const property = propertyOf(component, name);
-  if (!property) return null;
-  try {
-    return readWritten(property[3]).wall;
-  } catch {
-    return null;
-  }
+  return property && readWritten(valuesOf(property)[0]).wall;
 }
 
 /** The end of an event or journal entry that gives none: one day later for a date without time. */
@@ -66,7 +63,7 @@ export function instanceOverlaps(
   timing: Timing,
   range: Range,
 ): boolean {
-  switch (timing.component[0]) {
+  switch (timing.component.name) {
     case 'vevent':
       return eventOverlaps(instance, timing, range);
     case 'vtodo':
@@ -80,7 +77,7 @@ export function instanceOverlaps(
 
 /** For a component without a start: only tasks can be in a range then. */
 export function undatedOverlaps(component: Component, range: Range): boolean {
-  if (component[0] !== 'vtodo') return false;
+  if (component.name !== 'vtodo') return false;
   const created = utcProperty(component, 'created');
   const completed = utcProperty(component, 'completed');
   if (completed !== null) {
@@ -101,23 +98,34 @@ export type Alarm = {
   pause: number;
 };
 
-/** `null` if the alarm never goes off. */
-export function readAlarm(component: Component): Alarm | null {
+/** Throws `ContentError` if it cannot be told when the alarm goes off. */
+export function readAlarm(component: Component): Alarm {
   const property = propertyOf(component, 'trigger');
-  if (!property) return null;
-  const pause = readDuration(propertyOf(component, 'duration')?.[3]);
-  const repeats = pause ? Number(propertyOf(component, 'repeat')?.[3] ?? 0) : 0;
-  const again = {
-    repeats: Math.max(0, repeats || 0),
-    pause: pause ? Math.max(0, roughLength(pause)) : 0,
-  };
-  const offset = readDuration(property[3]);
+  if (!property) throw new ContentError('an alarm has no trigger');
+  const again = readRepeats(component);
+  const offset = readDuration(property.value.trim());
   if (offset) {
     const toEnd = paramOf(property, 'related')?.toUpperCase() === 'END';
     return { trigger: { kind: 'relative', offset, toEnd }, ...again };
   }
-  const utc = utcProperty(component, 'trigger');
-  return utc === null ? null : { trigger: { kind: 'moment', utc }, ...again };
+  const { wall: utc } = readWritten(property.value.trim());
+  return { trigger: { kind: 'moment', utc }, ...again };
+}
+
+function readRepeats(component: Component): Pick<Alarm, 'repeats' | 'pause'> {
+  const [count, length] = [
+    propertyOf(component, 'repeat'),
+    propertyOf(component, 'duration'),
+  ];
+  if (!count || !length) return { repeats: 0, pause: 0 };
+  const pause = readDuration(length.value.trim());
+  if (!pause || !/^\s*\d+\s*$/.test(count.value)) {
+    throw new ContentError('the repeats of an alarm are not readable');
+  }
+  return {
+    repeats: Number(count.value),
+    pause: Math.max(0, roughLength(pause)),
+  };
 }
 
 /** Whether one of the times an alarm goes off is in the range, if it first does at `utc`. */

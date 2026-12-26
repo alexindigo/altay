@@ -100,9 +100,24 @@ Deno.test('a name with a group finds only that group', () => {
   );
 });
 
-Deno.test('text that is not readable does not match', () => {
-  assertEquals(
-    content.matchesContact('hello', { test: 'anyof', props: [] }),
-    false,
-  );
+Deno.test('a contact with habits of vCard 2.1 is found by its text and types', () => {
+  const old = card(
+    'N;CHARSET=UTF-8:Holm;Mira',
+    'TEL;HOME;VOICE:+49 30 5550100',
+    'NOTE;ENCODING=QUOTED-PRINTABLE:a=',
+    'b',
+  ).replace('3.0', '2.1');
+  const has = (name: string, change: Partial<ContactPropFilter>) =>
+    content.matchesContact(old, { test: 'anyof', props: [prop(name, change)] });
+  const type = (value: string) => ({
+    params: [{ name: 'TYPE', absent: false, match: text(value) }],
+  });
+  assertEquals(has('TEL', type('home')), true);
+  assertEquals(has('TEL', type('work')), false);
+  assertEquals(has('N', { matches: [text('mira')] }), true);
+});
+
+Deno.test('text that is not readable matches', () => {
+  const props = [prop('FN', { matches: [text('tom')] })];
+  assertEquals(content.matchesContact('hello', { test: 'anyof', props }), true);
 });

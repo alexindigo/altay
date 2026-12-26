@@ -42,10 +42,10 @@ export function readWritten(value: unknown): Written {
 
 const pad = (value: number, length = 2) => String(value).padStart(length, '0');
 
-/** The jCal form, which ical.js writes as iCalendar. */
+/** The iCalendar form. */
 export function writeWritten({ wall, isDate, isUtc }: Written): string {
   const { year, month, day } = civil(Math.floor(wall / DAY));
-  const date = `${pad(year, 4)}-${pad(month)}-${pad(day)}`;
+  const date = `${pad(year, 4)}${pad(month)}${pad(day)}`;
   if (isDate) return date;
   const time = modulo(wall, DAY);
   const clock = [
@@ -53,7 +53,7 @@ export function writeWritten({ wall, isDate, isUtc }: Written): string {
     Math.floor(time / MINUTE) % 60,
     Math.floor(time / SECOND) % 60,
   ];
-  return `${date}T${clock.map((part) => pad(part)).join(':')}${
+  return `${date}T${clock.map((part) => pad(part)).join('')}${
     isUtc ? 'Z' : ''
   }`;
 }

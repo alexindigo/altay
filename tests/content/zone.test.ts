@@ -1,7 +1,7 @@
 import { assertEquals, assertThrows } from '@std/assert';
 import { DAY, HOUR } from '#altay/content/dates.ts';
 import { Budget, ContentError, Undecided } from '#altay/content/limits.ts';
-import { parseTree } from '#altay/content/tree.ts';
+import { parseTree } from '#altay/content/lines.ts';
 import {
   addDuration,
   namedZone,

@@ -25,8 +25,6 @@ export type Rule = {
   until: { last: number; isUtc: boolean } | null;
   /** 0 is Sunday. */
   weekStart: number;
-  /** RFC 7529: another calendar than the Gregorian one, or moved instead of skipped dates. */
-  foreign: boolean;
   months: number[];
   weeks: number[];
   yearDays: number[];
@@ -66,6 +64,10 @@ export function readRule(value: unknown): Rule {
   const isGregorian =
     String(data.rscale ?? 'GREGORIAN').toUpperCase() === 'GREGORIAN';
   const isOmitting = String(data.skip ?? 'OMIT').toUpperCase() === 'OMIT';
+  if (!isGregorian || !isOmitting) {
+    // RFC 7529: another calendar, or moved instead of skipped dates.
+    throw new ContentError('unsupported calendar system');
+  }
   const days = data.byday === undefined ? [] : [data.byday].flat();
   return {
     frequency,
@@ -73,7 +75,6 @@ export function readRule(value: unknown): Rule {
     count: data.count === undefined ? null : Number(data.count),
     until: data.until === undefined ? null : readUntil(data.until),
     weekStart: Number(data.wkst ?? 2) - 1,
-    foreign: !isGregorian || !isOmitting,
     months: numbers(data.bymonth),
     weeks: numbers(data.byweekno),
     yearDays: numbers(data.byyearday),

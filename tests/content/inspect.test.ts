@@ -61,11 +61,11 @@ Deno.test('a contact with a blank UID has no UID', () => {
 Deno.test('a calendar item with a blank UID is invalid', () => {
   for (const uid of ['UID:', 'UID:   ', 'UID:\\n\t', 'X-UID:one']) {
     const body = event(START).replace('UID:one@altay.test', uid);
-    assertEquals(reason(body), 'a component has no UID');
+    assertEquals(reason(body), 'no UID');
   }
 });
 
-Deno.test('other shapes are invalid', () => {
+Deno.test('text without one kind and one UID is invalid', () => {
   const one = component('VEVENT', START);
   const other = one.map((line) => line.replace('one@', 'two@'));
   assertEquals(reason(calendar(...one, ...other)), 'more than one UID');
@@ -75,58 +75,67 @@ Deno.test('other shapes are invalid', () => {
     reason(calendar(...one, ...component('VTODO'))),
     'components of different types',
   );
+  assertEquals(
+    reason(calendar(...one, ...component('VFREEBUSY'))),
+    'components of different types',
+  );
   assertEquals(reason(calendar()), 'no component');
   assertEquals(reason(calendar(...BERLIN)), 'no component');
   assertEquals(
     reason(calendar(...component('VFREEBUSY'))),
     'unsupported component',
   );
-  assertEquals(
-    reason(calendar('METHOD:REQUEST', ...one)),
-    'a METHOD is only for messages',
-  );
-  assertEquals(reason(event()), 'an event has no start');
   assertEquals(reason(card() + card()), 'not exactly one object');
+  assertEquals(reason(event(START, 'SUMMARY:a\u0001')), 'a control character');
   assertEquals(
     reason(lines('BEGIN:VEVENT', 'END:VEVENT')),
     'neither a calendar nor a contact',
   );
-  assertEquals(
-    reason(card().replace('3.0', '2.1')),
-    'not vCard 3.0 or 4.0',
-  );
 });
 
-Deno.test('dates, durations and rules that are not readable are invalid', () => {
+Deno.test('everything else is accepted, because an app may throw a refused edit away', () => {
   for (
     const list of [
+      [],
       ['DTSTART:soon'],
       ['DTSTART:20260230T090000Z'],
-      [START, START],
-      [START, 'DTEND:later'],
-      [START, 'DURATION:long'],
-      [START, 'RRULE:INTERVAL=2'],
-      [START, 'RRULE:FREQ=DAILY;UNTIL=never'],
-      [START, 'RRULE:FREQ=DAILY;BYMONTH=13'],
-      [START, 'EXDATE:20260106T990000Z'],
-      [START, 'RDATE:x'],
-      [START, 'RECURRENCE-ID:x'],
-    ]
-  ) {
-    assertEquals(inspectText('', event(...list)).kind, 'invalid', list.join());
-  }
-});
-
-Deno.test('small mistakes that real apps make are accepted', () => {
-  for (
-    const list of [
-      [START, 'EXDATE:', 'RDATE:'],
-      ['DTSTART:20260105'],
       ['DTSTART;TZID=Nowhere:20260105T090000'],
+      [START, START],
       [START, 'DTEND:20260105T080000Z'],
-      [START, 'X-NOTE;X-PLACE="a:b;c":text', ''],
+      [START, 'DURATION:long'],
+      [START, 'RRULE:FREQ=SOMETIMES'],
+      [START, 'RRULE:freq=daily'],
+      [START, 'RRULE:BYDAY'],
+      [START, 'EXDATE:', 'RDATE:x', 'RECURRENCE-ID:x'],
+      [START, 'ATTENDEE;RSVP;CN="Mira:mailto:mira@altay.test'],
+      [START, 'X-NOTE;X-PLACE="a:b;c":text', '', 'a line without a colon'],
+      [START, 'BEGIN:VALARM', 'UID:another', 'TRIGGER:soon', 'END:VALARM'],
     ]
   ) assertEquals(reason(event(...list)), 'ok', list.join());
+  const one = component('VEVENT', START);
+  const part = ['BEGIN:VEVENT', 'RECURRENCE-ID:20260106T090000Z', 'END:VEVENT'];
+  assertEquals(reason(calendar('METHOD:REQUEST', ...one, ...part)), 'ok');
+  assertEquals(reason(calendar(...component('X-THING'), ...one)), 'ok');
+  assertEquals(reason(calendar(...one) + 'words after it\r\n'), 'ok');
+});
+
+Deno.test('contacts of any version are accepted', () => {
+  const old = card(
+    'UID:mira',
+    'TEL;HOME;VOICE:+49 30 1',
+    'NOTE;QUOTED-PRINTABLE:a=',
+    'b',
+  );
+  for (
+    const body of [
+      old.replace('3.0', '2.1'),
+      old.replace('VERSION:3.0\r\n', ''),
+      old.replaceAll('VCARD', 'vcard'),
+    ]
+  ) {
+    const result = inspectText('text/vcard', body);
+    assertEquals(result.kind === 'ok' && result.uid, 'mira');
+  }
 });
 
 Deno.test('the content type and the text have to agree', () => {

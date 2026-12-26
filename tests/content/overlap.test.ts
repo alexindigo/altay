@@ -1,5 +1,5 @@
 // The tables of RFC 4791, section 9.9, row by row, at the edges of the range.
-import { assertEquals } from '@std/assert';
+import { assertEquals, assertThrows } from '@std/assert';
 import type { TimeRange } from '#altay/contract/content.ts';
 import { content } from '#altay/content/content.ts';
 import {
@@ -7,7 +7,8 @@ import {
   readAlarm,
   utcProperty,
 } from '#altay/content/overlap.ts';
-import { parseTree } from '#altay/content/tree.ts';
+import { ContentError } from '#altay/content/limits.ts';
+import { parseTree } from '#altay/content/lines.ts';
 import { at, calendar, component, lines } from './text.ts';
 
 type Edge = string | null;
@@ -142,7 +143,7 @@ Deno.test('an alarm goes off again after each pause', () => {
     'REPEAT:3',
     'DURATION:PT10M',
     'END:VALARM',
-  )))!;
+  )));
   const inRange = (start: string, end: string) => {
     const { start: from, end: to } = range(start, end);
     return alarmOverlaps(alarm, at('20260105T090000'), {
@@ -157,14 +158,30 @@ Deno.test('an alarm goes off again after each pause', () => {
   assertEquals(inRange('0800', '0900'), false);
 });
 
-Deno.test('an alarm without a usable trigger never goes off', () => {
-  for (const list of [[], ['TRIGGER:soon']]) {
+Deno.test('an alarm that cannot be read is not guessed', () => {
+  const good = 'TRIGGER:-PT5M';
+  for (
+    const list of [
+      [],
+      ['TRIGGER:soon'],
+      [good, 'REPEAT:often', 'DURATION:PT5M'],
+      [good, 'REPEAT:2', 'DURATION:long'],
+    ]
+  ) {
     const text = lines('BEGIN:VALARM', ...list, 'END:VALARM');
-    assertEquals(readAlarm(parseTree(text)), null);
+    assertThrows(() => readAlarm(parseTree(text)), ContentError);
   }
+  const once = lines('BEGIN:VALARM', good, 'REPEAT:2', 'END:VALARM');
+  assertEquals(readAlarm(parseTree(once)).repeats, 0);
 });
 
-Deno.test('a broken CREATED counts as missing', () => {
-  const task = parseTree(calendar(...component('VTODO', 'CREATED:x')))[2][0];
-  assertEquals(utcProperty(task, 'created'), null);
+Deno.test('CREATED is missing, read or refused', () => {
+  const created = (...list: string[]) =>
+    utcProperty(
+      parseTree(calendar(...component('VTODO', ...list))).components[0],
+      'created',
+    );
+  assertEquals(created(), null);
+  assertEquals(created(CREATED), at('20260105T090000'));
+  assertThrows(() => created('CREATED:x'), ContentError);
 });

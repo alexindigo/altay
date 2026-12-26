@@ -1,6 +1,6 @@
 // Comparing text: collations, and the values of properties and parameters.
 import type { ParamFilter, TextMatch } from '#altay/contract/content.ts';
-import { type Property, writeProperty } from './tree.ts';
+import type { Property } from './lines.ts';
 
 function upperAscii(text: string): string {
   return text.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
@@ -45,47 +45,9 @@ export function matchesText(match: TextMatch, values: string[]): boolean {
   return values.some((value) => compare(match, value)) !== match.negate;
 }
 
-/** Types that ical.js keeps in another form than the one in the text. */
-const CONVERTED = new Set([
-  'binary',
-  'boolean',
-  'date',
-  'date-and-or-time',
-  'date-time',
-  'duration',
-  'float',
-  'integer',
-  'period',
-  'recur',
-  'time',
-  'timestamp',
-  'utc-offset',
-]);
-
-/** The value of a property as a person or an app would write it, without escapes. */
-export function valueText(
-  property: Property,
-  format: 'icalendar' | 'vcard',
-): string {
-  const [name, , type, ...values] = property;
-  if (CONVERTED.has(type)) {
-    const plain: Property = [name, {}, type, ...values];
-    const line = writeProperty(plain, format, true);
-    return line.slice(line.indexOf(':') + 1);
-  }
-  const join = (value: unknown, separator: string): string =>
-    Array.isArray(value)
-      ? value.map((part) => join(part, ',')).join(separator)
-      : String(value);
-  return values.map((value) => join(value, ';')).join(',');
-}
-
 /** RFC 4791, section 9.7.3, and RFC 6352, section 10.5.2. */
 export function matchesParam(filter: ParamFilter, property: Property): boolean {
-  const name = filter.name.toLowerCase();
-  // ical.js puts the group of a vCard property among its parameters.
-  const isDefined = name !== 'group' && Object.hasOwn(property[1], name);
-  if (filter.absent || !isDefined) return filter.absent && !isDefined;
-  return filter.match === null ||
-    matchesText(filter.match, [property[1][name]].flat().map(String));
+  const values = property.params.get(filter.name.toLowerCase());
+  if (filter.absent || !values) return filter.absent && !values;
+  return filter.match === null || matchesText(filter.match, values);
 }

@@ -3,7 +3,8 @@ import { DAY } from './dates.ts';
 import { type Budget, ContentError } from './limits.ts';
 import { readRule, type Rule } from './rule.ts';
 import { ruleStarts } from './rule-dates.ts';
-import { type Component, propertiesOf, propertyOf } from './tree.ts';
+import type { Component } from './lines.ts';
+import { propertiesOf, propertyOf, valuesOf } from './tree.ts';
 import {
   type Duration,
   readOffset,
@@ -35,15 +36,17 @@ function readObservance(component: Component): Observance {
   const value = (name: string) => {
     const property = propertyOf(component, name);
     if (!property) throw new ContentError('a time zone is incomplete');
-    return property[3];
+    return valuesOf(property)[0];
   };
   return {
     start: readWritten(value('dtstart')).wall,
     before: readOffset(value('tzoffsetfrom')),
     after: readOffset(value('tzoffsetto')),
-    rules: propertiesOf(component, 'rrule').map((rule) => readRule(rule[3])),
+    rules: propertiesOf(component, 'rrule').map((rule) =>
+      readRule(valuesOf(rule)[0])
+    ),
     dates: propertiesOf(component, 'rdate')
-      .flatMap((property) => property.slice(3).map(readWritten)),
+      .flatMap((property) => valuesOf(property).map(readWritten)),
   };
 }
 
@@ -91,8 +94,8 @@ class WrittenZone implements Zone {
   #horizon = -Infinity;
 
   constructor(component: Component, budget: Budget) {
-    this.#observances = component[2]
-      .filter(([name]) => name === 'standard' || name === 'daylight')
+    this.#observances = component.components
+      .filter(({ name }) => name === 'standard' || name === 'daylight')
       .map(readObservance);
     if (this.#observances.length === 0) {
       throw new ContentError('a time zone is empty');

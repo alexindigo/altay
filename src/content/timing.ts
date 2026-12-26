@@ -1,13 +1,8 @@
 // What the components of a calendar item say about their time.
 import { type Budget, ContentError } from './limits.ts';
 import { readRule, type Rule } from './rule.ts';
-import {
-  type Component,
-  paramOf,
-  propertiesOf,
-  type Property,
-  propertyOf,
-} from './tree.ts';
+import type { Component, Property } from './lines.ts';
+import { paramOf, propertiesOf, propertyOf, valuesOf } from './tree.ts';
 import {
   type Duration,
   readDuration,
@@ -51,18 +46,19 @@ export class Zones {
   constructor(calendar: Component, floating: Zone, budget: Budget) {
     this.floating = floating;
     this.#budget = budget;
-    for (const component of calendar[2]) {
-      if (component[0] !== 'vtimezone') continue;
+    for (const component of calendar.components) {
+      if (component.name !== 'vtimezone') continue;
       const name = propertyOf(component, 'tzid');
-      if (name) this.#written.set(String(name[3]), component);
+      if (name) this.#written.set(name.value.trim(), component);
     }
   }
 
-  /** The VTIMEZONE of this name, else the zone of the system, else floating time. */
+  /** The VTIMEZONE of this name, else the zone of the system. Throws `ContentError` if there is none. */
   find(name: string): Zone {
     const known = this.#known.get(name);
     if (known) return known;
-    const zone = this.#read(name) ?? namedZone(name) ?? this.floating;
+    const zone = this.#read(name) ?? namedZone(name);
+    if (!zone) throw new ContentError('an unknown time zone');
     this.#known.set(name, zone);
     return zone;
   }
@@ -103,7 +99,7 @@ export function momentOf(
   const found = propertiesOf(component, name);
   if (found.length > 1) throw new ContentError('a date is given twice');
   if (found.length === 0) return null;
-  return readMoment(found[0][3], paramOf(found[0], 'tzid'), zones);
+  return readMoment(valuesOf(found[0])[0], paramOf(found[0], 'tzid'), zones);
 }
 
 function readPeriod(value: unknown, zone: string | null, zones: Zones) {
@@ -118,29 +114,32 @@ function readPeriod(value: unknown, zone: string | null, zones: Zones) {
 }
 
 /** The values of a property that can be repeated and can have several values. Empty ones are left out. */
-function valuesOf(component: Component, name: string): [unknown, Property][] {
+function listOf(component: Component, name: string): [unknown, Property][] {
   return propertiesOf(component, name).flatMap((property) =>
-    property.slice(3)
+    valuesOf(property)
       .filter((value) => !/^[-:T]*$/.test(String(value)))
       .map((value): [unknown, Property] => [value, property])
   );
 }
 
 function readEnd(component: Component, zones: Zones): End | null {
-  const name = component[0] === 'vtodo' ? 'due' : 'dtend';
+  const name = component.name === 'vtodo' ? 'due' : 'dtend';
   const moment = momentOf(component, name, zones);
   if (moment) return { kind: 'moment', moment };
   const property = propertyOf(component, 'duration');
   if (!property) return null;
-  const duration = readDuration(property[3]);
+  const duration = readDuration(valuesOf(property)[0]);
   if (!duration) throw new ContentError('a duration is not readable');
   return { kind: 'duration', duration };
 }
 
-/** Throws `ContentError` if a date, duration or rule is not readable. */
+/** Throws `ContentError` if a date, duration or rule is not readable, or an event has no start. */
 export function readTiming(component: Component, zones: Zones): Timing {
   const start = momentOf(component, 'dtstart', zones);
   const end = readEnd(component, zones);
+  if (component.name === 'vevent' && !start) {
+    throw new ContentError('an event has no start');
+  }
   const due = end?.kind === 'moment' ? end.moment : null;
   const replaced = propertyOf(component, 'recurrence-id');
   const range = replaced && paramOf(replaced, 'range');
@@ -148,11 +147,13 @@ export function readTiming(component: Component, zones: Zones): Timing {
     component,
     start: start ?? due,
     end,
-    rules: propertiesOf(component, 'rrule').map((rule) => readRule(rule[3])),
-    dates: valuesOf(component, 'rdate').map(([value, property]) =>
+    rules: propertiesOf(component, 'rrule').map((rule) =>
+      readRule(valuesOf(rule)[0])
+    ),
+    dates: listOf(component, 'rdate').map(([value, property]) =>
       readPeriod(value, paramOf(property, 'tzid'), zones)
     ),
-    excluded: valuesOf(component, 'exdate').map(([value, property]) =>
+    excluded: listOf(component, 'exdate').map(([value, property]) =>
       readMoment(value, paramOf(property, 'tzid'), zones)
     ),
     replaces: momentOf(component, 'recurrence-id', zones),

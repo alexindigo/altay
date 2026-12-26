@@ -41,9 +41,7 @@ Deno.test('dates that do not exist are refused', () => {
 });
 
 Deno.test('written values are read back the same', () => {
-  for (
-    const text of ['0099-03-01', '2026-01-05T09:08:07Z', '1601-01-01T00:00:00']
-  ) {
+  for (const text of ['00990301', '20260105T090807Z', '16010101T000000']) {
     assertEquals(writeWritten(readWritten(text)), text);
   }
 });

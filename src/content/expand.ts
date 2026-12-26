@@ -11,16 +11,11 @@ import {
   utcOf,
   type Zones,
 } from './timing.ts';
-import {
-  type Component,
-  paramOf,
-  type Property,
-  writeComponent,
-  writeProperty,
-} from './tree.ts';
+import { type Component, makeProperty, type Property } from './lines.ts';
+import { paramOf, writeComponent } from './tree.ts';
 import { roughLength, writeWritten } from './values.ts';
 
-/** About how long the answer can get, in characters. Later instances are left out. */
+/** About how long the answer can get, in characters. */
 export const MAX_EXPANDED = 32 * 1024 * 1024;
 
 const REPEATING = ['rrule', 'rdate', 'exdate', 'exrule', 'recurrence-id'];
@@ -35,41 +30,51 @@ function writeMoment(moment: Moment): string {
   });
 }
 
+/** Parameters without the ones that no longer hold. */
+function paramsWithout(params: Property['params'], ...names: string[]) {
+  return new Map([...params].filter(([name]) => !names.includes(name)));
+}
+
 function writeMomentProperty(
   name: string,
-  params: Property[1],
+  params: Property['params'],
   moment: Moment,
 ): Property {
-  const { tzid: _, range: __, ...rest } = params;
-  const type = moment.isDate ? 'date' : 'date-time';
-  return [name, rest, type, writeMoment(moment)];
+  const rest = paramsWithout(params, 'tzid', 'range', 'value');
+  if (moment.isDate) rest.set('value', ['DATE']);
+  return makeProperty(name, rest, writeMoment(moment));
 }
 
 /** A property without its reference to a time zone. */
 function withoutZone(property: Property, zones: Zones): Property {
   const zone = paramOf(property, 'tzid');
   if (zone === null) return property;
-  const [name, { tzid: _, ...params }, type, ...values] = property;
-  const convert = (value: unknown) => {
+  const convert = (value: string) => {
     try {
-      const text = writeMoment(readMoment(value, zone, zones));
-      // ical.js writes the values of properties it does not know as they are.
-      return type === 'unknown' ? text.replaceAll(/[-:]/g, '') : text;
+      return writeMoment(readMoment(value, zone, zones));
     } catch (error) {
       // Not a time at all, for example in a property that only one app knows.
       if (error instanceof ContentError) return value;
       throw error;
     }
   };
-  return [name, params, type, ...values.map(convert)];
+  return makeProperty(
+    property.name,
+    paramsWithout(property.params, 'tzid'),
+    property.value.split(',').map(convert).join(','),
+  );
 }
 
 function componentWithoutZones(component: Component, zones: Zones): Component {
-  return [
-    component[0],
-    component[1].map((property) => withoutZone(property, zones)),
-    component[2].map((child) => componentWithoutZones(child, zones)),
-  ];
+  return {
+    name: component.name,
+    properties: component.properties.map((property) =>
+      withoutZone(property, zones)
+    ),
+    components: component.components.map((child) =>
+      componentWithoutZones(child, zones)
+    ),
+  };
 }
 
 /** The end as DTEND or DUE, like the component gives it, or as an exact duration if days differ. */
@@ -85,14 +90,14 @@ function writeEnd(
     const moment = { ...given.moment, wall: zone.toWall(end) };
     const wall = isDate ? Math.round(moment.wall / DAY) * DAY : moment.wall;
     return writeMomentProperty(
-      property[0],
-      property[1],
+      property.name,
+      property.params,
       { ...moment, wall },
     );
   }
   const isExact = end - utc === roughLength(given.duration);
   return !start.isDate && !isExact
-    ? [property[0], property[1], 'duration', `PT${(end - utc) / 1000}S`]
+    ? makeProperty('duration', property.params, `PT${(end - utc) / 1000}S`)
     : property;
 }
 
@@ -106,10 +111,10 @@ function writeInstance(
     instance.original.wall === start.wall;
   const repeats = timing.replaces !== null || timing.rules.length > 0 ||
     timing.dates.length > 0;
-  const properties = component[1]
-    .filter(([name]) => !REPEATING.includes(name))
+  const properties = component.properties
+    .filter(({ name }) => !REPEATING.includes(name))
     .map((property) => {
-      const [name, params] = property;
+      const { name, params } = property;
       if (name === 'dtstart') {
         return writeMomentProperty(name, params, instance.start);
       }
@@ -124,17 +129,19 @@ function writeInstance(
       isDate: false,
       isUtc: true,
     });
-    properties.push(['dtend', {}, 'date-time', end]);
+    properties.push(makeProperty('dtend', new Map(), end));
   }
   if (repeats && !isFirst) {
     const name = 'recurrence-id';
-    properties.push(writeMomentProperty(name, {}, instance.original));
+    properties.push(writeMomentProperty(name, new Map(), instance.original));
   }
-  return [
-    component[0],
+  return {
+    name: component.name,
     properties,
-    component[2].map((child) => componentWithoutZones(child, zones)),
-  ];
+    components: component.components.map((child) =>
+      componentWithoutZones(child, zones)
+    ),
+  };
 }
 
 /** The instances of one component in the range, each once. */
@@ -153,47 +160,42 @@ function* instancesIn(
   }
 }
 
-/** Writes the object with its instances in the range. Ends early when the budget or the size is spent. */
+/**
+ * Writes the object with its instances in the range. Throws `Undecided` if the answer would be too large,
+ * and `ContentError` if a time is not readable.
+ */
 export function expandCalendar(
   calendar: Component,
   range: Range,
   zones: Zones,
   budget: Budget,
 ): string {
-  if (calendar[0] !== 'vcalendar') throw new ContentError('not a calendar');
-  const timed = calendar[2].filter(([name]) =>
-    ['vevent', 'vtodo', 'vjournal'].includes(name)
-  );
+  if (calendar.name !== 'vcalendar') throw new ContentError('not a calendar');
+  const timings = calendar.components
+    .filter(({ name }) => ['vevent', 'vtodo', 'vjournal'].includes(name))
+    .map((component) => readTiming(component, zones));
+  const schedule = new Schedule(timings, budget);
   const parts: { utc: number; text: string }[] = [];
   let size = 0;
   const add = (utc: number, component: Component) => {
-    const text = writeComponent(component);
+    const text = writeComponent(component).join('\r\n');
     size += text.length;
     if (size > MAX_EXPANDED) throw new Undecided('too much text');
     parts.push({ utc, text });
   };
-  try {
-    const timings = timed.map((component) => readTiming(component, zones));
-    const schedule = new Schedule(timings, budget);
-    for (const timing of timings) {
-      if (!timing.start && undatedOverlaps(timing.component, range)) {
-        add(-Infinity, componentWithoutZones(timing.component, zones));
-      }
-      for (const instance of instancesIn(schedule, timing, range)) {
-        add(instance.utc, writeInstance(timing, instance, zones));
-      }
+  for (const timing of timings) {
+    if (!timing.start && undatedOverlaps(timing.component, range)) {
+      add(-Infinity, componentWithoutZones(timing.component, zones));
     }
-  } catch (error) {
-    if (!(error instanceof Undecided)) throw error;
+    for (const instance of instancesIn(schedule, timing, range)) {
+      add(instance.utc, writeInstance(timing, instance, zones));
+    }
   }
   parts.sort((a, b) => a.utc === b.utc ? 0 : a.utc - b.utc);
-  const lines = [
-    'BEGIN:VCALENDAR',
-    ...calendar[1].map((property) =>
-      writeProperty(withoutZone(property, zones), 'icalendar', false)
-    ),
-    ...parts.map(({ text }) => text),
-    'END:VCALENDAR',
-  ];
-  return lines.join('\r\n') + '\r\n';
+  const [begin, ...rest] = writeComponent(
+    componentWithoutZones({ ...calendar, components: [] }, zones),
+  );
+  const end = rest.pop();
+  const items = parts.map(({ text }) => text);
+  return [begin, ...rest, ...items, end, ''].join('\r\n');
 }
