@@ -26,6 +26,7 @@ import {
   ConflictPage,
   Conflicts,
   History,
+  RefusedPage,
   Unreadable,
 } from './pages/conflicts.tsx';
 import {
@@ -50,6 +51,7 @@ import {
   About,
   Backup,
   Browsers,
+  ConflictSettings,
   Password,
   PublicName,
   Settings,
@@ -116,6 +118,8 @@ function Page(props: { route: Route }) {
       return <Conflicts />;
     case 'conflict':
       return <ConflictPage id={id} />;
+    case 'refused':
+      return <RefusedPage id={id} />;
     case 'history':
       return <History id={id} />;
     case 'unreadable':
@@ -138,6 +142,8 @@ function Page(props: { route: Route }) {
       return <Password member={false} />;
     case 'browsers':
       return <Browsers />;
+    case 'conflictSettings':
+      return <ConflictSettings />;
     case 'backup':
       return <Backup />;
     case 'about':

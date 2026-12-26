@@ -38,7 +38,7 @@ const text = {
   clearText: 'No conflicts or pending removals.',
   history: 'View history',
   more: (count: number) => `${count} more`,
-  moreText: 'See all conflicts and unreadable edits.',
+  moreText: 'See all conflicts and edits.',
   moreLink: 'Conflicts',
   recent: 'Recent devices',
   allDevices: 'All devices',
@@ -58,6 +58,13 @@ const text = {
     }. Check which time is right.`,
   conflictText: 'Check which version is right.',
   compare: 'Compare edits',
+  refused: 'Edit not applied',
+  refusedText: (time: string | null, title: string, from: string) =>
+    `Altay kept ${
+      time ? `the ${time} time` : 'an edit'
+    } of ${title} from ${from}.`,
+  someone: 'an app',
+  viewEdit: 'View edit',
   unreadable: 'One edit could not be read',
   unreadableText: 'Home set it aside without changing the calendar.',
   details: 'View details',
@@ -97,6 +104,19 @@ export function attentionWords(
           : text.conflictText,
         to: address('conflict', attention.item.id),
         link: text.compare,
+      };
+    }
+    case 'refused': {
+      const { item, time, device, person } = attention.edit;
+      return {
+        title: text.refused,
+        text: text.refusedText(
+          time && formats.eventTime(time),
+          itemTitle(item),
+          device?.name ?? person?.name ?? text.someone,
+        ),
+        to: address('refused', item.id),
+        link: text.viewEdit,
       };
     }
     case 'unreadable':
@@ -240,7 +260,8 @@ function Needs(props: { overview: Overview }) {
           const words = attentionWords(attention, formats);
           return (
             <Notice
-              tone='warn'
+              // Nothing has to be done about an edit that was not applied.
+              tone={attention.kind === 'refused' ? 'info' : 'warn'}
               title={words.title}
               text={words.text}
               action={<Link to={words.to}>{words.link}</Link>}

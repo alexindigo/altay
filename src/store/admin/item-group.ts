@@ -204,7 +204,7 @@ function hiddenWith(
   ).map(({ object }) => object);
 }
 
-/** Items with a competing version or a refused edit, the latest change or edit first. Opens nothing. */
+/** Items with a competing version, the latest change first. Opens nothing. */
 export function conflictGroups(db: Database): Group[] {
   const found = rows<ItemKey>(
     db,
@@ -212,16 +212,23 @@ export function conflictGroups(db: Database): Group[] {
      JOIN revisions r ON r.rev = c.rev`,
   );
   const byItem = refusedByItem(db);
-  for (const item of byItem.keys()) found.push(parseItem(item)!);
   const groups = new Map<string, Group>();
   for (const key of found) {
-    if (groups.has(formatItem(key))) continue;
     const group = groupOf(db, key, byItem);
     if (group !== null) groups.set(formatItem(group), group);
   }
-  const latest = ({ versions, refused }: Group) =>
-    Math.max(...[...versions, ...refused].map(({ time }) => time));
-  return [...groups.values()].sort((a, b) => latest(b) - latest(a));
+  return [...groups.values()].sort((a, b) => changedAt(b) - changedAt(a));
+}
+
+export type RefusedOfItem = { group: Group; edit: RefusedEdit };
+
+/** All of them, the latest first, each with the item that it belongs to now. Opens nothing. */
+export function refusedGroups(db: Database): RefusedOfItem[] {
+  const byItem = refusedByItem(db);
+  return [...byItem.keys()].flatMap((item) => {
+    const group = groupOf(db, parseItem(item)!, byItem)!;
+    return group.refused.map((edit) => ({ group, edit }));
+  }).sort((a, b) => b.edit.time - a.edit.time);
 }
 
 export type Place = { changed: number } & ItemKey;

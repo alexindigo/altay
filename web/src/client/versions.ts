@@ -49,6 +49,11 @@ export function competing(item: ItemView): Version[] {
   return others.length && shown ? [shown, ...others] : [];
 }
 
+/** The edits that were not applied. */
+export function refusedEdits(item: ItemView): Version[] {
+  return item.versions.filter(({ state }) => state === 'refused');
+}
+
 /** What a restore has to name, so that nothing newer is replaced unseen. */
 export function seenIds(item: ItemView): string[] {
   return item.versions

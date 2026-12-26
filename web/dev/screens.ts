@@ -104,7 +104,24 @@ export const screens: Screen[] = [
   screen('conflict', 'Compare two edits', '#/conflicts/concert', {
     scenario: 'attention',
   }),
-  screen('history', 'Event history', '#/history/concert'),
+  screen('refused', 'Edit not applied', '#/refused/concert', {
+    scenario: 'attention',
+  }),
+  screen('refused-deleted', 'Edit to a deleted event', '#/refused/concert', {
+    scenario: 'edit-to-deleted',
+  }),
+  screen('history-deleted', 'Deleted event history', '#/history/concert', {
+    scenario: 'edit-to-deleted',
+  }),
+  screen(
+    'history-after',
+    'History after conflict deletion',
+    '#/history/concert',
+  ),
+  screen('conflict-settings', 'Delete conflicts', '#/settings/conflicts'),
+  screen('history', 'Event history', '#/history/concert', {
+    scenario: 'attention',
+  }),
   screen('unreadable', 'Unreadable edit', '#/unreadable/edit-1', {
     scenario: 'attention',
   }),

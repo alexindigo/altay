@@ -271,7 +271,7 @@ Deno.test('tasks', async (t) => {
         await page.evaluate(
           `document.querySelector('.row strong').textContent`,
         ),
-        '4:00 PM / Cedar Hall',
+        '4:00 PM / Cedar Hall / 1 hour',
       );
     });
 
@@ -292,13 +292,74 @@ Deno.test('tasks', async (t) => {
       );
     });
 
+    await task('an edit that was not applied is restored', {
+      scenario: 'attention',
+    }, async (page) => {
+      await page.sees(
+        "Altay kept the 4:30 PM time of Winter concert rehearsal from Mara's iPhone.",
+      );
+      await page.click('View edit');
+      await page.title('Edit not applied');
+      await page.sees('will permanently delete it on June 24, 2027.');
+      await page.click('Restore 4:30 PM');
+      await page.sees('Restore 4:30 PM?');
+      await page.click('Restore');
+      await page.sees('There is no such edit any more');
+      await page.click('Conflicts');
+      await page.title('Conflicts and history');
+      assertEquals(await page.has('Edit not applied'), false);
+      assertEquals(await page.has('Two versions'), false);
+    });
+
+    await task('an edit brings a deleted event back', {
+      scenario: 'edit-to-deleted',
+      hash: '#/refused/concert',
+    }, async (page) => {
+      await page.sees('The event stays deleted.');
+      await page.click('View history');
+      await page.title('Event history');
+      await page.sees('This event was deleted today at 10:41 AM.');
+      assertEquals(await page.has('Shown now'), false);
+      await page.back();
+      await page.title('Edit not applied');
+      await page.click('Restore 4:30 PM');
+      await page.click('Restore');
+      await page.click('View history');
+      await page.sees('Shown now');
+    });
+
+    await task('a shorter time for conflicts is confirmed', {
+      scenario: 'attention',
+      hash: '#/conflicts',
+    }, async (page) => {
+      await page.sees('Auto-delete: June 24, 2027');
+      await page.click('180 days');
+      await page.title('Delete conflicts');
+      for (const wrong of ['0', '1.5', '']) {
+        await page.fill('Delete conflicts after (days)', wrong);
+        await page.click('Save changes');
+        await page.sees(
+          wrong ? 'Use a whole number of days' : 'Fill this in.',
+        );
+      }
+      await page.fill('Delete conflicts after (days)', '30');
+      await page.click('Save changes');
+      await page.sees('Delete conflicts after 30 days?');
+      await page.click('Cancel');
+      await page.click('Save changes');
+      await page.click('Save changes');
+      await page.sees('Saved. Conflicts are deleted after 30 days.');
+      await page.click('View conflicts');
+      await page.sees('Auto-delete: January 25, 2027');
+    });
+
     await task('an unreadable edit is finished', {
       scenario: 'attention',
       hash: '#/unreadable/edit-1',
     }, async (page) => {
       await page.click('Mark as checked');
       await page.title('Conflicts and history');
-      assertEquals(await page.has('Unreadable edit'), false);
+      assertEquals(await page.has('Set aside'), false);
     });
 
     await task('more history is read on demand', {

@@ -10,7 +10,8 @@ export const layoutProblems = `(() => {
     const box = el.getBoundingClientRect();
     if (!box.width || !box.height) continue;
     if (box.left < -0.5 || box.right > innerWidth + 0.5) problems.push('Outside: ' + label(el));
-    if (el.matches('input, select, textarea')) continue;
+    if (el.matches('.brand, .tab') && box.height > 50) problems.push('Broken into lines: ' + label(el));
+    if (el.matches('input, select, textarea, .account .name')) continue;
     if (getComputedStyle(el).display !== 'inline' && el.scrollWidth > el.clientWidth + 1 && el.clientWidth) problems.push('Cut or spilling: ' + label(el));
   }
   const boxes = [...document.querySelectorAll('a, button, input, select, textarea, summary, h1, h2, h3, p, .identity, .value, .end, .station, .tile, .avatar')]

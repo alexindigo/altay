@@ -36,10 +36,11 @@ export const Unsaved = createContext<(form: object, unsaved: boolean) => void>(
 
 function problemOfControl(control: Control): string | null {
   if (control.checkValidity()) return null;
-  if (control.validity.valueMissing) {
+  if (control.validity.valueMissing && !control.validity.badInput) {
     return control.type === 'checkbox' ? text.unchecked : text.missing;
   }
-  return control.validity.customError ? control.validationMessage : text.wrong;
+  if (control.validity.customError) return control.validationMessage;
+  return control.dataset.wrong ?? text.wrong;
 }
 
 const contentOf = (form: HTMLFormElement) =>
@@ -187,7 +188,8 @@ function Labels(
 export function Field(
   props: Labelled & {
     value?: string;
-    type?: 'text' | 'password';
+    /** A number is a whole one, from 1. */
+    type?: 'text' | 'password' | 'number';
     optional?: boolean;
     autocomplete?: string;
     pattern?: RegExp;
@@ -211,6 +213,8 @@ export function Field(
           name={props.name}
           type={props.type ?? 'text'}
           required={!props.optional}
+          min={props.type === 'number' ? 1 : undefined}
+          step={props.type === 'number' ? 1 : undefined}
           disabled={props.disabled}
           maxlength={props.type === 'password' ? 1000 : MAX_NAME}
           onInput={(event) => {
@@ -222,6 +226,7 @@ export function Field(
             );
           }}
           autocomplete={props.autocomplete ?? 'off'}
+          data-wrong={props.wrong}
           autocapitalize='none'
           spellcheck={props.type === 'password' ? 'false' : undefined}
           aria-invalid={ids.invalid}

@@ -5,6 +5,7 @@ import {
   parseTree,
   type Property,
 } from '#altay/content/lines.ts';
+import { isBookkeeping, isSameContent } from '#altay/content/same.ts';
 import {
   paramOf,
   propertiesOf,
@@ -19,7 +20,7 @@ import {
 } from '#altay/content/values.ts';
 import { DAY, HOUR, MINUTE } from '#altay/content/dates.ts';
 import { ruleText } from './repeat-text.ts';
-import type { DetailName, ItemContent, LocalDate, LocalTime } from './types.ts';
+import type { DetailName, ItemContent, LocalTime } from './types.ts';
 
 type Detail = ItemContent['details'][number];
 
@@ -41,11 +42,11 @@ export function contentOf(body: string): ItemContent {
   }) ?? EMPTY;
 }
 
-/** The first day of an event, or the due day of a task. */
-export function dateOf(body: string): LocalDate | null {
+/** The start of an event, or the due time of a task. */
+export function timeOf(body: string): LocalTime | null {
   const { start, end } = contentOf(body);
   const isTask = readable(() => mainOf(parseTree(body))?.name === 'vtodo');
-  return (isTask ? end : start)?.date ?? null;
+  return isTask ? end : start;
 }
 
 function readable<T>(read: () => T): T | null {
@@ -260,13 +261,14 @@ const SHOWN = new Set([
   'fn n org email tel adr bday note',
 ].flatMap((names) => names.split(' ')));
 
-/** What apps write for themselves at every save. */
-const BOOKKEEPING =
-  /^(dtstamp|created|last-modified|sequence|prodid|rev|version|calscale|method|uid|x-(moz|lic|wr|evolution|kde)-.*)$/;
-
 /** Do two of them differ in something that `contentOf` does not show? */
 export function hasOtherDifferences(bodies: readonly string[]): boolean {
-  return new Set(bodies.map(restOf)).size > 1;
+  if (new Set(bodies.map(restOf)).size > 1) return true;
+  // Two that look the same here can differ in how it is written, such as the kind of a phone number.
+  const alike = Map.groupBy(bodies, (body) => JSON.stringify(contentOf(body)));
+  return [...alike.values()].some(([first, ...others]) =>
+    others.some((other) => !isSameContent(first, other))
+  );
 }
 
 function restOf(body: string): string {
@@ -276,8 +278,9 @@ function restOf(body: string): string {
     const lines: string[] = [];
     const add = (component: Component, path: string) => {
       const at = `${path}/${component.name}`;
-      for (const { name, value, params } of component.properties) {
-        if (BOOKKEEPING.test(name)) continue;
+      for (const property of component.properties) {
+        if (isBookkeeping(component.name, property)) continue;
+        const { name, value, params } = property;
         if (component === main && SHOWN.has(name)) continue;
         lines.push(JSON.stringify([at, name, [...params].sort(), value]));
       }

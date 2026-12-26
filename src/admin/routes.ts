@@ -22,6 +22,7 @@ import {
 } from '#altay/store/admin/devices.ts';
 import {
   checkUnreadable,
+  dropRefused,
   historyPage,
   listConflicts,
   restoreVersion,
@@ -301,6 +302,13 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
         home,
         (db) => viewItem(db, restored, clockDifference(home)),
       );
+    },
+  ),
+  'DELETE /items/:item/refused/:version': admin(
+    nothing,
+    async ({ home, path: [item, version] }) => {
+      await dropRefused(home.store, item, version);
+      return null;
     },
   ),
   'GET /unreadable/:edit': admin(

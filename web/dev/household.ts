@@ -211,6 +211,42 @@ const concert = (competes: boolean): StoredItem => ({
   ],
 });
 
+/** An edit that was made on an old copy of the rehearsal. */
+const late = (): Version => ({
+  id: 'concert-late',
+  state: 'refused',
+  recordedBy: 'home',
+  recordedAt: today(10, 40),
+  content: rehearsal('16:30', '17:30'),
+  deletedAt: inHalfAYear(today(10, 40)),
+  person: ref('mara'),
+  device: { id: 'mara-phone', name: "Mara's iPhone" },
+});
+
+function withLate(item: StoredItem): StoredItem {
+  const at = item.versions.findIndex(({ state }) => state === 'replaced');
+  return { ...item, versions: item.versions.toSpliced(at, 0, late()) };
+}
+
+const deletedConcert = (): StoredItem => {
+  const [shown, , first] = concert(false).versions;
+  return {
+    ...concert(false),
+    versions: [
+      {
+        id: 'concert-4',
+        state: 'shown',
+        recordedBy: 'home',
+        recordedAt: today(10, 41),
+        content: null,
+      },
+      late(),
+      { ...shown, state: 'replaced', content: shown.content },
+      first,
+    ],
+  };
+};
+
 /** Long, odd and hostile text, as other people's apps may send it. */
 export const HOSTILE = '<img src=x onerror="document.title=\'broken\'">';
 
@@ -443,9 +479,10 @@ export const scenarios: Record<string, () => Partial<Household>> = {
       clockDifference: 2 * MINUTE,
       minutes: minutes((ago) => ago >= 12 && ago <= 25 ? 'down' : 'up'),
     },
-    items: [concert(true)],
+    items: [withLate(concert(true))],
     unreadable: [unreadable()],
   }),
+  'edit-to-deleted': () => ({ items: [deletedConcert()] }),
   local: localOnly,
   first: () => ({
     ...localOnly(),

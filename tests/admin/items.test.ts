@@ -134,13 +134,8 @@ Deno.test('two edits of one event: both are shown, and either can be kept', asyn
     const { conflicts, unreadable } = await conflictsOf(both);
     assertEquals(unreadable, []);
     assertEquals(conflicts.length, 1);
-    const [{ id, title, date, collection, competing, refused }] = conflicts;
-    assertEquals([title, date, competing, refused], [
-      'Home',
-      '2026-12-28',
-      1,
-      0,
-    ]);
+    const [{ id, title, date, collection, competing }] = conflicts;
+    assertEquals([title, date, competing], ['Home', '2026-12-28', 1]);
     assertEquals([collection.name, collection.removed], ['Family', false]);
     const before = await view(both, id);
     assertEquals(short(before), [
@@ -270,6 +265,44 @@ Deno.test('two events under one name can both be kept', async () => {
   assertEquals((await conflictsOf(both)).conflicts, []);
   assertEquals(Object.keys(await shownIn(await both.here())).length, 2);
   await requireConsistent(both.node);
+});
+
+Deno.test('keeping what is shown ends every kind of conflict', async () => {
+  const kinds = [
+    { name: 'b.ics', uid: 'one', what: 'one event under two names' },
+    { name: 'a.ics', uid: 'two', what: 'two events under one name' },
+  ];
+  for (const { name, uid, what } of kinds) {
+    await using both = await pair();
+    await (await both.there()).put(name, event(uid, 'Away'), {});
+    both.node.clock.tick();
+    await (await both.here()).put('a.ics', event('one', 'Home'), {});
+    await both.meet();
+    const [{ id }] = (await conflictsOf(both)).conflicts;
+    const before = await view(both, id);
+    assertEquals(
+      short(before),
+      ['shown home Home', 'competing away Away'],
+      what,
+    );
+    both.node.clock.tick();
+    const kept = await restoreVersion(both.node.store, id, {
+      version: before.versions[0].id,
+      seen: seenIn(before),
+    });
+    assertEquals(kept, id, what);
+    assertEquals(short(await view(both, id)), [
+      'shown home Home',
+      'replaced home Home',
+      'replaced away Away',
+    ], what);
+    await both.meet();
+    assertEquals((await conflictsOf(both)).conflicts, [], what);
+    for (const side of [both.here, both.there]) {
+      assertEquals(Object.keys(await shownIn(await side())), ['a.ics'], what);
+    }
+    await requireConsistent(both.node);
+  }
 });
 
 Deno.test('an old version that needs a new name still ends the conflict', async () => {

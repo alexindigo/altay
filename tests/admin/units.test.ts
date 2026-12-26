@@ -20,6 +20,7 @@ import { nameToTry } from '#altay/admin/administration.ts';
 import { LinkHistory, minutesOf } from '#altay/admin/link-minutes.ts';
 import { BusyError, Passwords, ROUNDS } from '#altay/admin/passwords.ts';
 import {
+  AGAIN_MS,
   escapeXml,
   PROFILE_MS,
   Profiles,
@@ -222,19 +223,26 @@ Deno.test('a profile has both accounts, as Apple describes them', () => {
   assertEquals(escapeXml('a\u0001\uffff]]>'), 'a]]&gt;');
 });
 
-Deno.test('a profile is delivered once, and not after 15 minutes', () => {
+Deno.test('a profile can be asked for again within minutes, and never after 15', () => {
   let now = 0;
   const profiles = new Profiles(() => now);
   const first = profiles.add('one', 'A');
   assertEquals(profiles.take('x'), null);
   assertEquals(profiles.take(first), 'A');
+  now += AGAIN_MS - 1;
+  // Asking again does not make it last longer.
+  assertEquals(profiles.take(first), 'A');
+  now += 1;
   assertEquals(profiles.take(first), null);
   const second = profiles.add('one', 'B');
-  now += PROFILE_MS;
+  now += PROFILE_MS - 1;
+  assertEquals(profiles.take(second), 'B');
+  now += 1;
   assertEquals(profiles.take(second), null);
   const third = profiles.add('one', 'C');
   const fourth = profiles.add('two', 'D');
   const fifth = profiles.add('two', 'E');
+  profiles.take(fifth);
   profiles.dropDevice('one');
   profiles.drop(fifth);
   assertEquals([third, fourth, fifth].map((one) => profiles.take(one)), [

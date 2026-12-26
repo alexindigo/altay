@@ -24,7 +24,7 @@ const tabs: Record<Role, TabSpec[]> = {
       page: 'conflicts',
       text: 'Conflicts',
       icon: 'conflicts',
-      under: ['/conflicts', '/history', '/unreadable'],
+      under: ['/conflicts', '/refused', '/history', '/unreadable'],
     },
   ],
   member: [
