@@ -93,4 +93,10 @@ Deno.test('a refused edit is kept once, and only from somebody who may write', a
   const kept = [{ path: 'work', name: 'x', item: item('old') }];
   assertEquals(vault.refused, kept);
   assertEquals((await open('zoe')).token, token);
+  // The same name and path of somebody else is another calendar.
+  vault.setFull(false);
+  vault.addUser('ann', 'secret');
+  vault.addCollection('ann', 'calendar', 'work');
+  const other = await open('ann');
+  assertEquals(await other.keepRefused('x', item('old')), { kind: 'kept' });
 });
