@@ -2,71 +2,21 @@
 // into the data folder of a Home that is not running, and prints what an app needs.
 //
 //   deno run -A tests/program/first-person.ts <data folder> [username]
-import type { CollectionType } from '#altay/contract/revision.ts';
-import { toBase64 } from '#altay/crypto/bytes.ts';
-import { newId } from '#altay/crypto/ids.ts';
-import { sealKeyring } from '#altay/crypto/keyring.ts';
-import { deviceKeys, newRoot } from '#altay/crypto/keys.ts';
-import { formatPassword, newPassword } from '#altay/crypto/password.ts';
 import { openStore } from '#altay/program/store.ts';
-import { type NewCollection, writeAccess } from '#altay/store/access.ts';
 import type { Store } from '#altay/store/store.ts';
+import { addPerson, type Login, newCollection } from './people.ts';
 
-export type FirstPerson = {
-  username: string;
-  password: string;
-  calendar: string;
-  contacts: string;
-};
-
-function newCollection(
-  type: CollectionType,
-  name: string,
-  components: string[],
-): NewCollection {
-  return {
-    id: newId(),
-    path: `${name.toLowerCase()}-${newId().slice(0, 8)}`,
-    type,
-    index: toBase64(newRoot()),
-    seals: [{ key: newId(), root: toBase64(newRoot()) }],
-    props: {
-      displayName: name,
-      color: type === 'calendar' ? '#2f7d6b' : null,
-      order: null,
-      description: null,
-      timezone: null,
-      components,
-    },
-  };
-}
+export type FirstPerson = Login & { calendar: string; contacts: string };
 
 export async function addFirstPerson(
   store: Store,
   username: string,
 ): Promise<FirstPerson> {
-  const account = newId();
   const calendar = newCollection('calendar', 'Family', ['VEVENT']);
-  const contacts = newCollection('contacts', 'Contacts', []);
-  const secret = newPassword();
-  const { verifier, unlock } = await deviceKeys(secret);
-  const fields = { device: newId(), version: 1, verifier };
-  const record = await sealKeyring(unlock, fields, {
-    account,
-    username,
-    collections: [calendar, contacts].map(({ props: _, ...roots }) => ({
-      ...roots,
-      access: 'write',
-    })),
-  });
-  await writeAccess(store, {
-    accounts: [{ id: account, username }],
-    collections: [calendar, contacts],
-    devices: [{ record, unlock }],
-  });
+  const contacts = newCollection('contacts', 'Contacts');
+  const [login] = await addPerson(store, username, [calendar, contacts]);
   return {
-    username,
-    password: formatPassword(secret),
+    ...login,
     calendar: `/dav/calendars/${username}/${calendar.path}/`,
     contacts: `/dav/contacts/${username}/${contacts.path}/`,
   };

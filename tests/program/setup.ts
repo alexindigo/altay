@@ -4,7 +4,9 @@ import { createLog } from '#altay/program/log.ts';
 import { readSettings } from '#altay/program/settings.ts';
 import { openStore } from '#altay/program/store.ts';
 import { createAuthority } from '../net/acme/fake-ca.ts';
+import type { Store } from '#altay/store/store.ts';
 import { addFirstPerson, type FirstPerson } from './first-person.ts';
+import type { Login } from './people.ts';
 
 export const NAME = 'sync.example.org';
 
@@ -18,8 +20,8 @@ const defaults = await Deno.readTextFile(
 export type Call = {
   headers?: Record<string, string>;
   body?: string;
-  /** `null` sends no login. */
-  person?: FirstPerson | null;
+  /** Otherwise the first person. `null` sends no login. */
+  person?: Login | null;
 };
 
 export type Home = {
@@ -54,10 +56,16 @@ export class HomeFolder implements AsyncDisposable {
     };
   }
 
-  async addPerson(username = 'anna'): Promise<FirstPerson> {
+  /** Changes the store while Home is not running. */
+  async prepare<T>(work: (store: Store) => Promise<T>): Promise<T> {
     await using parts = new AsyncDisposableStack();
-    const store = openStore({ data: this.data, role: 'home' }, parts);
-    return this.person = await addFirstPerson(store, username);
+    return await work(openStore({ data: this.data, role: 'home' }, parts));
+  }
+
+  async addPerson(username = 'anna'): Promise<FirstPerson> {
+    return this.person = await this.prepare((store) =>
+      addFirstPerson(store, username)
+    );
   }
 
   /** From the start to the stop of the program. */
@@ -92,7 +100,7 @@ export class HomeFolder implements AsyncDisposable {
   }
 }
 
-function loginOf(person: FirstPerson | null): Record<string, string> {
+function loginOf(person: Login | null): Record<string, string> {
   if (person === null) return {};
   const login = btoa(`${person.username}:${person.password}`);
   return { authorization: `Basic ${login}` };
