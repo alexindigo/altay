@@ -1,7 +1,10 @@
 // The first page: are both servers together, what needs the admin, and who was here last.
 import type { Database } from '#altay/store/database.ts';
 import { listDevices, pendingRemovals } from '#altay/store/admin/devices.ts';
-import { conflictGroups } from '#altay/store/admin/item-group.ts';
+import {
+  conflictGroups,
+  refusedGroups,
+} from '#altay/store/admin/item-group.ts';
 import {
   isBetweenServers,
   ItemReader,
@@ -105,6 +108,12 @@ async function attentionOf(
       kind: 'conflict',
       item: await reader.conflict(group),
       clockDifference,
+    }));
+  }
+  for (const one of refusedGroups(db)) {
+    all.push(async () => ({
+      kind: 'refused',
+      edit: await reader.refused(one),
     }));
   }
   for (const edit of await listUnreadable(db)) {

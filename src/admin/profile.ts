@@ -1,5 +1,5 @@
 // Configuration profiles for iPhone and Mac: both accounts in one file. It has the password in it, so it is kept in
-// memory only and delivered once.
+// memory only, and only for minutes.
 import type { Id } from '#altay/contract/ids.ts';
 import { newSecret } from './browser.ts';
 
@@ -84,15 +84,19 @@ export function writeProfile(account: Account): string {
 }
 
 export const PROFILE_MS = 15 * 60_000;
+/** After the first request. Safari may ask twice. */
+export const AGAIN_MS = 5 * 60_000;
 
 type Waiting = {
   text: string;
   device: Id;
   until: number;
+  /** Asked for already. */
+  isTaken?: boolean;
   timer: ReturnType<typeof setTimeout>;
 };
 
-/** Profiles that wait for their one delivery. */
+/** Profiles that wait for the browser of the admin. */
 export class Profiles {
   readonly #clock: () => number;
   readonly #waiting = new Map<string, Waiting>();
@@ -105,20 +109,30 @@ export class Profiles {
   add(device: Id, text: string): string {
     this.#dropOld();
     const ticket = newSecret();
-    const until = this.#clock() + PROFILE_MS;
-    // Also when nobody asks for anything any more.
-    const timer = setTimeout(() => this.drop(ticket), PROFILE_MS);
-    Deno.unrefTimer(timer);
-    this.#waiting.set(ticket, { text, device, until, timer });
+    this.#keep(ticket, { text, device, until: this.#clock() + PROFILE_MS });
     return ticket;
   }
 
-  /** Only once. */
+  /** Again only within minutes, and never longer than without the first request. */
   take(ticket: string): string | null {
     this.#dropOld();
     const found = this.#waiting.get(ticket);
-    this.drop(ticket);
-    return found?.text ?? null;
+    if (found === undefined) return null;
+    const { text, device, isTaken } = found;
+    if (!isTaken) {
+      const until = Math.min(found.until, this.#clock() + AGAIN_MS);
+      this.drop(ticket);
+      this.#keep(ticket, { text, device, until, isTaken: true });
+    }
+    return text;
+  }
+
+  #keep(ticket: string, one: Omit<Waiting, 'timer'>): void {
+    // Also when nobody asks for anything any more.
+    const wait = one.until - this.#clock();
+    const timer = setTimeout(() => this.drop(ticket), wait);
+    Deno.unrefTimer(timer);
+    this.#waiting.set(ticket, { ...one, timer });
   }
 
   drop(ticket: string): void {

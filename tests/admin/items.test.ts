@@ -134,13 +134,8 @@ Deno.test('two edits of one event: both are shown, and either can be kept', asyn
     const { conflicts, unreadable } = await conflictsOf(both);
     assertEquals(unreadable, []);
     assertEquals(conflicts.length, 1);
-    const [{ id, title, date, collection, competing, refused }] = conflicts;
-    assertEquals([title, date, competing, refused], [
-      'Home',
-      '2026-12-28',
-      1,
-      0,
-    ]);
+    const [{ id, title, date, collection, competing }] = conflicts;
+    assertEquals([title, date, competing], ['Home', '2026-12-28', 1]);
     assertEquals([collection.name, collection.removed], ['Family', false]);
     const before = await view(both, id);
     assertEquals(short(before), [

@@ -50,6 +50,7 @@
 // | 44 | POST   /recovery/finish            | Admin   |                  | Recovery      | not_ready                                   |
 // | 45 | GET    /settings                   | Admin   |                  | Settings      |                                             |
 // | 46 | PUT    /settings                   | Admin   | Settings         | Settings      |                                             |
+// | 47 | DELETE /items/:item/refused/:version      | Admin |             | null          | not_found                                   |
 //
 // Rules for all routes:
 //
@@ -343,8 +344,9 @@ export type DeviceSetup = {
   server: string;
   /**
    * Path of the configuration profile with both accounts, for an iPhone or a Mac: route 23, as an attachment of type
-   * `application/x-apple-aspen-config`. Home keeps it in memory only, until it was delivered once, route 24 is
-   * called, or 15 minutes have passed.
+   * `application/x-apple-aspen-config`. Home keeps it in memory only. A browser may ask for it more than once, so it
+   * works for 5 minutes after the first request. It ends before that when route 24 is called, and in any case 15
+   * minutes after the device was added.
    */
   profile: string | null;
 };
@@ -369,6 +371,7 @@ export type Overview = {
 
 export type Attention =
   | { kind: 'conflict'; item: ConflictItem; clockDifference: number | null }
+  | { kind: 'refused'; edit: RefusedEdit }
   | { kind: 'unreadable'; edit: UnreadableEdit }
   | { kind: 'removal'; removal: Removal }
   | { kind: 'certificate'; certificate: Certificate & { state: 'failed' } }
@@ -457,20 +460,33 @@ export type ItemRef = {
 export type ItemCollection = CollectionRef & { removed: boolean };
 
 export type Conflicts = {
-  /** Items with a competing version, a refused edit, or both. */
+  /** Items with competing versions. An item can be in both lists. */
   conflicts: ConflictItem[];
+  /** One for each edit, the latest first. */
+  refused: RefusedEdit[];
   unreadable: UnreadableEdit[];
   /** The first page of route 34. */
   recent: HistoryPage;
 };
 
 export type ConflictItem = ItemRef & {
-  /** How many versions compete with the one that is shown. */
+  /** How many versions compete with the one that is shown, at least 1. */
   competing: number;
-  /** How many edits were refused. At least one of the two numbers is not 0. */
-  refused: number;
-  /** The earliest `deletedAt` of all of them. */
+  /** The earliest `deletedAt` of these. */
   deletedAt: Timestamp;
+};
+
+/** What a list says about an edit that was not applied. The whole of it is among the versions of its item. */
+export type RefusedEdit = {
+  item: ItemRef;
+  version: string;
+  /** The start that the edit wanted, or the due time of a task. `null` for a contact. */
+  time: LocalTime | null;
+  refusedAt: Timestamp;
+  deletedAt: Timestamp;
+  /** As in `Version`. */
+  person: PersonRef | null;
+  device: { id: Id; name: string } | null;
 };
 
 /**
@@ -514,7 +530,7 @@ export type Version =
     | { state: 'competing'; content: ItemContent; deletedAt: Timestamp }
     /**
      * An edit that was refused, because it was made on an old copy (412). It never was a version for apps, and does
-     * not compete with one. It ends when its content is restored, or when someone saves the same again.
+     * not compete with one. It ends when its content is restored, when someone saves the same again, or with route 47.
      */
     | {
       state: 'refused';
@@ -682,6 +698,8 @@ export type Routes = {
   'GET /history': { request: null; answer: HistoryPage };
   'GET /items/:item': { request: null; answer: ItemView };
   'POST /items/:item/restore': { request: RestoreVersion; answer: ItemView };
+  /** Deletes one refused edit now and for good. The item itself does not change. */
+  'DELETE /items/:item/refused/:version': { request: null; answer: null };
   'GET /unreadable/:edit': { request: null; answer: UnreadableEdit };
   'POST /unreadable/:edit/checked': { request: null; answer: null };
   'GET /server': { request: null; answer: Server };

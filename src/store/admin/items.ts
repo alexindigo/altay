@@ -3,8 +3,8 @@ import type { Id, Position } from '#altay/contract/ids.ts';
 import type { Plain } from '#altay/contract/revision.ts';
 import {
   contentOf,
-  dateOf,
   hasOtherDifferences,
+  timeOf,
 } from '#altay/admin/item-content.ts';
 import { Refusal } from '#altay/admin/refusal.ts';
 import type {
@@ -14,6 +14,7 @@ import type {
   ItemCollection,
   ItemRef,
   ItemView,
+  RefusedEdit as RefusedView,
   RestoreVersion,
   Settings,
   UnreadableEdit,
@@ -52,6 +53,8 @@ import {
   historyGroups,
   parseCursor,
   parseItem,
+  refusedGroups,
+  type RefusedOfItem,
   type Stated,
 } from './item-group.ts';
 
@@ -116,21 +119,39 @@ export class ItemReader {
     return {
       id: formatItem(group),
       title: body === null ? null : contentOf(body).title,
-      date: body === null ? null : dateOf(body),
+      date: body === null ? null : timeOf(body)?.date ?? null,
       collection: await this.#collection(group.collection, group.removed),
       changedAt: changedAt(group),
     };
   }
 
   async conflict(group: Group): Promise<ConflictItem> {
-    const { versions, refused } = group;
-    const competing = versions.flatMap(({ since }) => since ?? []);
-    const learned = [...competing, ...refused.map(({ learned }) => learned)];
+    const since = group.versions.flatMap(({ since }) => since ?? []);
     return {
       ...await this.ref(group),
-      competing: competing.length,
-      refused: refused.length,
-      deletedAt: deletedAt(Math.min(...learned), readSettings(this.#db)),
+      competing: since.length,
+      deletedAt: deletedAt(Math.min(...since), readSettings(this.#db)),
+    };
+  }
+
+  async refused({ group, edit }: RefusedOfItem): Promise<RefusedView> {
+    const { rev, collection, time } = edit;
+    const { body } = await this.openRefused(collection, rev);
+    return {
+      item: await this.ref(group),
+      version: rev,
+      time: timeOf(body),
+      refusedAt: time,
+      ...this.#aboutRefused(edit),
+    };
+  }
+
+  #aboutRefused({ account, device, learned }: RefusedEdit) {
+    const person = account === null ? null : personById(this.#db, account);
+    return {
+      deletedAt: deletedAt(learned, readSettings(this.#db)),
+      person: person ? refOf(person) : null,
+      device: deviceNamed(this.#db, device),
     };
   }
 
@@ -159,21 +180,16 @@ export class ItemReader {
     return { version, body };
   }
 
-  async #refused(
-    { rev, collection, account, device, time, learned, here }: RefusedEdit,
-    settings: Settings,
-  ): Promise<WithBody> {
+  async #refusedVersion(edit: RefusedEdit): Promise<WithBody> {
+    const { rev, collection, time, here } = edit;
     const { body } = await this.openRefused(collection, rev);
-    const person = account === null ? null : personById(this.#db, account);
     const version: Version = {
       id: rev,
       state: 'refused',
       recordedBy: here ? 'home' : 'away',
       recordedAt: time,
       content: contentOf(body),
-      deletedAt: deletedAt(learned, settings),
-      person: person ? refOf(person) : null,
-      device: deviceNamed(this.#db, device),
+      ...this.#aboutRefused(edit),
     };
     return { version, body };
   }
@@ -190,7 +206,7 @@ export class ItemReader {
       list.push(await this.#version(group, one, settings));
     }
     for (const edit of group.refused) {
-      undecided.push(await this.#refused(edit, settings));
+      undecided.push(await this.#refusedVersion(edit));
     }
     const bodies = undecided.flatMap(({ body }) => body ?? []);
     return {
@@ -229,12 +245,18 @@ export async function historyPage(
 
 export async function listConflicts(db: Database): Promise<Conflicts> {
   const reader = new ItemReader(db);
-  const conflicts: Conflicts['conflicts'] = [];
+  const conflicts: ConflictItem[] = [];
   for (const group of conflictGroups(db)) {
     conflicts.push(await reader.conflict(group));
   }
-  const unreadable = await listUnreadable(db);
-  return { conflicts, unreadable, recent: await historyPage(db, null) };
+  const refused: RefusedView[] = [];
+  for (const one of refusedGroups(db)) refused.push(await reader.refused(one));
+  return {
+    conflicts,
+    refused,
+    unreadable: await listUnreadable(db),
+    recent: await historyPage(db, null),
+  };
 }
 
 function groupIn(db: Database, item: string): Group {
@@ -364,6 +386,22 @@ function basisOf(versions: readonly Stated[], state: Stated['state']): Basis {
     direct: found.map(({ mark }) => mark),
     older: found.flatMap(({ replaces }) => splitMarks(replaces)),
   };
+}
+
+/** For good. What apps see does not change. */
+export async function dropRefused(
+  store: Store,
+  item: string,
+  version: string,
+): Promise<void> {
+  await store.write((db) => {
+    const { refused } = groupIn(db, item);
+    if (!refused.some(({ rev }) => rev === version)) {
+      throw new Refusal('not_found');
+    }
+    store.commit(() => deleteRefused(db, version), { urgent: true });
+    return Promise.resolve();
+  });
 }
 
 // Edits that Home could not open or check (section 9)

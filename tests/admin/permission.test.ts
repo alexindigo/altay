@@ -79,6 +79,10 @@ async function targets(
       version: 'x',
       seen: [],
     }),
+    '/items/:item/refused/:version': one([
+      `${family}-${newId()}`,
+      `${newId()}.1`,
+    ]),
     '/unreadable/:edit': one([`${newId()}.1`]),
     '/unreadable/:edit/checked': one([`${newId()}.1`]),
     'POST /server': one([], { code: 'x' }),
@@ -120,7 +124,7 @@ Deno.test('the table of who may ask is the one of the types', () => {
       : 'admin';
     assertEquals(ROUTES[name].who, expected, name);
   }
-  assertEquals(names.length, 45);
+  assertEquals(names.length, 46);
 });
 
 Deno.test('every route has its file, and there are no others', () => {
@@ -158,7 +162,7 @@ async function askAll(
   assertEquals(JSON.parse(profile.text).error, code);
   requireSilence(profile.text, secrets, 'profile');
   assertEquals(await dump(all.web.node), before);
-  // The refused requests have not used it up either.
+  // The refused requests have not ended it either.
   const own = await all.mara.browser.send('GET', `/profiles/${ticket}`);
   assertEquals(own.status, 200);
 }

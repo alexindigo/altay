@@ -244,7 +244,7 @@ Deno.test('the admin gives a new password to others, not to themselves', async (
   });
 });
 
-Deno.test('an iPhone gets its profile once, with a password that works', async () => {
+Deno.test('an iPhone gets its profile, with a password that works', async () => {
   const { web, mara, jun } = await household();
   await using _ = web;
   const setup = await mara.browser.call('POST /devices', {
@@ -273,6 +273,9 @@ Deno.test('an iPhone gets its profile once, with a password that works', async (
     .exec(profile.text)![1];
   assertEquals(password, setup.password.replaceAll(' ', '').toLowerCase());
   assert(await web.node.vault.unlock('jun', password) !== null);
+  // Safari may ask twice.
+  assertEquals((await mara.browser.send('GET', path)).text, profile.text);
+  web.node.clock.tick(5 * 60_000);
   assertEquals((await mara.browser.send('GET', path)).status, 404);
 
   // Nothing of it is on the disk.
@@ -581,9 +584,10 @@ Deno.test('conflicts and history over the web', async () => {
   await calendar.put('x', event('u', 'one'), {});
   web.node.clock.tick();
   await calendar.put('x', event('u', 'two'), {});
-  const { recent, conflicts, unreadable } = await browser.call(
+  const { recent, conflicts, refused, unreadable } = await browser.call(
     'GET /conflicts',
   );
+  assertEquals(refused, []);
   assertEquals([conflicts, unreadable, recent.items.length], [[], [], 1]);
   const [{ id }] = (await browser.call('GET /history', { query: '' })).items;
   await browser.refused('GET /history', 'bad_request', { query: '?cursor=x' });
@@ -638,4 +642,34 @@ Deno.test('an error inside tells nobody anything, also not the log', async () =>
     console.error = error;
   }
   assertEquals(lines, ['api: internal error (Error)']);
+});
+
+Deno.test('a refused edit in the overview, and deleting it at once', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { browser } = mara;
+  const { device, password } = await browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'davx5' },
+  });
+  const phone = { id: device.id, username: 'jun', password };
+  const open = () => openNamed(web.node, phone, "Jun's calendar");
+  await (await open()).put('x', event('u', 'one'), {});
+  await (await open()).keepRefused('x', event('u', 'two'));
+  const { attention, attentionTotal } = await browser.call('GET /overview');
+  assertEquals(attentionTotal, 1);
+  const [one] = attention;
+  assert(one.kind === 'refused');
+  assertEquals([one.edit.device?.id, one.edit.person?.id], [device.id, jun.id]);
+  const at = { path: [one.edit.item.id, one.edit.version] };
+  const name = 'DELETE /items/:item/refused/:version';
+  await browser.refused(name, 'not_found', { path: [one.edit.item.id, 'x'] });
+  await browser.refused(name, 'not_found', { path: ['x', one.edit.version] });
+  const { token } = await open();
+  await browser.call(name, at);
+  assertEquals((await browser.call('GET /overview')).attention, []);
+  await browser.refused(name, 'not_found', at);
+  // For apps nothing has happened.
+  const after = await open();
+  assertEquals(after.token, token);
+  assertEquals((await after.get(['x']))[0]?.body, event('u', 'one').body);
 });

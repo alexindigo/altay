@@ -1,8 +1,8 @@
 import { assert, assertEquals } from '@std/assert';
 import {
   contentOf,
-  dateOf,
   hasOtherDifferences,
+  timeOf,
 } from '#altay/admin/item-content.ts';
 import { ruleText } from '#altay/admin/repeat-text.ts';
 
@@ -57,7 +57,7 @@ Deno.test('an event with everything', () => {
       { name: 'link', value: 'https://example.org/' },
     ],
   });
-  assertEquals(dateOf(body), '2026-12-27');
+  assertEquals(timeOf(body)?.date, '2026-12-27');
 });
 
 Deno.test('whole days end on their last day', () => {
@@ -106,7 +106,7 @@ Deno.test('a task has a due time, and that is its day', () => {
   const { end, details } = contentOf(task);
   assertEquals(end, at('2026-12-28', null, null));
   assertEquals(details, [{ name: 'status', value: 'Needs action' }]);
-  assertEquals(dateOf(task), '2026-12-28');
+  assertEquals(timeOf(task)?.date, '2026-12-28');
 });
 
 Deno.test('a series is described by itself, and its changed days in one line each', () => {
@@ -167,7 +167,7 @@ Deno.test('a contact', () => {
 Deno.test('text that cannot be read has no content', () => {
   for (const body of ['', 'BEGIN:VCALENDAR', 'x', calendar()]) {
     assertEquals(contentOf(body).title, null);
-    assertEquals(dateOf(body), null);
+    assertEquals(timeOf(body), null);
   }
   assert(hasOtherDifferences(['x', 'y']));
 });

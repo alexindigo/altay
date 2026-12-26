@@ -19,7 +19,7 @@ import {
 } from '#altay/content/values.ts';
 import { DAY, HOUR, MINUTE } from '#altay/content/dates.ts';
 import { ruleText } from './repeat-text.ts';
-import type { DetailName, ItemContent, LocalDate, LocalTime } from './types.ts';
+import type { DetailName, ItemContent, LocalTime } from './types.ts';
 
 type Detail = ItemContent['details'][number];
 
@@ -41,11 +41,11 @@ export function contentOf(body: string): ItemContent {
   }) ?? EMPTY;
 }
 
-/** The first day of an event, or the due day of a task. */
-export function dateOf(body: string): LocalDate | null {
+/** The start of an event, or the due time of a task. */
+export function timeOf(body: string): LocalTime | null {
   const { start, end } = contentOf(body);
   const isTask = readable(() => mainOf(parseTree(body))?.name === 'vtodo');
-  return (isTask ? end : start)?.date ?? null;
+  return isTask ? end : start;
 }
 
 function readable<T>(read: () => T): T | null {

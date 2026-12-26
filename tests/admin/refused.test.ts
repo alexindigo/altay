@@ -28,7 +28,13 @@ import {
   shownIn,
   type TestNode,
 } from '../store/setup.ts';
-import { family, type Gadget, gadget, openNamed } from './family.ts';
+import {
+  collectionNamed,
+  family,
+  type Gadget,
+  gadget,
+  openNamed,
+} from './family.ts';
 
 const event = (uid: string, title: string, more = ''): NewItem => ({
   contentType: 'text/calendar; charset=utf-8',
@@ -38,7 +44,7 @@ const event = (uid: string, title: string, more = ''): NewItem => ({
 });
 
 type Refused = {
-  uid: string;
+  uid: string | null;
   name?: string;
   item?: NewItem;
   device?: Id;
@@ -61,7 +67,7 @@ async function refuse(
     const revision = await sealRevision(
       await collectionKeys(roots),
       { collection, rev, key: roots.seals[0].key, replaces: [], time },
-      { kind: 'item', name, uid, ...item ?? event(uid, 'Refused') },
+      { kind: 'item', name, uid, ...item ?? event(uid!, 'Refused') },
     );
     return store.commit(() => {
       if (!away) {
@@ -91,8 +97,8 @@ async function scene(): Promise<Scene> {
   return { ...all, phone };
 }
 
-const conflictsOf = async ({ store }: TestNode) =>
-  (await store.read(listConflicts)).conflicts;
+const editsOf = async ({ store }: TestNode) =>
+  (await store.read(listConflicts)).refused;
 const view = ({ store }: TestNode, id: string) =>
   store.read((db) => viewItem(db, id, null));
 const titles = async (node: TestNode, id: string) =>
@@ -122,13 +128,20 @@ Deno.test('a refused edit is listed with whose it was, and apps see no differenc
   const rev = await refuse(node, shared, own);
   assertEquals(await shownTo(node, mara), before);
   const learned = node.clock.time;
-  const [conflict, ...others] = await conflictsOf(node);
+  const [listed, ...others] = await editsOf(node);
   assertEquals(others, []);
-  assertEquals(
-    [conflict.title, conflict.competing, conflict.refused, conflict.deletedAt],
-    ['Shown', 0, 1, learned + 180 * DAY],
-  );
-  const { versions } = await view(node, conflict.id);
+  assertEquals(listed, {
+    item: { ...listed.item, title: 'Shown', date: '2026-12-27' },
+    version: rev,
+    time: { date: '2026-12-27', time: null, zone: null },
+    refusedAt: learned,
+    deletedAt: learned + 180 * DAY,
+    person: { id: jun, name: 'Jun Vale', username: 'jun' },
+    device: { id: phone.id, name: "Jun's Android phone" },
+  });
+  // Nothing competes with what is shown.
+  assertEquals((await node.store.read(listConflicts)).conflicts, []);
+  const { versions } = await view(node, listed.item.id);
   assertEquals(versions.map(({ state }) => state), ['shown', 'refused']);
   const [, edit] = versions;
   assert(edit.state === 'refused');
@@ -149,7 +162,7 @@ Deno.test('it stays when the device or the person is gone', async () => {
   await refuse(node, shared, { uid: 'a', device: phone.id, account: jun });
   node.clock.tick();
   await refuse(node, shared, { uid: 'a', away: true });
-  const [{ id }] = await conflictsOf(node);
+  const [{ item: { id } }] = await editsOf(node);
   const whose = async () =>
     (await view(node, id)).versions.flatMap((one) =>
       one.state === 'refused'
@@ -174,7 +187,7 @@ Deno.test('restoring one makes it a version, and leaves the others', async () =>
   node.clock.tick();
   const other = event('a', 'Another');
   await refuse(node, shared, { uid: 'a', item: other });
-  const [{ id }] = await conflictsOf(node);
+  const [{ item: { id } }] = await editsOf(node);
   const { versions } = await view(node, id);
   const shown = versions[0].id;
   const restore = (version: string, seen: string[]) =>
@@ -202,18 +215,16 @@ Deno.test('it belongs to the item with its UID, whatever the name is now', async
   const phone = await gadget(node, mara, 'mara');
   const calendar = await openNamed(node, phone, 'Family');
   await refuse(node, shared, { uid: 'a' });
-  const [before] = await conflictsOf(node);
+  const [{ item: before }] = await editsOf(node);
   node.clock.tick();
   await calendar.remove('a.ics', {});
-  assertEquals((await conflictsOf(node)).map(({ id }) => id), [before.id]);
+  assertEquals((await editsOf(node)).map(({ item }) => item.id), [before.id]);
   await calendar.put('b.ics', event('a', 'Renamed'), {});
-  const [after] = await conflictsOf(node);
+  const [{ item: after }] = await editsOf(node);
   assert(after.id !== before.id);
-  assertEquals([after.title, after.refused], ['Renamed', 1]);
-  assertEquals(
-    (await titles(node, before.id)).includes('refused Refused'),
-    false,
-  );
+  assertEquals(after.title, 'Renamed');
+  const old = await titles(node, before.id);
+  assertEquals(old.includes('refused Refused'), false);
   const { versions } = await view(node, after.id);
   const edit = versions.find(({ state }) => state === 'refused')!;
   await restoreVersion(node.store, after.id, {
@@ -228,7 +239,7 @@ Deno.test('one that has no item any more can still be seen and restored', async 
   await using _ = node;
   const lost = { uid: 'gone', name: 'gone.ics' };
   const version = await refuse(node, shared, lost);
-  const [conflict] = await conflictsOf(node);
+  const [{ item: conflict }] = await editsOf(node);
   assertEquals([conflict.title, conflict.date, conflict.changedAt], [
     'Refused',
     '2026-12-27',
@@ -244,14 +255,14 @@ Deno.test('one that has no item any more can still be seen and restored', async 
     'a.ics',
     'gone.ics',
   ]);
-  assertEquals(await conflictsOf(node), []);
+  assertEquals(await editsOf(node), []);
 });
 
 Deno.test('one whose name another event has gets a new name', async () => {
   const { node, mara, shared } = await scene();
   await using _ = node;
   const version = await refuse(node, shared, { uid: 'other' });
-  const [{ id }] = await conflictsOf(node);
+  const [{ item: { id } }] = await editsOf(node);
   const [shown] = (await view(node, id)).versions;
   const seen = [shown.id];
   const restored = await restoreVersion(node.store, id, { version, seen });
@@ -268,7 +279,7 @@ Deno.test('differences that are not shown count for refused edits too', async ()
   const { node, shared } = await scene();
   await using _ = node;
   await refuse(node, shared, { uid: 'a' });
-  const [{ id }] = await conflictsOf(node);
+  const [{ item: { id } }] = await editsOf(node);
   assertEquals((await view(node, id)).otherDifferences, false);
   const item = event('a', 'Refused', 'CATEGORIES:Music\r\n');
   await refuse(node, shared, { uid: 'a', item });
@@ -290,12 +301,12 @@ Deno.test('the clean-up deletes them after the days of the setting, for good', a
   assertEquals(await count(), 2);
   node.clock.tick(1);
   assertEquals(await count(), 1);
-  const [{ deletedAt }] = await conflictsOf(node);
+  const [{ deletedAt }] = await editsOf(node);
   node.clock.time = deletedAt;
   assertEquals(await count(), 1);
   node.clock.tick(1);
   assertEquals(await count(), 0);
-  assertEquals(await conflictsOf(node), []);
+  assertEquals(await editsOf(node), []);
 });
 
 Deno.test('a removed calendar takes its refused edits along', async () => {
@@ -303,7 +314,7 @@ Deno.test('a removed calendar takes its refused edits along', async () => {
   await using _ = node;
   await refuse(node, shared, { uid: 'a' });
   await removeCollection(node.store, shared);
-  assertEquals(await conflictsOf(node), []);
+  assertEquals(await editsOf(node), []);
   assertEquals(await node.read(listRefused), []);
 });
 
@@ -342,8 +353,8 @@ Deno.test('from the app that got 412 to the restored event', async () => {
   const answer = await his.put('a.ics', edit, { match: [etag] });
   assertEquals(answer.kind, 'precondition-failed');
   assertEquals((await his.keepRefused('a.ics', edit)).kind, 'kept');
-  const [{ id, title, refused }] = await conflictsOf(node);
-  assertEquals([title, refused], ['By Mara', 1]);
+  const [{ item: { id, title } }] = await editsOf(node);
+  assertEquals(title, 'By Mara');
   const { versions } = await view(node, id);
   const kept = versions[1];
   assert(kept.state === 'refused');
@@ -353,9 +364,35 @@ Deno.test('from the app that got 412 to the restored event', async () => {
     seen: [versions[0].id],
   });
   assertEquals((await hers.get(['a.ics']))[0]?.body, edit.body);
-  assertEquals(await conflictsOf(node), []);
+  assertEquals(await editsOf(node), []);
   assertEquals((await titles(node, id)).slice(0, 2), [
     'shown By Jun',
     'replaced By Mara',
   ]);
+});
+
+Deno.test('a restored contact without a UID is not listed any more', async () => {
+  const { node, mara } = await scene();
+  await using _ = node;
+  const book = await collectionNamed(node, "Mara's contacts");
+  const card = (name: string, uid = ''): NewItem => ({
+    contentType: 'text/vcard',
+    body: `BEGIN:VCARD\r\nVERSION:3.0\r\n${uid}FN:${name}\r\nEND:VCARD\r\n`,
+  });
+  const own = await gadget(node, mara, 'mara');
+  const contacts = await openNamed(node, own, "Mara's contacts");
+  await contacts.put('a.vcf', card('Nina', 'UID:n\r\n'), {});
+  const version = await refuse(node, book, {
+    uid: null,
+    name: 'a.vcf',
+    item: card('Theo'),
+  });
+  const [{ item: { id }, time }] = await editsOf(node);
+  assertEquals(time, null);
+  const [shown] = (await view(node, id)).versions;
+  const seen = [shown.id];
+  const restored = await restoreVersion(node.store, id, { version, seen });
+  assertEquals((await view(node, restored)).title, 'Theo');
+  assertEquals((await view(node, id)).title, 'Nina');
+  assertEquals(await editsOf(node), []);
 });
