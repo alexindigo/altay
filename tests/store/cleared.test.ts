@@ -23,6 +23,7 @@ import { loadRevision } from '#altay/store/revisions.ts';
 import {
   conflictsIn,
   DAY,
+  dump,
   etagOf,
   event,
   exchange,
@@ -154,6 +155,25 @@ Deno.test('nothing of it comes back, in whatever order it arrives', async () => 
   assertEquals(await shownIn(await both.atFacade()), { x: won });
   await requireConsistent(home);
   await requireConsistent(facade);
+});
+
+Deno.test('when it arrives again, no token changes and nothing is reported', async () => {
+  await using both = await pair();
+  const { home, facade } = both;
+  const { here, there, rev } = await clash(both);
+  await send(home, facade);
+  const deleted = (await home.held()).find((one) => one.rev === rev)!;
+  await clear(home);
+  await tell(facade, await marksOf(home));
+  const sealed = `${deleted.sealed.slice(0, -8)}AAAAAAA=`;
+  const before = [await dump(home), await dump(facade)];
+  const lists = [await listOf(here), await listOf(there)];
+  for (const revision of [deleted, { ...deleted, sealed }]) {
+    await importRevisions(home.store, [revision]);
+    await importRevisions(facade.store, [revision]);
+  }
+  assertEquals([await listOf(here), await listOf(there)], lists);
+  assertEquals([await dump(home), await dump(facade)], before);
 });
 
 Deno.test('the text stays aside while the log of the Facade needs it', async () => {
