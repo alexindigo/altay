@@ -39,7 +39,7 @@ const seenOf = (node: TestNode) =>
       .map(({ seen }) => seen)
   );
 
-Deno.test('who makes a calendar in an app owns it, and only the owner removes it there', async () => {
+Deno.test('who makes a calendar in an app owns it, and only the owner removes it for all', async () => {
   const { node, phone, entry } = await single();
   await using _ = node;
   const other = await newPhone([entry]);
@@ -60,7 +60,10 @@ Deno.test('who makes a calendar in an app owns it, and only the owner removes it
     phone.account,
   );
   const guest = await login(node, other);
-  assertEquals((await guest.removeCollection('work')).kind, 'read-only');
+  assertEquals((await guest.removeCollection('work')).kind, 'ok');
+  assertEquals(await guest.collections(), []);
+  // Nobody else loses anything.
+  assertEquals((await session.collections()).length, 2);
   assertEquals((await session.removeCollection('work')).kind, 'ok');
   assertEquals(await node.read((db) => ownerOf(db, entry.id)), null);
 });

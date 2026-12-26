@@ -15,7 +15,13 @@ import {
 import { type Database, row, run } from '../database.ts';
 import { Draft } from '../draft.ts';
 import type { Store } from '../store.ts';
-import { type Grant, readPeople, saveGrants } from './household.ts';
+import {
+  type Grant,
+  readGrants,
+  readPeople,
+  saveGrants,
+  withoutGrant,
+} from './household.ts';
 
 export type NewSeal = { collection: Id; key: Id; root: string };
 
@@ -28,6 +34,8 @@ export type AccessChange = {
   removedCollections?: Id[];
   removedDevices?: Id[];
   newSeal?: NewSeal;
+  /** Must not fail for lack of space, like everything that is removed (API, section 9). */
+  urgent?: boolean;
   /** Rows of the same transaction, while everything is still as it was. */
   before?: () => void;
   /** Other rows of the same transaction. People are there before the grants, devices before their details. */
@@ -67,7 +75,8 @@ export async function commitAccess(
     const { collection, key } = newSeal;
     draft.add({ type: 'key-ready', collection, key });
   }
-  const removes = removedCollections.length + removedDevices.length > 0;
+  const urgent = change.urgent ||
+    removedCollections.length + removedDevices.length > 0;
   store.commit(() => {
     change.before?.();
     for (const device of removedDevices) forgetDevice(db, device);
@@ -76,7 +85,7 @@ export async function commitAccess(
     apply();
     change.also?.();
     saveGrants(db, change.grants);
-  }, { urgent: removes });
+  }, { urgent });
   if (removedDevices.length > 0) store.truncateLog();
 }
 
@@ -147,4 +156,15 @@ function addSeal(db: Database, { collection, key, root }: NewSeal): void {
     collection,
   );
   run(db, 'INSERT INTO ready_keys VALUES (?, ?)', key, collection);
+}
+
+/** The person no longer has it. Everyone else keeps what they have. */
+export async function endOwnAccess(
+  store: Store,
+  db: Database,
+  collection: Id,
+  person: Id,
+): Promise<void> {
+  const grants = withoutGrant(readGrants(db), collection, person);
+  await commitAccess(store, db, { grants, urgent: true });
 }

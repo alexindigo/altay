@@ -28,6 +28,8 @@ import {
   ownerOf,
   prepareAccess,
 } from './access.ts';
+import { endOwnAccess } from './admin/change.ts';
+import { personById } from './admin/household.ts';
 import { isSeenDue, noteSeen } from './admin/seen.ts';
 import { BEHIND, describe } from './collection.ts';
 import { Draft } from './draft.ts';
@@ -172,7 +174,9 @@ class StoredSession implements Session {
     });
   }
 
-  /** For everybody who has it, so only its owner may do it. The entry goes before the new records (8.3). */
+  /**
+   * The owner removes it for everybody. For anyone else only their own access ends, on all their devices
+   * (amendment 11 of the API). An account that the pages do not manage has no owners. The entry goes before the new records (8.3). */
   removeCollection(path: string): Promise<Result> {
     return toResult(async () => {
       if (this.#store.role !== 'home') return { kind: 'needs-home' };
@@ -180,10 +184,15 @@ class StoredSession implements Session {
         const place = await findPlace(db, this.#device, path);
         if (typeof place === 'string') return { kind: 'not-found' };
         const { id, access } = place.entry;
-        const owner = ownerOf(db, id) ?? this.account;
-        if (access !== 'write' || owner !== this.account) {
-          return { kind: 'read-only' };
+        const owner = ownerOf(db, id);
+        if (owner !== null && owner !== this.account) {
+          if (personById(db, this.account) === undefined) {
+            return { kind: 'read-only' };
+          }
+          await endOwnAccess(this.#store, db, id, this.account);
+          return { kind: 'ok', etag: null, created: false };
         }
+        if (access !== 'write') return { kind: 'read-only' };
         const draft = new Draft(this.#store.run, db);
         draft.add({ type: 'collection-removed', id });
         const devices = await changeKeyrings(db, ({ collections }) => {
