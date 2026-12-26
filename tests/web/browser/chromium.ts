@@ -1,0 +1,487 @@
+// A small driver for Chromium over its debugging protocol. No package is needed for it.
+import { assert } from '@std/assert';
+
+const CALL = 60_000;
+
+/** Anything but this machine. */
+export function isOutside(address: string): boolean {
+  const { protocol, hostname } = new URL(address);
+  if (protocol === 'data:' || protocol === 'about:') return false;
+  return protocol !== 'http:' || hostname !== '127.0.0.1';
+}
+
+type Reply = { id?: number; sessionId?: string; method?: string } & {
+  result?: unknown;
+  error?: { message: string };
+  params?: Record<string, unknown>;
+};
+type Send = (
+  method: string,
+  params?: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+
+const WAIT = 15_000;
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+async function readPort(folder: string): Promise<string> {
+  const end = Date.now() + WAIT;
+  while (Date.now() < end) {
+    const text = await Deno.readTextFile(`${folder}/DevToolsActivePort`)
+      .catch(() => '');
+    const [port, path] = text.split('\n');
+    if (port && path) return `ws://127.0.0.1:${port}${path}`;
+    await pause(50);
+  }
+  throw new Error('Chromium did not start');
+}
+
+type Started = { process: Deno.ChildProcess; socket: WebSocket };
+
+async function launch(folder: string): Promise<Started> {
+  const process = new Deno.Command('chromium', {
+    args: [
+      '--headless=new',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${folder}`,
+      '--no-first-run',
+      '--disable-background-networking',
+      '--disable-gpu',
+      '--force-color-profile=srgb',
+      '--hide-scrollbars',
+      'about:blank',
+    ],
+    stdout: 'null',
+    stderr: 'null',
+  }).spawn();
+  try {
+    const socket = new WebSocket(await readPort(folder));
+    await new Promise((open, fail) => {
+      socket.onopen = open;
+      socket.onerror = () => fail(new Error('Chromium does not answer'));
+    });
+    return { process, socket };
+  } catch (error) {
+    process.kill('SIGKILL');
+    await process.status;
+    throw error;
+  }
+}
+
+export async function startChromium() {
+  const folder = await Deno.makeTempDir({ prefix: 'altay-chromium-' });
+  const removeFolder = () => Deno.remove(folder, { recursive: true });
+  const { process, socket } = await launch(folder).catch(async (error) => {
+    await removeFolder();
+    throw error;
+  });
+
+  let count = 0;
+  const waiting = new Map<
+    number,
+    PromiseWithResolvers<Record<string, unknown>>
+  >();
+  const listeners = new Map<string, (reply: Reply) => void>();
+  let gone = false;
+  /** Nobody answers any more: every call that waits has failed. */
+  function lose(): void {
+    gone = true;
+    for (const call of waiting.values()) {
+      call.reject(new Error('Chromium is gone'));
+    }
+    waiting.clear();
+  }
+  socket.onclose = lose;
+  socket.onerror = lose;
+  socket.onmessage = ({ data }) => {
+    const reply = JSON.parse(data) as Reply;
+    if (reply.id === undefined) {
+      listeners.get(reply.sessionId ?? '')?.(reply);
+      return;
+    }
+    const call = waiting.get(reply.id);
+    waiting.delete(reply.id);
+    if (reply.error) call?.reject(new Error(reply.error.message));
+    else call?.resolve(reply.result as Record<string, unknown>);
+  };
+  const sender = (sessionId?: string): Send => (method, params = {}) => {
+    if (gone) return Promise.reject(new Error('Chromium is gone'));
+    const id = ++count;
+    const call = Promise.withResolvers<Record<string, unknown>>();
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      call.reject(new Error(`Chromium did not answer ${method}`));
+    }, CALL);
+    waiting.set(id, call);
+    socket.send(JSON.stringify({ id, method, params, sessionId }));
+    return call.promise.finally(() => clearTimeout(timer));
+  };
+  const browser = sender();
+
+  /** A window with its own cookies and storage. */
+  async function open(options: {
+    phone?: boolean;
+    dark?: boolean;
+  } = {}): Promise<Page> {
+    const { browserContextId } = await browser('Target.createBrowserContext');
+    const { targetId } = await browser('Target.createTarget', {
+      url: 'about:blank',
+      browserContextId,
+    });
+    const { sessionId } = await browser('Target.attachToTarget', {
+      targetId,
+      flatten: true,
+    });
+    const send = sender(sessionId as string);
+    const errors: string[] = [];
+    const outside: string[] = [];
+    listeners.set(sessionId as string, ({ method, params }) => {
+      if (method === 'Page.javascriptDialogOpening') {
+        // The browser's own question before a page with unsaved work is closed.
+        send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+      }
+      if (method === 'Runtime.exceptionThrown') {
+        const details = params?.exceptionDetails as {
+          text: string;
+          exception?: { description?: string };
+        };
+        errors.push(details.exception?.description ?? details.text);
+      }
+      if (method === 'Runtime.consoleAPICalled') {
+        const { type, args } = params as {
+          type: string;
+          args: { value?: unknown; description?: string }[];
+        };
+        if (type === 'error' || type === 'warning') {
+          errors.push(
+            args.map(({ value, description }) => value ?? description)
+              .join(' '),
+          );
+        }
+      }
+      if (method === 'Log.entryAdded') {
+        const { level, text, source } = (params as {
+          entry: { level: string; text: string; source: string };
+        }).entry;
+        // A refused call is logged by the browser. The pages have to handle it, and the tests look at that.
+        if (level === 'error' && source !== 'network') errors.push(text);
+      }
+      if (method === 'Network.requestWillBeSent') {
+        const { url } = (params as { request: { url: string } }).request;
+        if (isOutside(url)) outside.push(url);
+      }
+    });
+    await Promise.all([
+      send('Page.enable'),
+      send('Runtime.enable'),
+      send('Log.enable'),
+      send('Network.enable'),
+      send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' }),
+    ]);
+    const page = new Page(send, errors, outside, async () => {
+      listeners.delete(sessionId as string);
+      await browser('Target.disposeBrowserContext', { browserContextId });
+    });
+    await page.show(options);
+    return page;
+  }
+
+  return {
+    open,
+    async close(): Promise<void> {
+      await browser('Browser.close').catch(() => {});
+      lose();
+      socket.close();
+      const timer = setTimeout(() => process.kill('SIGKILL'), WAIT);
+      await process.status;
+      clearTimeout(timer);
+      await removeFolder();
+    },
+  };
+}
+
+export type Chromium = Awaited<ReturnType<typeof startChromium>>;
+
+/** Finds what a person would find: a control by its name, as a screen reader says it. */
+const find = `(function find(name) {
+  const own = (el) => el.getAttribute('aria-label') ??
+    (el.labels?.length ? el.labels[0].textContent : el.textContent);
+  const seen = (el) => el.checkVisibility({ visibilityProperty: true });
+  const scope = document.querySelector('dialog[open]') ?? document;
+  return [...scope.querySelectorAll('a,button,summary,input,select,textarea')]
+    .find((el) => seen(el) && own(el).trim().replace(/\\s+/g, ' ') === name);
+})`;
+
+const keys: Record<string, [code: string, number: number, text?: string]> = {
+  Tab: ['Tab', 9],
+  Enter: ['Enter', 13, '\r'],
+  Escape: ['Escape', 27],
+  ' ': ['Space', 32, ' '],
+  ArrowDown: ['ArrowDown', 40],
+};
+
+export class Page {
+  readonly #send: Send;
+  /** Everything that went wrong, in the page or against the Content-Security-Policy. */
+  readonly errors: string[];
+  /** Requests to anywhere else. */
+  readonly outside: string[];
+  readonly close: () => Promise<void>;
+
+  constructor(
+    send: Send,
+    errors: string[],
+    outside: string[],
+    close: () => Promise<void>,
+  ) {
+    this.#send = send;
+    this.errors = errors;
+    this.outside = outside;
+    this.close = close;
+  }
+
+  /** The size of the window, and what the system says about colors. The page has to follow both. */
+  async show({ phone = false, dark = false }): Promise<void> {
+    await this.#send('Emulation.setDeviceMetricsOverride', {
+      width: phone ? 390 : 1280,
+      height: phone ? 844 : 900,
+      deviceScaleFactor: 1,
+      mobile: phone,
+    });
+    await this.#send('Emulation.setEmulatedMedia', {
+      features: [
+        { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' },
+        { name: 'prefers-reduced-motion', value: 'reduce' },
+      ],
+    });
+    await this.evaluate(
+      'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(0))))',
+    );
+  }
+
+  async evaluate<T = unknown>(expression: string): Promise<T> {
+    const { result, exceptionDetails } = await this.#send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      userGesture: true,
+    }) as {
+      result: { value: T };
+      exceptionDetails?: { text: string; exception?: { description: string } };
+    };
+    if (exceptionDetails) {
+      throw new Error(
+        exceptionDetails.exception?.description ?? exceptionDetails.text,
+      );
+    }
+    return result.value;
+  }
+
+  async waitFor(expression: string, what = expression): Promise<void> {
+    const end = Date.now() + WAIT;
+    while (Date.now() < end) {
+      const value = await this.evaluate(
+        `(async () => !!(await (${expression})))()`,
+      ).catch((error) => {
+        if (error.message.startsWith('Chromium')) throw error;
+        return false;
+      });
+      if (value) return;
+      await pause(20);
+    }
+    const now = await this.evaluate<string>('document.body.innerText')
+      .catch(() => '');
+    throw new Error(
+      `Waited in vain for: ${what}\nErrors: ${this.errors.join('\n')}\nPage: ${
+        now.slice(0, 1500)
+      }`,
+    );
+  }
+
+  async goto(url: string): Promise<void> {
+    await this.#send('Page.navigate', { url });
+    await this.settled();
+  }
+
+  /** The page has its heading and has read everything. */
+  settled(): Promise<void> {
+    return this.waitFor(
+      `document.readyState === 'complete' && document.querySelector('h1') && !document.querySelector('[aria-busy]')`,
+      'the page to be ready',
+    );
+  }
+
+  title(text: string): Promise<void> {
+    return this.waitFor(
+      `document.querySelector('h1')?.textContent.trim() === ${
+        JSON.stringify(text)
+      } && !document.querySelector('[aria-busy]')`,
+      `the page "${text}"`,
+    );
+  }
+
+  sees(text: string): Promise<void> {
+    return this.waitFor(
+      `document.body.innerText.replace(/\\s+/g, ' ').includes(${
+        JSON.stringify(text)
+      })`,
+      `the words "${text}"`,
+    );
+  }
+
+  /** On the page itself, without what is only said to a screen reader. */
+  async has(text: string): Promise<boolean> {
+    return await this.evaluate(
+      `document.querySelector('main').innerText.replace(/\\s+/g, ' ').includes(${
+        JSON.stringify(text)
+      })`,
+    );
+  }
+
+  /** With the mouse, where the control really is. */
+  async click(name: string): Promise<void> {
+    const at = JSON.stringify(name);
+    await this.waitFor(`${find}(${at})`, `the control "${name}"`);
+    const spot = await this.evaluate<{ x: number; y: number; hit: boolean }>(`
+      (() => {
+        const el = ${find}(${at});
+        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const box = el.getClientRects()[0];
+        const x = box.x + Math.min(box.width / 2, 40), y = box.y + box.height / 2;
+        const top = document.elementFromPoint(x, y);
+        return { x, y, hit: el === top || el.contains(top) || !!el.labels?.[0]?.contains(top) };
+      })()`);
+    assert(spot.hit, `Something covers "${name}"`);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await this.#send('Input.dispatchMouseEvent', {
+        type,
+        x: spot.x,
+        y: spot.y,
+        button: 'left',
+        clickCount: 1,
+      });
+    }
+  }
+
+  async focus(name: string): Promise<void> {
+    const at = JSON.stringify(name);
+    await this.waitFor(`${find}(${at})`, `the control "${name}"`);
+    await this.evaluate(`${find}(${at}).focus()`);
+  }
+
+  async type(text: string): Promise<void> {
+    await this.#send('Input.insertText', { text });
+  }
+
+  async fill(name: string, text: string): Promise<void> {
+    await this.focus(name);
+    await this.evaluate('document.activeElement.select?.()');
+    if (text) await this.type(text);
+    else await this.press('Backspace');
+  }
+
+  async choose(name: string, option: string): Promise<void> {
+    const at = JSON.stringify(name);
+    await this.waitFor(`${find}(${at})`, `the control "${name}"`);
+    const worked = await this.evaluate(`(() => {
+      const select = ${find}(${at});
+      const option = [...select.options].find((o) => o.text === ${
+      JSON.stringify(option)
+    });
+      if (!option) return false;
+      select.value = option.value;
+      select.dispatchEvent(new Event('input', { bubbles: true }));
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    assert(worked, `"${name}" has no choice "${option}"`);
+  }
+
+  async press(key: string, shift = false): Promise<void> {
+    const [code, number, text] = keys[key] ?? [key, 8];
+    const event = {
+      key,
+      code,
+      windowsVirtualKeyCode: number,
+      modifiers: shift ? 8 : 0,
+    };
+    await this.#send('Input.dispatchKeyEvent', {
+      ...event,
+      type: 'keyDown',
+      ...text && { text },
+    });
+    await this.#send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+  }
+
+  /** What has the focus, by its name. */
+  async focused(): Promise<string> {
+    return await this.evaluate(`(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return '';
+      return (el.getAttribute('aria-label') ??
+        (el.labels?.length ? el.labels[0].textContent : el.textContent))
+        .trim().replace(/\\s+/g, ' ');
+    })()`);
+  }
+
+  /** The next call to Home does not leave the page before `release`. */
+  async hold(): Promise<void> {
+    await this.evaluate(`(() => {
+      const real = fetch;
+      window.fetch = (...asked) => new Promise((done) => {
+        window.fetch = real;
+        window.letGo = () => done(real(...asked));
+      });
+    })()`);
+  }
+
+  async release(): Promise<void> {
+    await this.evaluate('window.letGo()');
+  }
+
+  /** The next call is answered with this and never reaches Home. */
+  async answerNext(status: number, body: unknown): Promise<void> {
+    await this.evaluate(`(() => {
+      const real = fetch;
+      window.fetch = async () => {
+        window.fetch = real;
+        return Response.json(${JSON.stringify(body)}, { status: ${status} });
+      };
+    })()`);
+  }
+
+  async failPeople(): Promise<void> {
+    await this.evaluate(`(() => {
+      const real = fetch;
+      window.fetch = async (url, init) => url.endsWith('/people')
+        ? Response.json({ error: 'internal', message: 'No people now.' }, { status: 500 })
+        : real(url, init);
+    })()`);
+  }
+
+  async back(): Promise<void> {
+    await this.evaluate('history.back()');
+  }
+
+  async reload(): Promise<void> {
+    await this.evaluate('window.beforeReload = true');
+    await this.#send('Page.reload');
+    await this.waitFor('!window.beforeReload', 'the page to load again');
+    await this.settled();
+  }
+
+  async picture(file: string): Promise<void> {
+    const height = await this.evaluate<number>(
+      'Math.max(document.documentElement.scrollHeight, innerHeight)',
+    );
+    const width = await this.evaluate<number>('innerWidth');
+    const { data } = await this.#send('Page.captureScreenshot', {
+      captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width, height, scale: 1 },
+    });
+    const bytes = Uint8Array.from(
+      atob(data as string),
+      (character) => character.charCodeAt(0),
+    );
+    await Deno.writeFile(file, bytes);
+  }
+}

@@ -10,6 +10,7 @@ import {
   type Collection,
   type Condition,
   type Item,
+  type Keeping,
   type Listed,
   MAX_ITEM_BYTES,
   type NewItem,
@@ -31,6 +32,7 @@ type Shelf = {
   known: Set<string>;
   /** An app showed a token from the future. Its next listing must not be older. */
   lagging: boolean;
+  refused: { name: string; item: NewItem }[];
 };
 type Place = { shelf: Shelf; access: Access };
 type User = { password: string; places: Map<string, Place> };
@@ -71,6 +73,8 @@ export class FakeVault implements Vault {
   #behind: number | null = null;
   #full = false;
   #broken = false;
+  /** The edits that `keepRefused` kept. */
+  readonly refused: (Ref & { item: NewItem })[] = [];
   /** Logins tried, with a right or a wrong password. */
   unlocks = 0;
 
@@ -97,6 +101,7 @@ export class FakeVault implements Vault {
       entries: new Map(),
       known: new Set(),
       lagging: false,
+      refused: [],
     };
     this.#user(username).places.set(path, { shelf, access: 'write' });
   }
@@ -198,6 +203,7 @@ export class FakeVault implements Vault {
       entries: new Map(),
       known: new Set(),
       lagging: false,
+      refused: [],
     };
     user.places.set(path, { shelf, access: 'write' });
     return { kind: 'ok', etag: null, created: true };
@@ -252,8 +258,32 @@ export class FakeVault implements Vault {
             ? this.#remove(shelf, name, when)
             : { kind: 'read-only' },
         ),
+      keepRefused: (name, item) =>
+        Promise.resolve(
+          access === 'write'
+            ? this.#keepRefused(shelf, path, name, item)
+            : { kind: 'not-kept' },
+        ),
       changes: (token) => Promise.resolve(this.#changes(shelf, token)),
     };
+  }
+
+  /** The real store compares what can be read, and knows older versions too. */
+  #keepRefused(
+    shelf: Shelf,
+    path: string,
+    name: string,
+    item: NewItem,
+  ): Keeping {
+    if (this.#full) return { kind: 'failed', reason: 'StorageFullError' };
+    const isKnown = shelf.entries.get(name)?.shown?.item.body === item.body ||
+      shelf.refused.some((one) =>
+        one.name === name && one.item.body === item.body
+      );
+    if (isKnown) return { kind: 'not-kept' };
+    shelf.refused.push({ name, item });
+    this.refused.push({ path, name, item });
+    return { kind: 'kept' };
   }
 
   #token(shelf: Shelf): string {

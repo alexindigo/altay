@@ -22,5 +22,6 @@
     "ical.js": "npm:ical.js@2.2.1"
   },
   "fmt": { "singleQuote": true, "exclude": ["tests/fixtures"] },
-  "lint": { "exclude": ["tests/fixtures"] }
+  "lint": { "exclude": ["tests/fixtures"] },
+  "exclude": ["web"]
 }

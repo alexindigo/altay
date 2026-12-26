@@ -13,6 +13,7 @@ import { openKeyring, sealKeyring } from '#altay/crypto/keyring.ts';
 import { collectionKeys } from '#altay/crypto/keys.ts';
 import { type Database, row, rows, run } from './database.ts';
 import { applyDraft, Draft } from './draft.ts';
+import { forgetRefused } from './refused.ts';
 import type { Store } from './store.ts';
 
 export type NewCollection = CollectionRoots & {
@@ -172,6 +173,7 @@ export async function changeKeyrings(
 /** Part of a transaction. Home keeps the revisions as history and the roots; the ID never returns. */
 export function forgetCollection(db: Database, collection: Id): void {
   run(db, "INSERT INTO removed VALUES (?, 'collection')", collection);
+  forgetRefused(db, collection);
   run(db, 'DELETE FROM objects WHERE collection = ?', collection);
   run(db, 'DELETE FROM replaces WHERE collection = ?', collection);
   run(

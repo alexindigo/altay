@@ -81,9 +81,20 @@ export type OtherEntry =
   | { type: 'collection-removed'; id: Id }
   | { type: 'rejected'; rev: Position };
 
+/**
+ * From a Facade only: an edit that an app lost with 412 (amendment 14). Sealed like a revision, with `rev` as
+ * the position of this entry and without `replaces`, but it is never held and never replaces anything.
+ */
+export type RefusedEntry = {
+  type: 'refused';
+  /** Whose edit it was. */
+  device: Id;
+  revision: Revision;
+};
+
 export type Entry =
   & { at: Position }
-  & ({ type: 'revision'; revision: Revision } | OtherEntry);
+  & ({ type: 'revision'; revision: Revision } | RefusedEntry | OtherEntry);
 
 export type LogPage = { entries: Entry[]; through: Cut; head: Cut };
 

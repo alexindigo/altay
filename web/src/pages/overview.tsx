@@ -1,0 +1,316 @@
+// Are the copies together? What needs me? Who checked in?
+import { For, Show } from 'solid-js';
+import type { Attention, Overview } from '../../../src/admin/types.ts';
+import { duration, plural } from '../client/format.ts';
+import { problemWords } from '../client/link.ts';
+import { address } from '../client/routes.ts';
+import { itemTitle } from '../client/versions.ts';
+import { Heading, Section } from '../components/Heading.tsx';
+import { Link } from '../components/Link.tsx';
+import { Notice } from '../components/Notice.tsx';
+import { Disclosure } from '../components/Panel.tsx';
+import { Roster } from '../components/Roster.tsx';
+import { Row } from '../components/Row.tsx';
+import { Status } from '../components/Status.tsx';
+import { NoDevices, rosterOf } from './devices.tsx';
+import { failedWords, useStatus } from './server.tsx';
+import {
+  type Application,
+  Ready,
+  track,
+  useApplication,
+  useResource,
+} from './support.tsx';
+
+const text = {
+  title: 'Overview',
+  aboutServer: 'About the public server',
+  inSync: 'Calendars and contacts match at home and away.',
+  crossing: 'Changes are on their way between home and away.',
+  down:
+    'Home still works. Phones can send edits, but some calendars may not refresh until the link returns.',
+  later: 'Altay will retry automatically.',
+  trying: 'Altay is trying to reach the public server now.',
+  notice: 'What might I notice?',
+  noticeText:
+    'A new calendar may not appear away from home yet. If you left before your phone refreshed, an event may disappear and come back when the link returns.',
+  clear: 'Nothing needs attention',
+  clearText: 'No conflicts or pending removals.',
+  history: 'View history',
+  more: (count: number) => `${count} more`,
+  moreText: 'See all conflicts and edits.',
+  moreLink: 'Conflicts',
+  recent: 'Recent devices',
+  allDevices: 'All devices',
+  household: 'Household',
+  people: 'People',
+  only: (name: string) => `${name} / Admin`,
+  members: (count: number) => plural(count, 'family member'),
+  addPerson: 'Add a person',
+  managePeople: 'Manage people',
+  calendars: 'Calendars and address books',
+  calendarsText: 'Events, tasks and contacts',
+  manageSharing: 'Manage sharing',
+  conflict: (title: string) => `Two versions of ${title}`,
+  conflictClocks: (difference: number) =>
+    `The server clocks differ by ${
+      duration(difference)
+    }. Check which time is right.`,
+  conflictText: 'Check which version is right.',
+  compare: 'Compare edits',
+  refused: 'Edit not applied',
+  refusedText: (time: string | null, title: string, from: string) =>
+    `Altay kept ${
+      time ? `the ${time} time` : 'an edit'
+    } of ${title} from ${from}.`,
+  someone: 'an app',
+  viewEdit: 'View edit',
+  unreadable: 'One edit could not be read',
+  unreadableText: 'Home set it aside without changing the calendar.',
+  details: 'View details',
+  removal: (name: string) => `${name} / Removal pending`,
+  removalText:
+    'Removed at home. The public server, which syncs phones away from home, may still allow access until it reconnects.',
+  checkRemoval: 'Check removal',
+  certificate: 'The certificate could not be renewed',
+  server: 'Public server',
+  clocks: 'The server clocks differ',
+  clocksText: (difference: number) =>
+    `They are ${
+      duration(difference)
+    } apart. When two people change the same event, the wrong edit may win. Set both clocks.`,
+  review: 'Home was restored',
+  reviewText: 'Check the devices and what they can use.',
+  reviewLink: 'Start review',
+  paused: 'The restore is paused',
+  pausedText: 'Something could not be opened. Altay needs your decision.',
+  pausedLink: 'Decide',
+};
+
+type Words = { title: string; text: string; to: string; link: string };
+
+/** What each kind of attention says, and where it leads. */
+export function attentionWords(
+  attention: Attention,
+  formats: Application['formats'],
+  /** Without a public server. */
+  local: boolean,
+): Words {
+  switch (attention.kind) {
+    case 'conflict': {
+      const difference = attention.clockDifference ?? 0;
+      return {
+        title: text.conflict(itemTitle(attention.item)),
+        text: Math.abs(difference) > 60_000
+          ? text.conflictClocks(difference)
+          : text.conflictText,
+        to: address('conflict', attention.item.id),
+        link: text.compare,
+      };
+    }
+    case 'refused': {
+      const { item, time, device, person } = attention.edit;
+      return {
+        title: text.refused,
+        text: text.refusedText(
+          time && formats.eventTime(time),
+          itemTitle(item),
+          device?.name ?? person?.name ?? text.someone,
+        ),
+        to: address('refused', item.id),
+        link: text.viewEdit,
+      };
+    }
+    case 'unreadable':
+      return {
+        title: text.unreadable,
+        text: text.unreadableText,
+        to: address('unreadable', attention.edit.id),
+        link: text.details,
+      };
+    case 'removal':
+      return {
+        title: text.removal(attention.removal.name),
+        text: text.removalText,
+        to: address('devices'),
+        link: text.checkRemoval,
+      };
+    case 'certificate':
+      return {
+        title: text.certificate,
+        text: failedWords(attention.certificate, formats.date, local),
+        to: address('server'),
+        link: text.server,
+      };
+    case 'link':
+      return {
+        ...problemWords[attention.problem],
+        to: address('server'),
+        link: text.server,
+      };
+    case 'clocks':
+      return {
+        title: text.clocks,
+        text: text.clocksText(attention.clockDifference),
+        to: address('server'),
+        link: text.server,
+      };
+    case 'recovery':
+      return attention.state === 'review'
+        ? {
+          title: text.review,
+          text: text.reviewText,
+          to: address('recovery'),
+          link: text.reviewLink,
+        }
+        : {
+          title: text.paused,
+          text: text.pausedText,
+          to: address('recovery'),
+          link: text.pausedLink,
+        };
+  }
+}
+
+export function OverviewPage() {
+  const app = useApplication();
+  const overview = useResource((call) => call('GET /overview'), { live: true });
+  return (
+    <Ready of={overview}>
+      {(data) => (
+        <>
+          <Heading title={text.title}>
+            <span class='dateline'>{app.formats.heading(data().now)}</span>
+          </Heading>
+          <LinkStatus overview={data()} />
+          <Needs overview={data()} />
+          <Section
+            title={text.recent}
+            tool={data().devices.length
+              ? (
+                <Link to={address('devices')} after='next'>
+                  {text.allDevices}
+                </Link>
+              )
+              : undefined}
+          >
+            <Show when={data().devices.length} fallback={<NoDevices />}>
+              <Roster devices={rosterOf(data().devices, app)} />
+            </Show>
+          </Section>
+          <Household people={data().people} />
+        </>
+      )}
+    </Ready>
+  );
+}
+
+function LinkStatus(props: { overview: Overview }) {
+  const status = useStatus();
+  return (
+    <>
+      <Status
+        links={status(props.overview, {
+          linked: true,
+          first: !props.overview.devices.length,
+        })}
+        localAction={
+          <Link to={address('server')} style='secondary' icon='server'>
+            {text.aboutServer}
+          </Link>
+        }
+      />
+      {() => {
+        const { link } = props.overview;
+        if (link.state === 'none') return null;
+        if (link.state === 'up') {
+          return <p>{link.inSync ? text.inSync : text.crossing}</p>;
+        }
+        return (
+          <>
+            <p>{text.down} {link.retrying ? text.trying : text.later}</p>
+            <Disclosure title={text.notice}>
+              <p>{text.noticeText}</p>
+            </Disclosure>
+          </>
+        );
+      }}
+    </>
+  );
+}
+
+function Needs(props: { overview: Overview }) {
+  const { formats } = useApplication();
+  const more = () =>
+    props.overview.attentionTotal - props.overview.attention.length;
+  return (
+    <Show
+      when={props.overview.attention.length}
+      fallback={
+        <Show when={props.overview.devices.length}>
+          <Notice
+            tone='ok'
+            title={text.clear}
+            text={text.clearText}
+            action={<Link to={address('conflicts')}>{text.history}</Link>}
+          />
+        </Show>
+      }
+    >
+      <For each={props.overview.attention}>
+        {(attention) => {
+          const words = attentionWords(
+            attention,
+            formats,
+            props.overview.link.state === 'none',
+          );
+          return (
+            <Notice
+              // Nothing has to be done about an edit that was not applied.
+              tone={attention.kind === 'refused' ? 'info' : 'warn'}
+              title={words.title}
+              text={words.text}
+              action={<Link to={words.to}>{words.link}</Link>}
+            />
+          );
+        }}
+      </For>
+      <Show when={more() > 0}>
+        <Notice
+          title={text.more(more())}
+          text={text.moreText}
+          action={<Link to={address('conflicts')}>{text.moreLink}</Link>}
+        />
+      </Show>
+    </Show>
+  );
+}
+
+function Household(props: { people: number }) {
+  const session = track(useApplication().session.store);
+  const me = () => {
+    const now = session();
+    return now.state === 'signed-in' ? now.person.name : '';
+  };
+  const alone = () => props.people === 1;
+  return (
+    <Section title={text.household}>
+      <Row
+        icon='people'
+        title={text.people}
+        note={alone() ? text.only(me()) : text.members(props.people)}
+        end={
+          <Link to={address(alone() ? 'addPerson' : 'people')}>
+            {alone() ? text.addPerson : text.managePeople}
+          </Link>
+        }
+      />
+      <Row
+        icon='calendars'
+        title={text.calendars}
+        note={text.calendarsText}
+        end={<Link to={address('calendars')}>{text.manageSharing}</Link>}
+      />
+    </Section>
+  );
+}

@@ -1,0 +1,645 @@
+// An invented family, for looking at the pages and for testing them. Nothing here is real.
+import type {
+  AccessDifference,
+  Browser,
+  Certificate,
+  Collection,
+  Contents,
+  DeviceKind,
+  ItemContent,
+  ItemRef,
+  Link,
+  LostCollection,
+  Minute,
+  Removal,
+  Role,
+  Settings,
+  UnreadableEdit,
+  Version,
+} from '../../src/admin/types.ts';
+import { DEFAULT_CONFLICT_DAYS } from '../../src/admin/types.ts';
+import type { Access } from '../../src/contract/revision.ts';
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+/** 10:42 on a Saturday morning, in New York. */
+export const NOW = Date.UTC(2026, 11, 26, 15, 42);
+const today = (hour: number, minute: number) =>
+  Date.UTC(2026, 11, 26, hour + 5, minute);
+
+export type Member = {
+  id: string;
+  name: string;
+  username: string;
+  role: Role;
+  password: string | null;
+};
+export type StoredDevice = {
+  id: string;
+  name: string;
+  kind: DeviceKind;
+  person: string;
+  lastSeen: number | null;
+};
+export type StoredCollection = {
+  id: string;
+  name: string;
+  color: Collection['color'];
+  contents: Contents;
+  owner: string;
+  shares: Map<string, Access>;
+};
+export type StoredItem = {
+  id: string;
+  collection: string;
+  removed?: boolean;
+  versions: Version[];
+  otherDifferences: boolean;
+};
+
+export type Household = {
+  publicName: string | null;
+  setupDone: boolean;
+  /** Who is signed in. */
+  session: string | null;
+  failures: number;
+  pausedUntil: number | null;
+  people: Member[];
+  devices: StoredDevice[];
+  collections: StoredCollection[];
+  items: StoredItem[];
+  unreadable: UnreadableEdit[];
+  removals: Removal[];
+  link: Link;
+  certificate: Certificate;
+  browsers: Browser[];
+  settings: Settings;
+  recovery:
+    | { state: 'none' }
+    | {
+      state: 'paused' | 'review';
+      backupAt: number | null;
+      old: boolean;
+      paired: boolean;
+      waiting: boolean;
+      lostDevices: number;
+      unrecoverable: LostCollection[];
+      differences: AccessDifference[];
+    };
+};
+
+const person = (id: string, name: string, role: Role = 'member'): Member => ({
+  id,
+  name,
+  username: id,
+  role,
+  password: id === 'nina' ? null : 'example',
+});
+
+export const people = [
+  person('mara', 'Mara Vale', 'admin'),
+  person('theo', 'Theo Alexandrov-Winterbourne'),
+  person('jun', 'Jun Vale'),
+  person('nina', 'Nina Alexandrov-Winterbourne'),
+];
+
+const collection = (
+  id: string,
+  name: string,
+  color: string,
+  contents: Contents,
+  owner: string,
+  shares: Record<string, Access> = {},
+): StoredCollection => ({
+  id,
+  name,
+  color,
+  contents,
+  owner,
+  shares: new Map(Object.entries(shares)),
+});
+
+const BLUE = '#226cd3';
+const PINE = '#108176';
+const BERRY = '#ac468b';
+const GOLD = '#b96b16';
+
+function collections(): StoredCollection[] {
+  return [
+    collection('weekends', 'Family weekends', BLUE, 'events', 'mara', {
+      theo: 'write',
+      jun: 'read',
+    }),
+    collection('errands', 'Winter errands', BERRY, 'tasks', 'mara'),
+    collection('jun-events', "Jun's calendar", PINE, 'events', 'jun'),
+    collection('theo-events', "Theo's calendar", BLUE, 'events', 'theo'),
+    collection('nina-events', "Nina's calendar", BERRY, 'events', 'nina'),
+    collection('contacts', 'Family contacts', GOLD, 'contacts', 'mara', {
+      theo: 'write',
+    }),
+    collection('theo-contacts', "Theo's contacts", GOLD, 'contacts', 'theo'),
+    collection('jun-contacts', "Jun's contacts", GOLD, 'contacts', 'jun'),
+    collection('nina-contacts', "Nina's contacts", GOLD, 'contacts', 'nina'),
+  ];
+}
+
+function devices(): StoredDevice[] {
+  return [
+    {
+      id: 'mara-phone',
+      name: "Mara's iPhone",
+      kind: 'iphone',
+      person: 'mara',
+      lastSeen: today(10, 41),
+    },
+    {
+      id: 'theo-laptop',
+      name: "Theo's kitchen laptop",
+      kind: 'thunderbird',
+      person: 'theo',
+      lastSeen: today(10, 36),
+    },
+    {
+      id: 'jun-phone',
+      name: "Jun's Pixel 8",
+      kind: 'davx5',
+      person: 'jun',
+      lastSeen: today(9, 58),
+    },
+  ];
+}
+
+const inHalfAYear = (at: number) => at + DEFAULT_CONFLICT_DAYS * DAY;
+
+const rehearsal = (from: string, to: string): ItemContent => ({
+  title: 'Winter concert rehearsal',
+  start: { date: '2026-12-27', time: from, zone: 'America/New_York' },
+  end: { date: '2026-12-27', time: to, zone: 'America/New_York' },
+  place: 'Cedar Hall',
+  details: [{ name: 'notes', value: 'Bring the blue folder.' }],
+});
+
+const concert = (competes: boolean): StoredItem => ({
+  id: 'concert',
+  collection: 'weekends',
+  otherDifferences: false,
+  versions: [
+    {
+      id: 'concert-3',
+      state: 'shown',
+      recordedBy: 'home',
+      recordedAt: today(10, 23),
+      content: rehearsal('17:00', '18:00'),
+    },
+    {
+      id: 'concert-2',
+      recordedBy: 'away',
+      recordedAt: today(10, 19),
+      content: rehearsal('16:00', '17:00'),
+      ...competes
+        ? { state: 'competing', deletedAt: inHalfAYear(today(10, 31)) }
+        : { state: 'replaced' },
+    },
+    {
+      id: 'concert-1',
+      state: 'replaced',
+      recordedBy: 'home',
+      recordedAt: Date.UTC(2026, 11, 24, 14, 3),
+      content: rehearsal('15:30', '16:30'),
+    },
+  ],
+});
+
+/** An edit that was made on an old copy of the rehearsal. */
+const late = (): Version => ({
+  id: 'concert-late',
+  state: 'refused',
+  recordedBy: 'home',
+  recordedAt: today(10, 40),
+  content: rehearsal('16:30', '17:30'),
+  deletedAt: inHalfAYear(today(10, 40)),
+  person: ref('mara'),
+  device: { id: 'mara-phone', name: "Mara's iPhone" },
+});
+
+function withLate(item: StoredItem): StoredItem {
+  const at = item.versions.findIndex(({ state }) => state === 'replaced');
+  return { ...item, versions: item.versions.toSpliced(at, 0, late()) };
+}
+
+const deletedConcert = (): StoredItem => {
+  const [shown, , first] = concert(false).versions;
+  return {
+    ...concert(false),
+    versions: [
+      {
+        id: 'concert-4',
+        state: 'shown',
+        recordedBy: 'home',
+        recordedAt: today(10, 41),
+        content: null,
+      },
+      late(),
+      { ...shown, state: 'replaced', content: shown.content },
+      first,
+    ],
+  };
+};
+
+/** Long, odd and hostile text, as other people's apps may send it. */
+export const HOSTILE = '<img src=x onerror="document.title=\'broken\'">';
+
+const oddItems = (): StoredItem[] => [
+  {
+    id: 'odd',
+    collection: 'weekends',
+    otherDifferences: true,
+    versions: [
+      {
+        id: 'odd-3',
+        state: 'shown',
+        recordedBy: 'away',
+        recordedAt: today(10, 20),
+        content: {
+          title: `${HOSTILE} ${'Averyverylongword'.repeat(8)}`,
+          start: { date: '2027-01-02', time: null, zone: null },
+          end: { date: '2027-01-03', time: null, zone: null },
+          place: null,
+          details: [
+            { name: 'notes', value: `${HOSTILE}\nSecond line` },
+            { name: 'repeats', value: 'Every week on Saturday' },
+          ],
+        },
+      },
+      {
+        id: 'odd-2',
+        state: 'competing',
+        deletedAt: inHalfAYear(NOW),
+        recordedBy: 'home',
+        recordedAt: today(10, 20),
+        content: {
+          title: null,
+          start: { date: '2027-01-09', time: null, zone: null },
+          end: { date: '2027-01-09', time: null, zone: null },
+          place: 'x'.repeat(150),
+          details: [],
+        },
+      },
+      {
+        id: 'odd-1',
+        state: 'competing',
+        deletedAt: inHalfAYear(NOW),
+        recordedBy: 'away',
+        recordedAt: today(9, 2),
+        content: {
+          title: 'Short',
+          start: { date: '2027-01-09', time: '08:05', zone: 'UTC' },
+          end: { date: '2027-01-09', time: '09:35', zone: 'UTC' },
+          place: null,
+          details: [{ name: 'guests', value: 'jun@example.com' }],
+        },
+      },
+      {
+        id: 'odd-0',
+        state: 'replaced',
+        recordedBy: 'home',
+        recordedAt: Date.UTC(2025, 2, 1),
+        content: null,
+      },
+    ],
+  },
+];
+
+/** Each function gives one minute, counted back from the present one. */
+export function minutes(kind: (ago: number) => Minute): Minute[] {
+  return Array.from({ length: 30 }, (_, index) => kind(29 - index));
+}
+
+type Linked = Exclude<Link, { state: 'none' }>;
+
+const healthy = (): Linked => ({
+  state: 'up',
+  since: NOW - 3 * DAY,
+  retrying: false,
+  lastSync: NOW,
+  inSync: true,
+  problem: null,
+  clockDifference: 400,
+  minutes: minutes(() => 'up'),
+});
+
+const oldTablet = (): Removal => ({
+  device: 'theo-tablet',
+  name: "Theo's old iPad",
+  person: ref('theo'),
+  removedAt: today(10, 32),
+});
+
+const ref = (id: string) => {
+  const { name, username } = people.find((one) => one.id === id)!;
+  return { id, name, username };
+};
+
+function everyday(): Household {
+  return {
+    publicName: 'sync.vale.example',
+    setupDone: true,
+    session: 'mara',
+    failures: 0,
+    pausedUntil: null,
+    people: people.map((one) => ({ ...one })),
+    devices: devices(),
+    collections: collections(),
+    items: [concert(false)],
+    unreadable: [],
+    removals: [],
+    link: healthy(),
+    certificate: {
+      state: 'ready',
+      validUntil: Date.UTC(2027, 2, 24, 12),
+      source: 'server',
+    },
+    browsers: [
+      { id: 'mac', name: 'Safari on Mac', lastUsed: NOW, current: true },
+      {
+        id: 'linux',
+        name: 'Firefox on Linux',
+        lastUsed: Date.UTC(2026, 11, 25, 1, 35),
+        current: false,
+      },
+    ],
+    recovery: { state: 'none' },
+    settings: { conflictDays: DEFAULT_CONFLICT_DAYS },
+  };
+}
+
+const unreadable = (): UnreadableEdit => ({
+  id: 'edit-1',
+  collection: {
+    id: 'weekends',
+    name: 'Family weekends',
+    color: BLUE,
+    contents: 'events',
+  },
+  receivedAt: today(10, 33),
+});
+
+const localOnly = (): Partial<Household> => ({
+  link: { state: 'none' },
+  certificate: {
+    state: 'ready',
+    validUntil: Date.UTC(2027, 2, 24, 12),
+    source: 'files',
+  },
+});
+
+const down = (): Partial<Household> => ({
+  link: {
+    ...healthy(),
+    state: 'down',
+    since: today(10, 27),
+    lastSync: today(10, 26),
+    minutes: minutes((ago) => ago <= 15 ? 'down' : 'up'),
+  },
+  removals: [oldTablet()],
+});
+
+const reconnecting = (): Partial<Household> => {
+  const base = down();
+  return { ...base, link: { ...base.link as Linked, retrying: true } };
+};
+
+const restored = (): Partial<Household> => ({
+  collections: collections().map((one) =>
+    one.id === 'contacts' ? { ...one, shares: new Map() } : one
+  ),
+  devices: [
+    {
+      id: 'theo-tablet',
+      name: "Theo's old iPad",
+      kind: 'iphone',
+      person: 'theo',
+      lastSeen: Date.UTC(2026, 4, 17, 15),
+    },
+    ...devices(),
+  ],
+  recovery: {
+    state: 'review',
+    backupAt: Date.UTC(2026, 4, 18, 16),
+    old: true,
+    paired: true,
+    waiting: false,
+    lostDevices: 1,
+    unrecoverable: [],
+    differences: [
+      {
+        device: { id: 'jun-phone', name: "Jun's Pixel 8", kind: 'davx5' },
+        person: ref('jun'),
+        collection: {
+          id: 'weekends',
+          name: 'Family weekends',
+          color: BLUE,
+          contents: 'events',
+        },
+        backup: 'write',
+        away: 'read',
+        now: 'read',
+      },
+      {
+        device: {
+          id: 'theo-laptop',
+          name: "Theo's kitchen laptop",
+          kind: 'thunderbird',
+        },
+        person: ref('theo'),
+        collection: {
+          id: 'contacts',
+          name: 'Family contacts',
+          color: GOLD,
+          contents: 'contacts',
+        },
+        backup: 'read',
+        away: null,
+        now: null,
+      },
+    ],
+  },
+});
+
+/** Every state that a page can meet. */
+export const scenarios: Record<string, () => Partial<Household>> = {
+  everyday: () => ({}),
+  down,
+  reconnecting,
+  attention: () => ({
+    link: {
+      ...healthy(),
+      since: today(10, 31),
+      clockDifference: 2 * MINUTE,
+      minutes: minutes((ago) => ago >= 12 && ago <= 25 ? 'down' : 'up'),
+    },
+    items: [withLate(concert(true))],
+    unreadable: [unreadable()],
+  }),
+  'edit-to-deleted': () => ({ items: [deletedConcert()] }),
+  local: localOnly,
+  first: () => ({
+    ...localOnly(),
+    people: [{ ...people[0] }],
+    devices: [],
+    collections: [
+      collection('weekends', 'Family weekends', BLUE, 'events', 'mara'),
+      collection('contacts', "Mara's contacts", GOLD, 'contacts', 'mara'),
+    ],
+    items: [],
+  }),
+  setup: () => ({
+    ...localOnly(),
+    setupDone: false,
+    session: null,
+    people: [],
+    devices: [],
+    collections: [],
+    items: [],
+    browsers: [],
+  }),
+  'signed-out': () => ({ session: null }),
+  paused: () => ({
+    session: null,
+    failures: 10,
+    pausedUntil: today(10, 47),
+  }),
+  waiting: () => ({ certificate: { state: 'waiting' } }),
+  failed: () => ({
+    certificate: {
+      state: 'failed',
+      reason: null,
+      validUntil: Date.UTC(2027, 0, 4, 17),
+    },
+  }),
+  'no-certificate': () => ({
+    certificate: {
+      state: 'failed',
+      reason: `DNS problem: NXDOMAIN ${HOSTILE}`,
+      validUntil: null,
+    },
+  }),
+  'local-no-certificate': () => ({
+    ...localOnly(),
+    certificate: { state: 'failed', reason: null, validUntil: null },
+  }),
+  'storage-full': () => ({
+    link: {
+      ...healthy(),
+      inSync: false,
+      problem: 'storage-full',
+      clockDifference: -90_000,
+    },
+  }),
+  restarted: () => ({
+    link: {
+      ...healthy(),
+      state: 'down',
+      since: today(10, 35),
+      lastSync: null,
+      inSync: false,
+      minutes: minutes((ago) => ago > 7 ? 'unknown' : 'down'),
+    },
+  }),
+  restored,
+  'restored-waiting': () => {
+    const base = restored();
+    return {
+      ...base,
+      recovery: {
+        ...base.recovery as Household['recovery'] & { state: 'review' },
+        waiting: true,
+        differences: [],
+      },
+    };
+  },
+  'restored-unpaired': () => {
+    const base = restored();
+    return {
+      ...base,
+      ...localOnly(),
+      recovery: {
+        ...base.recovery as Household['recovery'] & { state: 'review' },
+        backupAt: null,
+        old: false,
+        paired: false,
+        differences: [],
+        lostDevices: 0,
+      },
+    };
+  },
+  unrecoverable: () => ({
+    recovery: {
+      state: 'paused',
+      backupAt: Date.UTC(2026, 4, 18, 16),
+      old: true,
+      paired: true,
+      waiting: false,
+      lostDevices: 0,
+      unrecoverable: [{ id: 'lost', name: null, contents: null }],
+      differences: [],
+    },
+  }),
+  odd: () => ({
+    people: [
+      { ...people[0], name: `${'Maximiliana'.repeat(6)} ${HOSTILE}` },
+      ...people.slice(1).map((one) => ({ ...one })),
+    ],
+    devices: devices().map((device) => ({
+      ...device,
+      name: `${HOSTILE}${'Phone'.repeat(20)}`,
+      lastSeen: null,
+    })),
+    collections: collections().map((one, index) => ({
+      ...one,
+      name: `${HOSTILE} ${'Calendar'.repeat(12)}`,
+      color: index % 2 ? '#ff00aa' : null,
+    })),
+    items: [...oddItems(), concert(true)],
+    unreadable: [{ ...unreadable(), collection: null }],
+  }),
+  'shared-by-member': () => ({
+    collections: collections().map((one) =>
+      one.id === 'theo-events'
+        ? { ...one, shares: new Map([['jun', 'read']]) }
+        : one
+    ),
+  }),
+  many: () => ({
+    items: Array.from({ length: 45 }, (_, index) => ({
+      ...concert(index < 14),
+      id: `concert-${index}`,
+    })),
+  }),
+};
+
+export function makeHousehold(scenario: string, as?: string): Household {
+  const make = scenarios[scenario];
+  if (!make) throw new RangeError(`There is no scenario ${scenario}`);
+  const household = { ...everyday(), ...make() };
+  return as ? { ...household, session: as } : household;
+}
+
+export function itemRef(item: StoredItem, of: Household): ItemRef {
+  const at = of.collections.find(({ id }) => id === item.collection);
+  const content = item.versions.find(({ content }) => content)?.content;
+  return {
+    id: item.id,
+    title: content?.title ?? null,
+    date: content?.start?.date ?? content?.end?.date ?? null,
+    collection: {
+      id: item.collection,
+      name: at?.name ?? 'Removed calendar',
+      color: at?.color ?? null,
+      contents: at?.contents ?? 'events',
+      removed: !at,
+    },
+    changedAt: item.versions[0].recordedAt,
+  };
+}
