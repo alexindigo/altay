@@ -16,6 +16,8 @@ COPY --from=prepare /usr/local/bin/altay /usr/local/bin/altay
 COPY --from=prepare --chown=1000:1000 /data /data
 USER 1000:1000
 ENV ALTAY_DATA=/data
+# The pages show the commands for it.
+ENV ALTAY_INSTALLATION=docker
 # Altay also reads /data/altay.toml, if there is one.
 WORKDIR /data
 VOLUME ["/data"]

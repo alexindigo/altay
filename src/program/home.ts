@@ -90,6 +90,7 @@ export async function startHome(
       exchange: link,
       address: name === '' ? null : { name, port: https.port },
       version: metadata.version,
+      installation: settings.installation || null,
       cleanUp: () => cleanUp.now(),
     }),
     (one) => one.close(),

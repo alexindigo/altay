@@ -163,7 +163,12 @@ export type SignedIn = {
   person: { id: Id; name: string; username: string; role: Role };
   /** Of the running program, such as `1.0.0`. */
   version: string;
+  /** Decides which commands the pages show. `null` when it is not known. */
+  installation: Installation | null;
 };
+
+export const INSTALLATIONS = ['compose', 'docker', 'service'] as const;
+export type Installation = typeof INSTALLATIONS[number];
 
 export type SignIn = { username: string; password: string };
 

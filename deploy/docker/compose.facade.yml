@@ -5,6 +5,7 @@ services:
     image: altay
     restart: unless-stopped
     environment:
+      ALTAY_INSTALLATION: compose
       ALTAY_ROLE: facade
       ALTAY_NAME: ${ALTAY_NAME:?the public name of this server, such as sync.example.com}
       TZ: ${TZ:-UTC}

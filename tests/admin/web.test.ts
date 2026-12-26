@@ -95,6 +95,7 @@ Deno.test('signing in, staying signed in, and signing out', async () => {
     state: 'signed-in',
     person: { id: mara.id, name: 'Mara Vale', username: 'mara', role: 'admin' },
     version: '1.2.3',
+    installation: 'docker',
   });
   assertEquals(await browser.call('GET /session'), signedIn);
   const { headers, status } = await browser.raw('GET /session');

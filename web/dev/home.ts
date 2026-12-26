@@ -270,6 +270,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       state: 'signed-in',
       person: { ...ref(one), role: one.role },
       version: '1.0.0',
+      installation: home.installation,
     };
   }
 

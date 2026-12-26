@@ -41,6 +41,7 @@ import type {
   DeviceSetup,
   ErrorCode,
   FieldName,
+  Installation,
   NewDevice,
   NewPassword,
   NewPerson,
@@ -69,6 +70,8 @@ export type AdministrationOptions = {
   address: Address | null;
   /** Of the running program. */
   version: string;
+  /** `null` when it is not known. */
+  installation: Installation | null;
   /** Starts the clean-up now. What it deletes depends on the settings. */
   cleanUp: () => void;
   /** Only tests use fewer. */
@@ -97,21 +100,21 @@ export class Administration {
   readonly address: Address | null;
   readonly profiles: Profiles;
   readonly #cleanUp: () => void;
-  readonly #version: string;
+  readonly #program: Pick<SignedIn, 'version' | 'installation'>;
   readonly #passwords: Passwords;
   readonly #signIns: Tries;
   readonly #others: Tries;
   #setupCode: string | null = null;
 
   private constructor(options: AdministrationOptions) {
-    const { store, server, exchange, address, version, rounds, cleanUp } =
-      options;
+    const { store, server, exchange, address, rounds, cleanUp } = options;
+    const { version, installation } = options;
     this.store = store;
     this.server = server;
     this.exchange = exchange;
     this.address = address;
     this.profiles = new Profiles(store.clock);
-    this.#version = version;
+    this.#program = { version, installation };
     this.#cleanUp = cleanUp;
     this.#passwords = new Passwords(rounds);
     this.#signIns = new Tries(store.clock);
@@ -229,7 +232,7 @@ export class Administration {
     return {
       state: 'signed-in',
       person: { ...refOf(person), role: person.role },
-      version: this.#version,
+      ...this.#program,
     };
   }
 

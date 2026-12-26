@@ -1,5 +1,9 @@
 import { createSignal, For, Show } from 'solid-js';
-import type { Link as LinkState } from '../../../src/admin/types.ts';
+import type {
+  Installation,
+  Link as LinkState,
+} from '../../../src/admin/types.ts';
+import { commandsFor } from '../client/commands.ts';
 import { plural } from '../client/format.ts';
 import { mistake } from '../client/api.ts';
 import { address, type PageName } from '../client/routes.ts';
@@ -86,7 +90,7 @@ const text = {
   devices: 'Devices',
   back: 'Back up Home',
   backText:
-    'Run this on the machine at home. Choose a private location for the file. Altay can keep running while it saves.',
+    'Run this on the machine at home, with a new name each time. Altay can keep running while it saves. Then keep a copy on another machine.',
   backNote:
     'The copy includes private calendars, contacts and device access. Store it securely. Back up Home only.',
   restore: 'Restore Home',
@@ -115,8 +119,12 @@ function useMe() {
   return () => {
     const now = session();
     return now.state === 'signed-in'
-      ? { ...now.person, version: now.version }
-      : { name: '', username: '', version: '' };
+      ? {
+        ...now.person,
+        version: now.version,
+        installation: now.installation,
+      }
+      : { name: '', username: '', version: '', installation: null };
   };
 }
 
@@ -405,21 +413,40 @@ export function ConflictSettings() {
 }
 
 export function Backup() {
+  const me = useMe();
   return (
     <>
       <Heading title={text.backup} back={back()} />
       <Panel title={text.back}>
         <p>{text.backText}</p>
-        <code>altay backup family.db</code>
+        <Commands installation={me().installation} of='backup' />
         <small>{text.backNote}</small>
       </Panel>
       <Panel title={text.restore}>
         <p>{text.restoreText}</p>
-        <code>altay restore family.db</code>
+        <Commands installation={me().installation} of='restore' />
         <p>{text.restoreNote}</p>
         <Link to={address('recovery')} style='secondary'>{text.review}</Link>
       </Panel>
     </>
+  );
+}
+
+function Commands(
+  props: { installation: Installation | null; of: 'backup' | 'restore' },
+) {
+  return (
+    <For
+      each={commandsFor(props.installation)}
+      keyed={({ where }) => where}
+    >
+      {(one) => (
+        <>
+          <small>{one().where}</small>
+          <code>{one()[props.of]}</code>
+        </>
+      )}
+    </For>
   );
 }
 

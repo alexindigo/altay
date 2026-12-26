@@ -375,16 +375,17 @@ database. [defaults/altay.toml](../defaults/altay.toml) explains all of them. A
 variable wins over the file `altay.toml`, which Altay reads from the folder
 where it starts, or from the path in `ALTAY_CONFIG`.
 
-| # | Variable                                     | Meaning                                          | Default                                 |
-| - | -------------------------------------------- | ------------------------------------------------ | --------------------------------------- |
-| 1 | `ALTAY_ROLE`                                 | `home` or `facade`                               | `home`                                  |
-| 2 | `ALTAY_DATA`                                 | Folder of the database                           | `data`, in the image `/data`            |
-| 3 | `ALTAY_NAME`                                 | The name that apps use                           | None. No device can be added without it |
-| 4 | `ALTAY_HTTPS_BIND`, `ALTAY_HTTPS_PORT`       | Address and port for apps. `::` is IPv4 and IPv6 | `0.0.0.0`, `443`                        |
-| 5 | `ALTAY_HTTPS_CERTIFICATE`, `ALTAY_HTTPS_KEY` | The certificate files                            | None                                    |
-| 6 | `ALTAY_HTTP_BIND`, `ALTAY_HTTP_PORT`         | Address and port for the browser                 | `0.0.0.0`, `80`                         |
-| 7 | `ALTAY_LINK_BIND`, `ALTAY_LINK_PORT`         | Facade only: where Home connects                 | `0.0.0.0`, `8443`                       |
-| 8 | `ALTAY_LOG_LEVEL`                            | `error`, `warning`, `info` or `debug`            | `info`                                  |
+| # | Variable                                     | Meaning                                                         | Default                                             |
+| - | -------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------- |
+| 1 | `ALTAY_ROLE`                                 | `home` or `facade`                                              | `home`                                              |
+| 2 | `ALTAY_DATA`                                 | Folder of the database                                          | `data`, in the image `/data`                        |
+| 3 | `ALTAY_NAME`                                 | The name that apps use                                          | None. No device can be added without it             |
+| 4 | `ALTAY_HTTPS_BIND`, `ALTAY_HTTPS_PORT`       | Address and port for apps. `::` is IPv4 and IPv6                | `0.0.0.0`, `443`                                    |
+| 5 | `ALTAY_HTTPS_CERTIFICATE`, `ALTAY_HTTPS_KEY` | The certificate files                                           | None                                                |
+| 6 | `ALTAY_HTTP_BIND`, `ALTAY_HTTP_PORT`         | Address and port for the browser                                | `0.0.0.0`, `80`                                     |
+| 7 | `ALTAY_LINK_BIND`, `ALTAY_LINK_PORT`         | Facade only: where Home connects                                | `0.0.0.0`, `8443`                                   |
+| 8 | `ALTAY_LOG_LEVEL`                            | `error`, `warning`, `info` or `debug`                           | `info`                                              |
+| 9 | `ALTAY_INSTALLATION`                         | `compose`, `docker` or `service`: which commands the pages show | Set by the image, the Compose files and the service |
 
 A wrong or unknown setting stops the start, and the log names all of them at
 once. The log never has names of people, calendars or files, and no passwords.

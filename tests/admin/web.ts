@@ -216,6 +216,7 @@ export class Web implements AsyncDisposable {
       exchange,
       address: name === null ? null : { name, port: 443 },
       version: '1.2.3',
+      installation: 'docker',
       rounds,
       cleanUp: () => web.cleanUps++,
     });

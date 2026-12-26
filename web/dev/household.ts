@@ -6,6 +6,7 @@ import type {
   Collection,
   Contents,
   DeviceKind,
+  Installation,
   ItemContent,
   ItemRef,
   Link,
@@ -63,6 +64,7 @@ export type Household = {
   setupDone: boolean;
   /** Who is signed in. */
   session: string | null;
+  installation: Installation | null;
   failures: number;
   pausedUntil: number | null;
   people: Member[];
@@ -363,6 +365,7 @@ function everyday(): Household {
     publicName: 'sync.vale.example',
     setupDone: true,
     session: 'mara',
+    installation: 'compose',
     failures: 0,
     pausedUntil: null,
     people: people.map((one) => ({ ...one })),
@@ -537,6 +540,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     browsers: [],
   }),
   'signed-out': () => ({ session: null }),
+  'unknown-installation': () => ({ installation: null }),
   paused: () => ({
     session: null,
     failures: 10,
