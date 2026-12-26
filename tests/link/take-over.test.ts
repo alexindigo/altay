@@ -439,6 +439,33 @@ Deno.test('after `merged` a phone of Home does not get older data from the Facad
   });
 });
 
+Deno.test('nobody waits for a position of a Facade that is gone', async () => {
+  await withBoth(async (both) => {
+    const entry = newEntry('work');
+    const phone = await newPhone([entry]);
+    await addToHome(both.home, [entry], [phone]);
+    await exchange(both.home, both.facade);
+    await (await open(both.facade, phone, 'work')).put('x', event('u'), {});
+    await exchange(both.home, both.facade);
+    // The admin pairs a new one.
+    await both.facade[Symbol.asyncDispose]();
+    both.facade = new TestNode({ clock: both.clock, role: 'facade' });
+    new StoredPairing(both.facade.store).write({
+      secret: null,
+      peer: { pin: 'pin', node: PEER.node },
+    });
+    const home = new LinkStore(both.home.store);
+    await home.unpair();
+    await home.pair(PEER);
+    await exchange(both.home, both.facade);
+    const { token } = await open(both.home, phone, 'work');
+    const there = await open(both.facade, phone, 'work');
+    // The link is down, but there is nothing that this Facade does not have.
+    assertEquals((await there.changes(token)).kind, 'invalid-token');
+    assertEquals(Object.keys(await shownIn(there)), ['x']);
+  });
+});
+
 Deno.test('a new hello throws away what was put aside', async () => {
   await withBoth(async (both) => {
     const home = new LinkStore(both.home.store);

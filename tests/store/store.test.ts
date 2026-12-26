@@ -288,6 +288,22 @@ Deno.test('a commit tells its listeners, and a failed one does not', async () =>
   assertEquals(told, 1);
 });
 
+Deno.test('a listener that fails changes nothing for the write or the others', async () => {
+  const reports: unknown[] = [];
+  await using node = new TestNode({ report: (error) => reports.push(error) });
+  const { store } = node;
+  let told = 0;
+  const error = new Error('listener');
+  store.onCommit(() => {
+    throw error;
+  });
+  store.onCommit(() => told++);
+  const pos = await store.write((db) =>
+    Promise.resolve(store.commit(() => nextPos(db)))
+  );
+  assertEquals([pos, told, reports], [1, 1, [error]]);
+});
+
 Deno.test('a commit at once does not wait for a write that prepares', async () => {
   await using node = new TestNode();
   const { store } = node;
@@ -302,12 +318,15 @@ Deno.test('a commit at once does not wait for a write that prepares', async () =
   });
   await started.promise;
   const count = (sql: string) => node.read((db) => rows(db, sql).length);
-  store.commitNow((db) => {
-    run(db, "INSERT INTO lost_devices VALUES ('now', 1)");
-  });
-  assertEquals(await count('SELECT 1 FROM lost_devices'), 1);
-  go.resolve();
-  await slow;
+  try {
+    store.commitNow((db) => {
+      run(db, "INSERT INTO lost_devices VALUES ('now', 1)");
+    });
+    assertEquals(await count('SELECT 1 FROM lost_devices'), 1);
+  } finally {
+    go.resolve(); // or closing the store would wait for ever
+    await slow;
+  }
 });
 
 Deno.test('what was deleted leaves the write-ahead log once nobody reads it', async () => {

@@ -85,6 +85,7 @@ export type NodeOptions = {
   clock?: Clock;
   reserve?: Reserve | null;
   catchUpLimit?: number;
+  report?: (error: unknown) => void;
   dir?: string;
   /** As in real use. Otherwise nothing waits for the disk, which only a power cut could tell. */
   durable?: boolean;
@@ -114,6 +115,7 @@ export class TestNode {
       clock: this.clock.now,
       reserve: this.#options.reserve ?? null,
       catchUpLimit: this.#options.catchUpLimit,
+      report: this.#options.report,
     });
     if (!this.#options.durable) {
       store.write((db) => {

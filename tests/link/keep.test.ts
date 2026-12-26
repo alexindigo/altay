@@ -36,8 +36,8 @@ Deno.test('pairing on a Facade survives a restart, and begins its log', async ()
   const pairing = () => new Pairing(new StoredPairing(node.store), NODE);
   const secret = pairing().createSecret();
   assertEquals((await node.read(readNode)).paired, 0);
-  const { view } = node.store;
   await node.restart();
+  const { view } = node.store;
   const request = { secret, node: NODE, protocols: [1] };
   pairing().enroll('pin', request);
   assertNotEquals(node.store.view, view);

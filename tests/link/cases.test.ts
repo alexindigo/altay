@@ -72,6 +72,12 @@ async function syncAll(w: World): Promise<void> {
   await w.calm();
 }
 
+/** Fails when that never happens. */
+async function deliverUntil(w: World, is: () => boolean): Promise<void> {
+  for (let i = 0; i < 80 && !is(); i++) await w.deliver();
+  check(is(), 'it never happens', w);
+}
+
 const idOf = (w: World) => w.home.picture.paths.get(P)!;
 
 function shown(w: World, role: Role, name: string): Held | undefined {
@@ -256,7 +262,7 @@ test('10 a push interrupted between two pages, then a crossing', async (open) =>
   await put(w, h, 'x');
   await w.sync(h, P);
   await w.setLink(true);
-  while (!shown(w, 'facade', 'a')) await w.deliver();
+  await deliverUntil(w, () => shown(w, 'facade', 'a') !== undefined);
   await w.setLink(false);
   check(!shown(w, 'facade', 'c'), 'the push was not split', w);
   at(w, 0, 'facade');
@@ -436,9 +442,9 @@ test('19b the same after an edit during the full exchange', async (open) => {
   await w.restore();
   await w.setLink(false);
   await w.setLink(true);
-  while (w.phase !== 'all') await w.deliver();
+  await deliverUntil(w, () => w.phase === 'all');
   const during = await put(w, h, 'y');
-  while (!shown(w, 'facade', 'y')) await w.deliver();
+  await deliverUntil(w, () => shown(w, 'facade', 'y') !== undefined);
   check(!w.isQuiet(), 'the exchange was over already', w);
   await w.restore();
   await w.setLink(false);
@@ -476,11 +482,11 @@ test('21 a deletion on the other node, clean-up on one side only', async (open) 
     await erase(w, h, 'y');
     await w.setLink(true);
     const id = idOf(w);
-    while (shown(w, 'home', 'y')) {
-      // Home learns of the deletion, but the Facade confirms nothing.
+    // Home learns of the deletion, but the Facade confirms nothing.
+    await deliverUntil(w, () => {
       w.network.queue = w.network.queue.filter((e) => e.name !== 'push');
-      await w.deliver();
-    }
+      return shown(w, 'home', 'y') === undefined;
+    });
     await w.setLink(false);
     await w.jump(181);
     await w.cleanUp(cleaner);
@@ -540,7 +546,7 @@ test('22c the same at Home', async (open) => {
   // The Facade answers, and the answer stays on the way.
   const { network } = w;
   const request = () => network.queue.findIndex((e) => e.to === 'facade');
-  while (request() >= 0) await w.deliver(request());
+  for (let i = 0; i < 80 && request() >= 0; i++) await w.deliver(request());
   check(network.queue.at(-1)?.name === 'changes', 'no reply is there', w);
   const last = await put(w, f, 'x');
   await w.sync(f, P);
