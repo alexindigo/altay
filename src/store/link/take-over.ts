@@ -1,6 +1,7 @@
 // Home imports everything the Facade has, in one transaction. See the Home-Facade API, 8.5 step 3, 9 and 10.1.
 import type { Cut, Id, Position } from '#altay/contract/ids.ts';
 import type {
+  Access,
   DeviceRecord,
   Keyring,
   RefusedEntry,
@@ -18,6 +19,7 @@ import {
   rootsOf,
   storeDevice,
 } from '../access.ts';
+import { followDecisions } from '../admin/decided.ts';
 import { type Database, row, rows, run } from '../database.ts';
 import { Draft } from '../draft.ts';
 import {
@@ -71,6 +73,8 @@ type Plan = {
   refused: PreparedRefused[];
   records: NewRecord[];
   differences: (Difference & { device: Id })[];
+  /** What each device may use from now on, if that was decided anew. */
+  decisions: Map<Id, ReadonlyMap<Id, Access>> | null;
 };
 
 export type Prepared =
@@ -131,6 +135,7 @@ export async function prepareTakeOver(
   const { verdicts, refused } = await verify(store, db, known, outline.refused);
   const records: NewRecord[] = [];
   const differences: Plan['differences'] = [];
+  const decisions: Plan['decisions'] = rollback === null ? null : new Map();
   const knew = new Set(readExchange(db).noticed?.collections);
   const has = new Set([
     ...outline.keys.keys(),
@@ -156,6 +161,7 @@ export async function prepareTakeOver(
         differences.push({ device: own.device, ...one });
       }
     }
+    decisions?.set(own.device, access);
     const collections = entriesFor(access, known);
     const unlock = own.unlock!;
     const asOwn = sameEntries(mine.collections, collections);
@@ -185,6 +191,7 @@ export async function prepareTakeOver(
     refused,
     records,
     differences,
+    decisions,
   };
   return {
     unrecoverable: null,
@@ -321,6 +328,8 @@ function applyPlan(
     storeDevice(db, record, unlock);
     if (logged) draft.add({ type: 'device', record });
   }
+  // Otherwise the next change by the admin would give back what was taken away in doubt.
+  if (plan.decisions !== null) followDecisions(db, plan.decisions);
   draft.add({ type: 'merged' });
   appendEntries(db, store.run, draft.entries);
   const merged = headOf(db)!;
