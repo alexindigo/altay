@@ -1,0 +1,199 @@
+import { assertEquals, assertNotMatch } from '@std/assert';
+import { content } from '#altay/content/content.ts';
+import { MAX_EXPANDED } from '#altay/content/expand.ts';
+import { at, BERLIN, calendar, card, component, event } from './text.ts';
+
+function expand(body: string, start: string, end: string): string[] {
+  const text = content.expand(body, { start: at(start), end: at(end) });
+  assertNotMatch(text, /RRULE|EXDATE|RDATE|TZID|VTIMEZONE/);
+  assertEquals(content.expand(text, { start: at(start), end: at(end) }), text);
+  return text.trimEnd().split('\r\n').slice(3, -1);
+}
+
+Deno.test('instances and exceptions, as in RFC 4791, section 7.8.3', () => {
+  const body = calendar(
+    ...BERLIN,
+    ...component(
+      'VEVENT',
+      'DTSTART;TZID=Europe/Berlin:20260102T120000',
+      'DURATION:PT1H',
+      'RRULE:FREQ=DAILY;COUNT=5',
+      'SUMMARY:Rehearsal',
+    ),
+    ...component(
+      'VEVENT',
+      'DTSTART;TZID=Europe/Berlin:20260104T140000',
+      'DURATION:PT1H',
+      'RECURRENCE-ID;TZID=Europe/Berlin:20260104T120000',
+      'SUMMARY:Late rehearsal',
+    ),
+  );
+  assertEquals(expand(body, '20260103T000000', '20260105T000000'), [
+    'BEGIN:VEVENT',
+    'UID:one@altay.test',
+    'DTSTART:20260103T110000Z',
+    'DURATION:PT1H',
+    'SUMMARY:Rehearsal',
+    'RECURRENCE-ID:20260103T110000Z',
+    'END:VEVENT',
+    'BEGIN:VEVENT',
+    'UID:one@altay.test',
+    'DTSTART:20260104T130000Z',
+    'DURATION:PT1H',
+    'SUMMARY:Late rehearsal',
+    'RECURRENCE-ID:20260104T110000Z',
+    'END:VEVENT',
+  ]);
+});
+
+Deno.test('the first instance has no RECURRENCE-ID, and duplicates come once', () => {
+  const found = expand(
+    event(
+      'DTSTART:20260102T120000Z',
+      'RRULE:FREQ=DAILY',
+      'RDATE:20260103T120000Z',
+    ),
+    '20260102T000000',
+    '20260104T000000',
+  );
+  assertEquals(found.filter((line) => /^(DTSTART|RECURRENCE)/.test(line)), [
+    'DTSTART:20260102T120000Z',
+    'DTSTART:20260103T120000Z',
+    'RECURRENCE-ID:20260103T120000Z',
+  ]);
+});
+
+Deno.test('dates stay dates and floating times stay floating', () => {
+  const dated = event(
+    'DTSTART;VALUE=DATE:20260102',
+    'DTEND;VALUE=DATE:20260104',
+    'RRULE:FREQ=WEEKLY',
+  );
+  assertEquals(
+    expand(dated, '20260110T000000', '20260111T000000').slice(2, 5),
+    [
+      'DTSTART;VALUE=DATE:20260109',
+      'DTEND;VALUE=DATE:20260111',
+      'RECURRENCE-ID;VALUE=DATE:20260109',
+    ],
+  );
+  const floating = event('DTSTART:20260102T120000', 'RRULE:FREQ=DAILY');
+  assertEquals(
+    expand(floating, '20260103T000000', '20260104T000000').slice(2, 4),
+    [
+      'DTSTART:20260103T120000',
+      'RECURRENCE-ID:20260103T120000',
+    ],
+  );
+});
+
+Deno.test('other times lose their zone too, also in alarms and unknown properties', () => {
+  const body = calendar(
+    ...BERLIN,
+    ...component(
+      'VEVENT',
+      'DTSTART;TZID=Europe/Berlin:20260702T120000',
+      'DTEND;TZID=Europe/Berlin:20260702T130000',
+      'X-LEAVE;TZID=Europe/Berlin:20260702T113000',
+      'X-PLACE;TZID=Europe/Berlin:harbour',
+      'BEGIN:VALARM',
+      'TRIGGER:-PT5M',
+      'X-SEEN;VALUE=DATE-TIME;TZID=Europe/Berlin:20260702T110000',
+      'END:VALARM',
+    ),
+  );
+  assertEquals(expand(body, '20260702T000000', '20260703T000000'), [
+    'BEGIN:VEVENT',
+    'UID:one@altay.test',
+    'DTSTART:20260702T100000Z',
+    'DTEND:20260702T110000Z',
+    'X-LEAVE:20260702T093000Z',
+    'X-PLACE:harbour',
+    'BEGIN:VALARM',
+    'TRIGGER:-PT5M',
+    'X-SEEN;VALUE=DATE-TIME:20260702T090000Z',
+    'END:VALARM',
+    'END:VEVENT',
+  ]);
+});
+
+Deno.test('a day across a clock change is written as exact time', () => {
+  const body = calendar(
+    ...BERLIN,
+    ...component(
+      'VEVENT',
+      'DTSTART;TZID=Europe/Berlin:20260327T120000',
+      'DURATION:P1D',
+      'RRULE:FREQ=DAILY',
+    ),
+  );
+  const found = expand(body, '20260327T120000', '20260329T080000');
+  assertEquals(
+    found.filter((line) => line.startsWith('DURATION')),
+    ['DURATION:P1D', 'DURATION:PT82800S'],
+  );
+});
+
+Deno.test('the end of an RDATE period is kept', () => {
+  const body = event(
+    'DTSTART:20260102T120000Z',
+    'RDATE;VALUE=PERIOD:20260105T080000Z/PT3H',
+  );
+  assertEquals(expand(body, '20260105T000000', '20260106T000000').slice(2, 5), [
+    'DTSTART:20260105T080000Z',
+    'DTEND:20260105T110000Z',
+    'RECURRENCE-ID:20260105T080000Z',
+  ]);
+});
+
+Deno.test('THISANDFUTURE gives its content and shift to later instances', () => {
+  const body = calendar(
+    ...component(
+      'VEVENT',
+      'DTSTART:20260105T090000Z',
+      'RRULE:FREQ=WEEKLY',
+      'SUMMARY:Old',
+    ),
+    ...component(
+      'VEVENT',
+      'RECURRENCE-ID;RANGE=THISANDFUTURE:20260112T090000Z',
+      'DTSTART:20260112T100000Z',
+      'SUMMARY:New',
+    ),
+  );
+  assertEquals(
+    expand(body, '20260119T000000', '20260120T000000').slice(2, -1),
+    [
+      'DTSTART:20260119T100000Z',
+      'SUMMARY:New',
+      'RECURRENCE-ID:20260119T090000Z',
+    ],
+  );
+});
+
+Deno.test('items outside the range are left out, and tasks without dates stay', () => {
+  const body = event('DTSTART:20260102T120000Z');
+  assertEquals(expand(body, '20270101T000000', '20270201T000000'), []);
+  const task = component('VTODO', 'SUMMARY:Paint the fence');
+  assertEquals(
+    expand(calendar(...task), '20270101T000000', '20270201T000000'),
+    task,
+  );
+});
+
+Deno.test('text that cannot be expanded comes back unchanged', () => {
+  for (const text of ['hello', card('FN:Mira Holm')]) {
+    assertEquals(content.expand(text, { start: 0, end: 1 }), text);
+  }
+});
+
+Deno.test('the answer has a largest size', () => {
+  const body = event(
+    'DTSTART:20260101T000000Z',
+    'RRULE:FREQ=MINUTELY',
+    `DESCRIPTION:${'x'.repeat(1024 * 1024)}`,
+  );
+  const range = { start: at('20260101T000000'), end: at('20270101T000000') };
+  const { length } = content.expand(body, range);
+  assertEquals(length > 1024 * 1024 && length < MAX_EXPANDED * 1.1, true);
+});
