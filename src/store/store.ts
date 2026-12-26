@@ -1,0 +1,197 @@
+// The store of one node: one write at a time, and reads that never wait for it.
+import type { Id } from '#altay/contract/ids.ts';
+import { newId } from '#altay/crypto/ids.ts';
+import { type CatchUp, CatchUps } from './catch-up.ts';
+import {
+  createFile,
+  type Database,
+  isFull,
+  migrate,
+  openReader,
+  openWriter,
+  row,
+  run,
+  transaction,
+} from './database.ts';
+import {
+  createNode,
+  currentRun,
+  readNode,
+  type Role,
+  startRun,
+} from './log.ts';
+import { NO_RESERVE, type Reserve, ReserveFile } from './reserve.ts';
+import { MIGRATIONS } from './schema.ts';
+
+export type StoreOptions = {
+  path: string;
+  role: Role;
+  clock?: () => number;
+  /** Space for deletions on a full disk. `null` keeps none. */
+  reserve?: Reserve | null;
+  catchUpLimit?: number;
+};
+
+/** No room for an ordinary write: what is left is for deletions. */
+export class StorageFullError extends Error {
+  override name = 'StorageFullError';
+  constructor() {
+    super('storage is full');
+  }
+}
+
+const MAX_IDLE_READERS = 4;
+
+export class Store {
+  readonly role: Role;
+  readonly run: Id = newId();
+  readonly clock: () => number;
+  readonly catchUps: CatchUps;
+  readonly #path: string;
+  readonly #db: Database;
+  readonly #reserve: Reserve;
+  readonly #idle: Database[] = [];
+  #view: Id = newId();
+  #last: Promise<unknown> = Promise.resolve();
+  #writing = false;
+  #closed = false;
+
+  /** Creates or opens the database, and begins a new run before anything is answered. */
+  constructor(options: StoreOptions) {
+    const { path, role, clock = Date.now } = options;
+    this.role = role;
+    this.clock = clock;
+    this.#path = path;
+    this.#reserve = options.reserve === undefined
+      ? new ReserveFile(`${path}-reserve`)
+      : options.reserve ?? NO_RESERVE;
+    createFile(path);
+    this.#db = this.#makingRoom(() => openWriter(path));
+    try {
+      migrate(this.#db, MIGRATIONS, clock());
+      this.#makingRoom(() => transaction(this.#db, () => this.#begin()));
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
+    this.catchUps = new CatchUps({
+      isPaired: () => readNode(this.#db).paired === 1,
+      clock,
+      limit: options.catchUpLimit,
+    });
+    this.#reserve.refill();
+  }
+
+  #begin(): void {
+    if (row(this.#db, 'SELECT 1 FROM node') === undefined) {
+      createNode(this.#db, newId(), this.role);
+    }
+    if (readNode(this.#db).role !== this.role) {
+      throw new Error('the database belongs to the other role');
+    }
+    startRun(this.#db, this.run);
+  }
+
+  /** Tokens given out under another view are refused (section 3). */
+  get view(): Id {
+    return this.#view;
+  }
+
+  newView(): void {
+    this.#view = newId();
+  }
+
+  setCatchUp(run: CatchUp | null): void {
+    this.catchUps.set(run);
+  }
+
+  /**
+   * One write at a time, for the whole node. What `work` reads stays true until it ends, also while
+   * it seals. It changes the database only through `commit`, once.
+   */
+  write<T>(work: (db: Database) => Promise<T>): Promise<T> {
+    const turn = this.#last.then(async () => {
+      if (this.#closed) throw new Error('the store is closed');
+      this.#writing = true;
+      try {
+        return await work(this.#db);
+      } finally {
+        this.#writing = false;
+      }
+    });
+    this.#last = turn.catch(() => {});
+    return turn;
+  }
+
+  /**
+   * All of `change` or nothing. `change` can be called again, so it must only depend on the database.
+   * `urgent` is for deletions, entries of the log itself and clean-up: they may use the reserve.
+   */
+  commit<T>(change: () => T, { urgent = false } = {}): T {
+    if (!this.#writing) throw new Error('not in a write');
+    if (!urgent && !this.#reserve.refill()) throw new StorageFullError();
+    const attempt = () =>
+      transaction(this.#db, () => {
+        // Another process that opened the database has taken over.
+        if (currentRun(this.#db) !== this.run) throw new Error('replaced');
+        return change();
+      });
+    if (urgent) return this.#makingRoom(attempt);
+    try {
+      return attempt();
+    } catch (error) {
+      throw isFull(error) ? new StorageFullError() : error;
+    }
+  }
+
+  /** Repeats `work` with more and more of the reserve while the disk is full. */
+  #makingRoom<T>(work: () => T): T {
+    while (true) {
+      try {
+        return work();
+      } catch (error) {
+        if (!isFull(error)) throw error;
+        if (!this.#reserve.release()) throw new StorageFullError();
+      }
+    }
+  }
+
+  /** One consistent view, however long `work` takes and whatever is written meanwhile. */
+  async read<T>(work: (db: Database) => Promise<T>): Promise<T> {
+    const snapshot = this.openSnapshot();
+    try {
+      return await work(snapshot.db);
+    } finally {
+      snapshot.close();
+    }
+  }
+
+  /** For reads that outlive one call. The caller must close it. */
+  openSnapshot(): { db: Database; close: () => void } {
+    if (this.#closed) throw new Error('the store is closed');
+    const db = this.#idle.pop() ?? openReader(this.#path);
+    run(db, 'BEGIN');
+    readNode(db); // SQLite fixes the view at the first read.
+    let open = true;
+    return {
+      db,
+      close: () => {
+        if (!open) return;
+        open = false;
+        run(db, 'COMMIT');
+        if (this.#closed || this.#idle.length >= MAX_IDLE_READERS) db.close();
+        else this.#idle.push(db);
+      },
+    };
+  }
+
+  /** Waits for the writes that have begun. */
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    const last = this.#last;
+    this.#closed = true;
+    await last;
+    for (const db of this.#idle.splice(0)) db.close();
+    this.#db.close();
+  }
+}
