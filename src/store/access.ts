@@ -169,6 +169,12 @@ export async function changeKeyrings(
   return changed;
 }
 
+/** Part of a transaction. Afterwards `truncateLog` removes the record from the write-ahead log too. */
+export function forgetDevice(db: Database, device: Id): void {
+  run(db, 'DELETE FROM devices WHERE device = ?', device);
+  run(db, "INSERT OR IGNORE INTO removed VALUES (?, 'device')", device);
+}
+
 /** Part of a transaction. Home keeps the revisions as history and the roots; the ID never returns. */
 export function forgetCollection(db: Database, collection: Id): void {
   run(db, "INSERT INTO removed VALUES (?, 'collection')", collection);

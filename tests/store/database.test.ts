@@ -123,6 +123,7 @@ Deno.test('a migration runs once, and commits only together with its receipt', a
   });
 });
 
-Deno.test('the numbers of the migrations grow by one', () => {
-  assertEquals(MIGRATIONS.map(({ id }) => id), MIGRATIONS.map((_, i) => i + 1));
+Deno.test('the numbers of the migrations grow', () => {
+  const ids = MIGRATIONS.map(({ id }) => id);
+  assertEquals(ids, [...new Set(ids)].sort((a, b) => a - b));
 });

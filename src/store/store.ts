@@ -55,6 +55,9 @@ export class Store {
   #last: Promise<unknown> = Promise.resolve();
   #writing = false;
   #closed = false;
+  #open = 0;
+  #truncate = true;
+  readonly #listeners = new Set<() => void>();
 
   /** Creates or opens the database, and begins a new run before anything is answered. */
   constructor(options: StoreOptions) {
@@ -80,6 +83,7 @@ export class Store {
       limit: options.catchUpLimit,
     });
     this.#reserve.refill();
+    this.#tryTruncate();
   }
 
   #begin(): void {
@@ -129,6 +133,27 @@ export class Store {
    */
   commit<T>(change: () => T, { urgent = false } = {}): T {
     if (!this.#writing) throw new Error('not in a write');
+    const result = this.#transact(change, urgent);
+    for (const listener of this.#listeners) listener();
+    return result;
+  }
+
+  /**
+   * At once, also while another write prepares. Only for tables that no other write reads, and never
+   * for the log.
+   */
+  commitNow<T>(change: (db: Database) => T): T {
+    if (this.#closed) throw new Error('the store is closed');
+    return this.#transact(() => change(this.#db), false);
+  }
+
+  /** `listener` is called after every commit of a write. Returns how to stop that. */
+  onCommit(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #transact<T>(change: () => T, urgent: boolean): T {
     if (!urgent && !this.#reserve.refill()) throw new StorageFullError();
     const attempt = () =>
       transaction(this.#db, () => {
@@ -156,6 +181,29 @@ export class Store {
     }
   }
 
+  /** Removes what was deleted from the write-ahead log, as soon as nobody reads an older view. */
+  truncateLog(): void {
+    this.#truncate = true;
+    this.#tryTruncate();
+  }
+
+  #tryTruncate(): void {
+    if (!this.#truncate || this.#open > 0 || this.#closed) return;
+    // Another process that reads must not hold up this one.
+    row(this.#db, 'PRAGMA busy_timeout = 0');
+    try {
+      const done = row<{ busy: number }>(
+        this.#db,
+        'PRAGMA wal_checkpoint(TRUNCATE)',
+      );
+      this.#truncate = done?.busy !== 0;
+    } catch {
+      // Tried again when the next reader ends.
+    } finally {
+      row(this.#db, 'PRAGMA busy_timeout = 5000');
+    }
+  }
+
   /** One consistent view, however long `work` takes and whatever is written meanwhile. */
   async read<T>(work: (db: Database) => Promise<T>): Promise<T> {
     const snapshot = this.openSnapshot();
@@ -173,14 +221,17 @@ export class Store {
     run(db, 'BEGIN');
     readNode(db); // SQLite fixes the view at the first read.
     let open = true;
+    this.#open++;
     return {
       db,
       close: () => {
         if (!open) return;
         open = false;
+        this.#open--;
         run(db, 'COMMIT');
         if (this.#closed || this.#idle.length >= MAX_IDLE_READERS) db.close();
         else this.#idle.push(db);
+        this.#tryTruncate();
       },
     };
   }

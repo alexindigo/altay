@@ -19,6 +19,7 @@ import {
   Store,
   type StoreOptions,
 } from '#altay/store/store.ts';
+import { TestNode } from './setup.ts';
 import { pragma, withPath } from './temporary.ts';
 
 const home = (path: string, more: Partial<StoreOptions> = {}) =>
@@ -218,4 +219,58 @@ Deno.test('a database of something else is left alone', async () => {
     assertThrows(() => openWriter(path));
     assert(Deno.readTextFileSync(path).startsWith('these are my notes'));
   });
+});
+
+Deno.test('a commit tells its listeners, and a failed one does not', async () => {
+  await using node = new TestNode();
+  const { store } = node;
+  let told = 0;
+  const stop = store.onCommit(() => told++);
+  const write = (change: () => void) =>
+    store.write(() => Promise.resolve(store.commit(change)));
+  await write(() => {});
+  await assertRejects(() =>
+    write(() => {
+      throw new Error('no');
+    })
+  );
+  assertEquals(told, 1);
+  stop();
+  await write(() => {});
+  assertEquals(told, 1);
+});
+
+Deno.test('a commit at once does not wait for a write that prepares', async () => {
+  await using node = new TestNode();
+  const { store } = node;
+  const [started, go] = [
+    Promise.withResolvers<void>(),
+    Promise.withResolvers<void>(),
+  ];
+  const slow = store.write(async () => {
+    started.resolve();
+    await go.promise;
+    store.commit(() => {});
+  });
+  await started.promise;
+  const count = (sql: string) => node.read((db) => rows(db, sql).length);
+  store.commitNow((db) => {
+    run(db, "INSERT INTO lost_devices VALUES ('now', 1)");
+  });
+  assertEquals(await count('SELECT 1 FROM lost_devices'), 1);
+  go.resolve();
+  await slow;
+});
+
+Deno.test('what was deleted leaves the write-ahead log once nobody reads it', async () => {
+  await using node = new TestNode();
+  const { store } = node;
+  const size = () => Deno.statSync(`${node.path}-wal`).size;
+  await node.sql("INSERT INTO lost_devices VALUES ('secret', 1)");
+  await node.sql('DELETE FROM lost_devices');
+  const { close } = store.openSnapshot();
+  store.truncateLog();
+  assertEquals(size() > 0, true, 'somebody still reads');
+  close();
+  assertEquals(size(), 0);
 });

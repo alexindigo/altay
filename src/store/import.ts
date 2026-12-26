@@ -1,6 +1,10 @@
 // Revisions from the peer, in any order and any number of times. See the Home-Facade API, sections 7.4 and 9.
 import type { Id, Position } from '#altay/contract/ids.ts';
-import type { Entry, Revision } from '#altay/contract/revision.ts';
+import type {
+  CollectionRoots,
+  Entry,
+  Revision,
+} from '#altay/contract/revision.ts';
 import { revisionData } from '#altay/crypto/associated.ts';
 import { fromBase64 } from '#altay/crypto/bytes.ts';
 import { type CollectionKeys, collectionKeys } from '#altay/crypto/keys.ts';
@@ -33,26 +37,39 @@ export async function importRevisions(
   });
 }
 
+export type KeysOf = (collection: Id) => Promise<CollectionKeys | null>;
+
+/** Derives the keys of each collection once. */
+export function keysFrom(
+  roots: (collection: Id) => CollectionRoots | null,
+): KeysOf {
+  const known = new Map<Id, CollectionKeys | null>();
+  return async (collection) => {
+    let keys = known.get(collection);
+    if (keys === undefined) {
+      const found = roots(collection);
+      keys = found && await collectionKeys(found);
+      known.set(collection, keys);
+    }
+    return keys;
+  };
+}
+
 /** What needs keys or time, before the transaction. Throws for something that is no revision at all. */
 export async function prepareImport(
   store: Store,
   db: Database,
   revisions: readonly Revision[],
+  keysOf: KeysOf = keysFrom((collection) => rootsOf(db, collection)),
 ): Promise<Arrival[]> {
-  const keys = new Map<Id, CollectionKeys | null>();
   const arrivals: Arrival[] = [];
   for (const revision of revisions) {
     revisionData(revision);
     if (fromBase64(revision.sealed).length === 0) {
       throw new TypeError('malformed revision');
     }
-    const { collection } = revision;
-    if (store.role === 'home' && !keys.has(collection)) {
-      const roots = rootsOf(db, collection);
-      keys.set(collection, roots && await collectionKeys(roots));
-    }
     const genuine = store.role === 'facade' ||
-      await opens(keys.get(collection) ?? null, revision);
+      await opens(await keysOf(revision.collection), revision);
     arrivals.push({ ...await withMark(revision), genuine });
   }
   return arrivals;
