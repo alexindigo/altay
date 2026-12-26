@@ -1,0 +1,1237 @@
+// The 46 fixed cases of section 13 of the Home-Facade API, with two real stores. Each states what the design
+// promises. Moved from the model of the protocol.
+import type { Position } from '#altay/contract/ids.ts';
+import type { Role } from '#altay/store/log.ts';
+import type { Held } from './node.ts';
+import { type Phone, revOf, World } from './world.ts';
+
+const P = 'p0';
+
+function check(ok: boolean, what: string, w: World): void {
+  if (!ok) throw new Error(`${what}\n${w.story()}`);
+}
+
+/** Every world is closed, also after a failure. */
+function test(name: string, work: (open: Open) => Promise<void>): void {
+  Deno.test(name, async () => {
+    const worlds: World[] = [];
+    const open = async () => {
+      // Many worlds in one case would take much space.
+      await worlds.pop()?.close();
+      const w = await World.create({ seed: 1, plain: true });
+      worlds.push(w);
+      return w;
+    };
+    try {
+      await work(open);
+    } finally {
+      await worlds.pop()?.close();
+    }
+  });
+}
+
+type Open = () => Promise<World>;
+
+function tick(w: World): void {
+  w.time.advance(1000);
+}
+
+function at(w: World, index: number, role: Role): Phone {
+  const phone = w.phones[index];
+  phone.at = role;
+  return phone;
+}
+
+/** The phone edits and sends, without a new listing. */
+async function put(
+  w: World,
+  phone: Phone,
+  name: string,
+  uid?: string,
+): Promise<Position> {
+  tick(w);
+  w.edit(phone, P, name, uid);
+  await w.sync(phone, P, { read: false });
+  await w.after();
+  const etag = phone.paths.get(P)!.items.get(name)?.etag;
+  return etag ? revOf(etag) : 'none';
+}
+
+async function erase(w: World, phone: Phone, name: string): Promise<void> {
+  tick(w);
+  w.erase(phone, P, name);
+  await w.sync(phone, P, { read: false });
+  await w.after();
+}
+
+async function syncAll(w: World): Promise<void> {
+  await w.calm();
+  for (const phone of w.phones) await w.sync(phone, P);
+  await w.calm();
+}
+
+const idOf = (w: World) => w.home.picture.paths.get(P)!;
+
+function shown(w: World, role: Role, name: string): Held | undefined {
+  return w.node(role).view(idOf(w)).visible.get(name);
+}
+
+function conflicts(w: World, role: Role, name: string): Position[] {
+  return w.node(role).choice(idOf(w), name).conflicts.map(({ rev }) => rev);
+}
+
+/** What the phone has of this item. */
+function copyOf(phone: Phone, name: string): Position | undefined {
+  const etag = phone.paths.get(P)?.items.get(name)?.etag;
+  return etag ? revOf(etag) : undefined;
+}
+
+function bothShow(w: World, name: string, rev: Position | undefined): void {
+  for (const role of ['home', 'facade'] as Role[]) {
+    const r = shown(w, role, name)?.rev;
+    check(r === rev, `${role} shows ${r} for ${name}, not ${rev}`, w);
+  }
+}
+
+async function settled(w: World): Promise<void> {
+  await w.settle();
+  const list = w.failures.map((f) => `${f.code}: ${f.detail}`).join('; ');
+  check(w.failures.length === 0, list, w);
+}
+
+/** Phone 0 at Home and phone 1 at the Facade both have `x`; the link is off. */
+async function apart(
+  open: Open,
+): Promise<{ w: World; h: Phone; f: Phone; x: Position }> {
+  const w = await open();
+  const h = at(w, 0, 'home');
+  const x = await put(w, h, 'x', 'ux');
+  const f = at(w, 1, 'facade');
+  await syncAll(w);
+  await w.setLink(false);
+  return { w, h, f, x };
+}
+
+test('1 Home wins a conflict and its current revision stays', async (open) => {
+  const { w, h, f } = await apart(open);
+  const theirs = await put(w, f, 'x');
+  const ours = await put(w, h, 'x');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', ours);
+  check(conflicts(w, 'home', 'x').includes(theirs), 'loser not listed', w);
+  await settled(w);
+});
+
+test('2 edited twice on the Facade, deleted at Home meanwhile', async (open) => {
+  const { w, h, f } = await apart(open);
+  await put(w, f, 'x');
+  const last = await put(w, f, 'x');
+  await erase(w, h, 'x');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', last);
+  await settled(w);
+});
+
+test('3 edit at Home while the version of the Facade is deleted there', async (open) => {
+  const { w, h, f } = await apart(open);
+  await put(w, f, 'x');
+  const ours = await put(w, h, 'x');
+  at(w, 1, 'home');
+  await erase(w, f, 'x');
+  // 7.2: the deletion loses at once against an edit the phone has not seen.
+  check(shown(w, 'home', 'x')?.rev === ours, 'the other edit is gone', w);
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', ours);
+  await settled(w);
+});
+
+test('4 Home restored, the Facade has several unprocessed edits', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  w.backup();
+  await put(w, h, 'y');
+  await w.calm();
+  await w.setLink(false);
+  await put(w, f, 'x');
+  await put(w, f, 'x');
+  const last = await put(w, f, 'x');
+  await w.restore();
+  await w.setLink(true);
+  await w.calm();
+  check(w.network.fullExchanges > 1, 'the rollback was not noticed', w);
+  bothShow(w, 'x', last);
+  await settled(w);
+});
+
+test('5 Home restored, deletion at the Facade against an edit', async (open) => {
+  const { w, h, f } = await apart(open);
+  const ours = await put(w, h, 'x');
+  w.backup();
+  await put(w, h, 'y');
+  await w.sync(h, P);
+  await erase(w, f, 'x');
+  await w.restore();
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', ours);
+  await settled(w);
+});
+
+test('6 Home restored from before a device was removed', async (open) => {
+  const w = await open();
+  await w.calm();
+  w.backup();
+  await w.removeDevice(w.phones[2]);
+  await w.after();
+  await w.calm();
+  await w.restore();
+  await w.after();
+  await w.calm();
+  for (const node of [w.home, w.facade]) {
+    check(
+      node.access(w.phones[2].device, P) === 401,
+      `d2 still works at ${node.role}`,
+      w,
+    );
+  }
+  await settled(w);
+});
+
+test('7 a delayed copy of an old first push', async (open) => {
+  const w = await open();
+  const h = at(w, 0, 'home');
+  await put(w, h, 'x');
+  const old = w.network.queue.find((e) => e.name === 'push')!;
+  check(old !== undefined, 'no push was sent', w);
+  await w.calm();
+  const last = await put(w, h, 'x');
+  await w.calm();
+  const processed = w.facade.cuts.processed;
+  w.network.queue.push(old);
+  await w.calm();
+  check(w.facade.cuts.processed === processed, 'the old copy had an effect', w);
+  bothShow(w, 'x', last);
+  await settled(w);
+});
+
+test('8 the Facade is away for longer than deletions are kept', async (open) => {
+  const { w, h } = await apart(open);
+  await erase(w, h, 'x');
+  await w.jump(200);
+  await w.cleanUp('home');
+  await w.cleanUp('facade');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', undefined);
+  await settled(w);
+});
+
+test('9 an old ETag from before a restart of the other node', async (open) => {
+  const { w, f } = await apart(open);
+  await put(w, f, 'x');
+  const old = f.paths.get(P)!.items.get('x')!.etag;
+  await w.crash('facade');
+  const last = await put(w, f, 'x');
+  await w.setLink(true);
+  await w.calm();
+  const other = at(w, 2, 'home');
+  other.paths.get(P)!.items.set('x', { etag: old, uid: 'ux', dirty: 'edit' });
+  await w.sync(other, P, { read: false });
+  check(copyOf(other, 'x') === revOf(old!), 'not refused', w);
+  bothShow(w, 'x', last);
+  await settled(w);
+});
+
+test('10 a push interrupted between two pages, then a crossing', async (open) => {
+  const { w, h } = await apart(open);
+  await put(w, h, 'a');
+  await put(w, h, 'b');
+  await put(w, h, 'c');
+  await put(w, h, 'x');
+  await w.sync(h, P);
+  await w.setLink(true);
+  while (!shown(w, 'facade', 'a')) await w.deliver();
+  await w.setLink(false);
+  check(!shown(w, 'facade', 'c'), 'the push was not split', w);
+  at(w, 0, 'facade');
+  const mine = await put(w, h, 'x');
+  check(shown(w, 'facade', 'x')?.rev === mine, 'crossing edit not shown', w);
+  await w.sync(h, P);
+  check(h.paths.get(P)!.items.has('c'), 'the phone went back', w);
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', mine);
+  check(conflicts(w, 'home', 'x').length === 0, 'needless conflict', w);
+  await settled(w);
+});
+
+test('11 Home restored and restarted several times', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  w.backup();
+  await put(w, h, 'y');
+  await w.calm();
+  await w.setLink(false);
+  const theirs = await put(w, f, 'x');
+  await w.restore();
+  await put(w, w.phones[2], 'z', 'uz');
+  await w.crash('home');
+  await put(w, w.phones[2], 'q', 'uq');
+  await w.restore();
+  await w.crash('home');
+  const last = await put(w, h, 's');
+  await w.crash('home');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', theirs);
+  bothShow(w, 's', last);
+  await settled(w);
+});
+
+test('12 one UID under two names, the link fails before that', async (open) => {
+  const { w, h, f } = await apart(open);
+  await put(w, h, 'one', 'same');
+  const later = await put(w, f, 'two', 'same');
+  await w.setLink(true);
+  await w.deliver();
+  await w.deliver();
+  await w.deliver();
+  await w.setLink(false);
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'two', later);
+  bothShow(w, 'one', undefined);
+  await settled(w);
+});
+
+test('13 an entry that fails verification', async (open) => {
+  const { w, f, x } = await apart(open);
+  const id = idOf(w);
+  const props = w.home.view(id).props!.rev;
+  tick(w);
+  w.edit(f, P, 'x');
+  await w.sync(f, P, { read: false, invalid: true });
+  await w.setProps(f, P, true);
+  await w.setLink(true);
+  await w.calm();
+  check(w.home.picture.quarantined.size === 2, 'not in quarantine', w);
+  bothShow(w, 'x', x);
+  check(w.facade.view(id).props?.rev === props, 'the calendar is gone', w);
+  await settled(w);
+});
+
+test('14 edits with the old and the new key in any order', async (open) => {
+  for (const reversed of [false, true]) {
+    const { w, h, f } = await apart(open);
+    const theirs = await put(w, f, 'x');
+    await w.replaceKey(P);
+    const ours = await put(w, h, 'y');
+    await w.setLink(true);
+    for (let i = 0; i < 40; i++) {
+      await w.deliver(reversed ? w.network.queue.length - 1 : 0);
+    }
+    await w.calm();
+    bothShow(w, 'x', theirs);
+    bothShow(w, 'y', ours);
+    const later = await put(w, f, 'x');
+    await w.calm();
+    bothShow(w, 'x', later);
+    const keys = [theirs, ours, later].map((rev) =>
+      [...w.home.picture.held.values()].flatMap((names) =>
+        [...names.values()].flat()
+      )
+        .find((r) => r.rev === rev)!.key
+    );
+    const [first, second] = w.home.picture.roots.get(idOf(w))!;
+    check(keys.join() === `${first},${second},${second}`, `keys ${keys}`, w);
+    await settled(w);
+  }
+});
+
+test('15 two phones, one event, the Facade alone, one old copy', async (open) => {
+  const { w, f } = await apart(open);
+  const other = at(w, 2, 'facade');
+  const first = await put(w, f, 'x');
+  await put(w, other, 'x');
+  check(shown(w, 'facade', 'x')?.rev === first, 'the old copy won', w);
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', first);
+  await settled(w);
+});
+
+test('16 the winner of a conflict is deleted', async (open) => {
+  const { w, h, f } = await apart(open);
+  await put(w, f, 'x');
+  await put(w, h, 'x');
+  await w.setLink(true);
+  await w.calm();
+  check(conflicts(w, 'home', 'x').length === 1, 'no conflict', w);
+  await erase(w, h, 'x');
+  await w.calm();
+  bothShow(w, 'x', undefined);
+  await settled(w);
+});
+
+test('17 a visible item with a hidden duplicate is deleted', async (open) => {
+  const { w, h, f } = await apart(open);
+  await put(w, f, 'two', 'same');
+  await put(w, h, 'one', 'same');
+  await w.setLink(true);
+  await w.calm();
+  const id = idOf(w);
+  check(w.home.view(id).hidden.length === 1, 'nothing is hidden', w);
+  await erase(w, h, 'one');
+  await w.calm();
+  bothShow(w, 'one', undefined);
+  bothShow(w, 'two', undefined);
+  await settled(w);
+});
+
+test('18 a crossing deletion of a version lost with a Facade', async (open) => {
+  const { w, f } = await apart(open);
+  await put(w, f, 'x');
+  at(w, 1, 'home');
+  await erase(w, f, 'x');
+  await w.replaceFacade();
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', undefined);
+  await w.jump(181);
+  await w.cleanUp('home');
+  await w.cleanUp('facade');
+  bothShow(w, 'x', undefined);
+  await settled(w);
+});
+
+test('19 Home restored twice from the same backup', async (open) => {
+  const { w, h } = await apart(open);
+  w.backup();
+  await w.setLink(true);
+  const last = await put(w, h, 'x');
+  await w.calm();
+  for (let i = 0; i < 2; i++) {
+    await w.restore();
+    await w.setLink(false);
+    await w.setLink(true);
+    await w.calm();
+    bothShow(w, 'x', last);
+  }
+  await settled(w);
+});
+
+test('19b the same after an edit during the full exchange', async (open) => {
+  const { w, h } = await apart(open);
+  w.backup();
+  await w.setLink(true);
+  await put(w, h, 'x');
+  await w.calm();
+  await w.restore();
+  await w.setLink(false);
+  await w.setLink(true);
+  while (w.phase !== 'all') await w.deliver();
+  const during = await put(w, h, 'y');
+  while (!shown(w, 'facade', 'y')) await w.deliver();
+  check(!w.isQuiet(), 'the exchange was over already', w);
+  await w.restore();
+  await w.setLink(false);
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'y', during);
+  await settled(w);
+});
+
+test('20 a restored Home with an admin change to push', async (open) => {
+  const { w, f } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  w.backup();
+  const theirs = await put(w, f, 'x');
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.replaceKey(P);
+  await w.switchAccess(w.phones[2], 'p1');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', theirs);
+  const p1 = w.facade.accessOf(w.phones[2].device).get('p1');
+  check(p1 === undefined, 'the admin change is lost', w);
+  await settled(w);
+});
+
+test('21 a deletion on the other node, clean-up on one side only', async (open) => {
+  for (const cleaner of ['home', 'facade'] as Role[]) {
+    const { w, h } = await apart(open);
+    await put(w, h, 'y');
+    await w.sync(h, P);
+    at(w, 0, 'facade');
+    await erase(w, h, 'y');
+    await w.setLink(true);
+    const id = idOf(w);
+    while (shown(w, 'home', 'y')) {
+      // Home learns of the deletion, but the Facade confirms nothing.
+      w.network.queue = w.network.queue.filter((e) => e.name !== 'push');
+      await w.deliver();
+    }
+    await w.setLink(false);
+    await w.jump(181);
+    await w.cleanUp(cleaner);
+    check(!w.home.view(id).visible.has('y'), 'y is back at Home', w);
+    await w.setLink(true);
+    await w.calm();
+    bothShow(w, 'y', undefined);
+    await settled(w);
+  }
+});
+
+test('22 a read on an idle link', async (open) => {
+  const { w, h } = await apart(open);
+  w.backup();
+  const last = await put(w, h, 'x');
+  await w.sync(h, P);
+  await w.setLink(true);
+  await w.calm();
+  await w.restore();
+  await w.setLink(false);
+  await w.setLink(true);
+  await w.calm();
+  const { answers } = h;
+  const { clock } = w;
+  await w.sync(h, P);
+  await w.calm();
+  check(h.answers > answers && w.clock === clock, 'no answer', w);
+  check(copyOf(h, 'x') === last, 'old state', w);
+  await settled(w);
+});
+
+test('22b an older reply is still on the way', async (open) => {
+  const { w, h } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  await put(w, h, 'x'); // its push says that this is `head`
+  const last = await put(w, h, 'x');
+  await w.sync(h, P);
+  at(w, 0, 'facade');
+  await w.sync(h, P);
+  check(h.wait !== null, 'the read does not wait', w);
+  await w.deliver(w.network.queue.findIndex((e) => e.name === 'push'));
+  check(copyOf(h, 'x') === last, 'went back', w);
+  await w.calm();
+  check(h.wait === null, 'the read still waits', w);
+  check(copyOf(h, 'x') === last, 'old state', w);
+  await settled(w);
+});
+
+test('23 a new calendar, then a phone crossing', async (open) => {
+  const { w, h } = await apart(open);
+  await w.addCollection('p2');
+  await w.sync(h, 'p2');
+  w.edit(h, 'p2', 'party');
+  await w.sync(h, 'p2');
+  at(w, 0, 'facade');
+  await w.sync(h, 'p2');
+  check(h.paths.get('p2')?.items.size === 1, 'the calendar is gone', w);
+  await w.setLink(true);
+  await w.sync(h, 'p2');
+  check(h.wait !== null, 'the read does not wait', w);
+  await w.calm();
+  check(h.paths.get('p2')?.items.size === 1, 'the calendar is gone', w);
+  await settled(w);
+});
+
+test('24 access changed on both sides of a restore', async (open) => {
+  const w = await open();
+  await w.calm();
+  w.backup();
+  await w.switchAccess(w.phones[1], 'p0');
+  const lost = w.home.versionOf(w.phones[1].device);
+  await w.after();
+  await w.calm();
+  await w.restore();
+  await w.switchAccess(w.phones[1], 'p1');
+  const again = w.home.versionOf(w.phones[1].device);
+  check(lost === again, 'the versions are not equal', w);
+  await w.after();
+  await w.calm();
+  for (const node of [w.home, w.facade]) {
+    const access = node.accessOf(w.phones[1].device);
+    const version = node.versionOf(w.phones[1].device);
+    check(access.size === 0, `${node.role} gives access`, w);
+    check(version > lost, 'the version did not grow', w);
+  }
+  await settled(w);
+});
+
+test('25 a phone drops an event that was lost with a node', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.sync(f, P);
+  await put(w, f, 'a'); // no refresh after this
+  at(w, 1, 'home');
+  await w.replaceFacade();
+  await w.setLink(true);
+  await w.calm();
+  await w.sync(f, P);
+  await w.calm();
+  check(!f.paths.get(P)!.items.has('a'), 'phone1 keeps a', w);
+  await w.sync(h, P);
+  await w.setLink(false);
+  w.backup();
+  await put(w, h, 'b'); // the Facade never gets it
+  await w.restore();
+  await w.setLink(true);
+  await w.calm();
+  await w.sync(h, P);
+  await w.calm();
+  check(!h.paths.get(P)!.items.has('b'), 'phone0 keeps b', w);
+  await settled(w);
+});
+
+test('26 renamed on one node, then edited on the other', async (open) => {
+  const { w, h } = await apart(open);
+  tick(w);
+  await w.move(h, P, 'x', P, 'y');
+  await w.sync(h, P);
+  at(w, 0, 'facade');
+  const last = await put(w, h, 'y');
+  check(shown(w, 'facade', 'y')?.rev === last, 'the edit is not shown', w);
+  check(!shown(w, 'facade', 'x'), 'the event is there twice', w);
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', undefined);
+  bothShow(w, 'y', last);
+  await settled(w);
+});
+
+test('27 clean-up while the named version is still at the other node', async (open) => {
+  const { w, h } = await apart(open);
+  await put(w, h, 'y');
+  await w.sync(h, P);
+  at(w, 0, 'facade');
+  await erase(w, h, 'y');
+  const gone = w.facade.head;
+  await w.setLink(true);
+  for (let i = 0; i < 60 && w.facade.cuts.confirmed !== gone; i++) {
+    // The Facade's log gets through, Home's does not.
+    w.network.queue = w.network.queue.filter((e) => e.name !== 'push');
+    await w.deliver();
+  }
+  check(w.facade.cuts.confirmed === gone, 'the deletion is not confirmed', w);
+  await w.setLink(false);
+  await w.jump(181);
+  await w.cleanUp('facade');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'y', undefined);
+  await settled(w);
+});
+
+test('28 a backup between a restore and the end of the exchange', async (open) => {
+  for (const phase of ['hello', 'all', 'merge', 'resume', 'normal']) {
+    const { w, h } = await apart(open);
+    w.backup();
+    await w.setLink(true);
+    const last = await put(w, h, 'x');
+    await w.removeDevice(w.phones[2]);
+    await w.after();
+    await w.calm();
+    await w.restore();
+    await w.setLink(false);
+    await w.setLink(true);
+    for (let i = 0; i < 60 && w.phase !== phase; i++) await w.deliver();
+    check(w.phase === phase, `never in ${phase}`, w);
+    w.backup();
+    await w.calm();
+    await w.restore(1);
+    await w.setLink(false);
+    await w.setLink(true);
+    await w.calm();
+    bothShow(w, 'x', last);
+    check(
+      !w.home.picture.devices.has(w.phones[2].device),
+      'd2 has access again',
+      w,
+    );
+    await settled(w);
+  }
+});
+
+test('29 history shortened, then an unverified edit is rejected', async (open) => {
+  for (const days of [0, 181]) {
+    const { w, f, x } = await apart(open);
+    tick(w);
+    w.edit(f, P, 'x');
+    await w.sync(f, P, { read: false, invalid: true });
+    if (days > 0) await w.jump(days);
+    await w.cleanUp('facade', days === 0);
+    await w.setLink(true);
+    await w.calm();
+    bothShow(w, 'x', x);
+    await settled(w);
+  }
+});
+
+test('30 a key replaced before and after a restore', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  w.backup();
+  await w.replaceKey(P);
+  const old = await put(w, h, 'x');
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.replaceKey(P);
+  const later = await put(w, h, 'y');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', old);
+  bothShow(w, 'y', later);
+  await w.sync(f, P);
+  await w.calm();
+  const last = await put(w, f, 'x');
+  await w.calm();
+  bothShow(w, 'x', last);
+  // Listing reads every item with the keys of that phone.
+  for (const role of ['home', 'facade'] as Role[]) {
+    for (const index of [0, 1, 2]) {
+      const phone = at(w, index, role);
+      phone.paths.clear();
+      await w.sync(phone, P);
+      await w.calm();
+      check(copyOf(phone, 'x') === last, `phone${index} has no x`, w);
+      check(w.failures.length === 0, `phone${index} cannot open it`, w);
+    }
+  }
+  await settled(w);
+});
+
+test('31 a deletion names a lost version, the one before is unknown', async (open) => {
+  const { w, h } = await apart(open);
+  await put(w, h, 'y');
+  w.backup();
+  await put(w, h, 'y');
+  await w.sync(h, P);
+  await w.restore();
+  at(w, 0, 'facade');
+  await erase(w, h, 'y');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'y', undefined);
+  await w.crash('home');
+  await w.jump(181);
+  await w.cleanUp('home');
+  await w.cleanUp('facade');
+  await w.calm();
+  bothShow(w, 'y', undefined);
+  await settled(w);
+});
+
+test('32 access changed before, after and since a backup', async (open) => {
+  for (const when of ['before', 'after', 'since']) {
+    for (const gives of [false, true]) {
+      const { w, h } = await apart(open);
+      await w.setLink(true);
+      if (gives) await w.switchAccess(w.phones[2], 'p1');
+      await w.after();
+      await w.calm();
+      const change = async () => {
+        await w.switchAccess(w.phones[2], 'p1');
+        await w.after();
+      };
+      if (when === 'before') {
+        await w.setLink(false);
+        await change();
+      }
+      w.backup();
+      if (when === 'after') {
+        await change();
+        await w.calm();
+      }
+      await w.setLink(true);
+      await put(w, h, 'x'); // lost with the restore, but the Facade has it
+      if (when !== 'before') await w.calm();
+      await w.setLink(false);
+      await w.restore();
+      if (when === 'since') await change();
+      await w.setLink(true);
+      await w.calm();
+      for (const node of [w.home, w.facade]) {
+        const has = node.accessOf(w.phones[2].device).has('p1');
+        if (!gives) check(!has, `taken ${when}: ${node.role} gives it`, w);
+        else {
+          const listed = w.grants.some((g) =>
+            g.device === w.phones[2].device && g.gives && g.listed
+          );
+          check(has || listed, `given ${when}: gone, not listed`, w);
+        }
+      }
+      await settled(w);
+    }
+  }
+});
+
+test('33 a full exchange interrupted after each step', async (open) => {
+  for (const fresh of [false, true]) {
+    for (let steps = 0; steps < 14; steps++) {
+      const { w, h } = await apart(open);
+      await w.setLink(true);
+      await w.calm();
+      w.backup();
+      const last = await put(w, h, 'x');
+      await w.calm();
+      await w.setLink(false);
+      if (fresh) await w.replaceFacade();
+      else await w.restore();
+      await w.setLink(true);
+      for (let i = 0; i < steps; i++) await w.deliver();
+      await w.setLink(false);
+      await w.switchAccess(w.phones[2], 'p1');
+      await w.addCollection('p2');
+      await w.setLink(true);
+      await w.calm();
+      bothShow(w, 'x', last);
+      for (const node of [w.home, w.facade]) {
+        const taken = !(node.accessOf(w.phones[2].device).has('p1'));
+        const given = node.accessOf(w.phones[0].device).has('p2');
+        const what = `${fresh ? 'new Facade' : 'restore'}, ${steps} messages`;
+        check(taken, `${what}: ${node.role} gives p1 to d2`, w);
+        check(given, `${what}: ${node.role} has no p2 for d0`, w);
+      }
+      await settled(w);
+    }
+  }
+});
+
+test('34 a calendar removed and created again during an outage', async (open) => {
+  const { w, h } = await apart(open);
+  at(w, 1, 'home');
+  await w.removeCollection('p1');
+  await w.addCollection('p1');
+  const path = [...w.home.picture.paths.keys()].find((p) =>
+    p.startsWith('p1')
+  )!;
+  await w.sync(h, path);
+  w.edit(h, path, 'a');
+  await w.sync(h, path);
+  at(w, 0, 'facade');
+  w.edit(h, path, 'b');
+  await w.sync(h, path);
+  await w.setLink(true);
+  await w.calm();
+  await w.sync(h, path);
+  await w.calm();
+  check(h.paths.get(path)?.items.has('a') ?? false, 'a is gone', w);
+  await settled(w);
+});
+
+test('35 a new key, the link fails between two records', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.replaceKey(P);
+  const id = idOf(w);
+  await w.setLink(true);
+  const has = (d: string) =>
+    w.facade.keyringOf(d)!.collections.find((one) => one.id === id)!.seals
+      .length === 2;
+  for (let i = 0; i < 60 && !has(w.phones[0].device); i++) await w.deliver();
+  await w.setLink(false);
+  check(
+    has(w.phones[0].device) && !has(w.phones[2].device),
+    'all records came at once',
+    w,
+  );
+  at(w, 0, 'facade');
+  await put(w, h, 'y');
+  const other = at(w, 2, 'facade');
+  await w.sync(other, P, {});
+  await w.sync(f, P);
+  check(w.failures.length === 0, 'a phone cannot open y', w);
+  await w.setLink(true);
+  await w.calm();
+  await put(w, h, 'z');
+  await w.calm();
+  await settled(w);
+});
+
+test('36 a lost run of which only a part reached the Facade', async (open) => {
+  for (const place of ['home', 'facade'] as Role[]) {
+    const { w, h } = await apart(open);
+    await w.setLink(true);
+    await w.calm();
+    w.backup();
+    await put(w, h, 'x');
+    await w.calm();
+    await w.setLink(false);
+    await put(w, h, 'x'); // never leaves Home
+    await w.sync(h, P);
+    await w.restore();
+    at(w, 0, place);
+    await erase(w, h, 'x');
+    await w.setLink(true);
+    await w.calm();
+    bothShow(w, 'x', undefined);
+    await w.jump(181);
+    await w.cleanUp('home');
+    await w.cleanUp('facade');
+    await w.calm();
+    bothShow(w, 'x', undefined);
+    await settled(w);
+  }
+});
+
+test('37 many edits on top of a version that is lost for good', async (open) => {
+  const { w, h, f } = await apart(open);
+  await put(w, h, 'x'); // phone1 never sees it
+  await put(w, f, 'x');
+  await w.replaceFacade();
+  at(w, 1, 'home');
+  await w.setLink(true);
+  await w.calm();
+  let last = '';
+  for (let i = 0; i < 130; i++) last = await put(w, f, 'x');
+  await w.calm();
+  bothShow(w, 'x', last);
+  check(conflicts(w, 'home', 'x').length === 0, 'conflicts stay', w);
+  const id = idOf(w);
+  for (const node of [w.home, w.facade]) {
+    const lists = node.revisions(id, 'x').map((r) => r.replaces.length);
+    check(Math.max(...lists) <= 100, 'a list has more than 100 marks', w);
+  }
+  await w.jump(181);
+  await w.cleanUp('home');
+  await w.cleanUp('facade');
+  for (const node of [w.home, w.facade]) {
+    const left = node.revisions(id, 'x').length;
+    check(left === 1, `${node.role} keeps ${left} versions`, w);
+  }
+  bothShow(w, 'x', last);
+  await settled(w);
+});
+
+test('38 a phone away for more than 180 days', async (open) => {
+  for (const role of ['home', 'facade'] as Role[]) {
+    const { w, h, f } = await apart(open);
+    await w.setLink(true);
+    await w.calm();
+    const away = at(w, 2, role);
+    await w.sync(away, P);
+    await w.calm();
+    check(away.paths.get(P)!.items.has('x'), 'x never arrived', w);
+    await erase(w, role === 'home' ? h : f, 'x');
+    await w.calm();
+    await w.jump(181);
+    await w.cleanUp('home');
+    await w.cleanUp('facade');
+    await w.calm();
+    await w.sync(away, P);
+    await w.calm();
+    check(!away.paths.get(P)!.items.has('x'), 'the phone keeps x', w);
+    await settled(w);
+  }
+});
+
+test('39 more than 100 edits, some of them not yet shared', async (open) => {
+  for (const ends of ['edited', 'deleted']) {
+    for (const messages of [0, 6, 20, 60]) {
+      const { w, f } = await apart(open);
+      let last: string | undefined;
+      for (let i = 0; i < 150; i++) last = await put(w, f, 'x');
+      await w.setLink(true);
+      for (let i = 0; i < messages; i++) await w.deliver();
+      await w.setLink(false);
+      await w.cleanUp('facade', true);
+      for (let i = 0; i < 10; i++) last = await put(w, f, 'x');
+      if (ends === 'deleted') {
+        await erase(w, f, 'x');
+        last = undefined;
+      }
+      await w.cleanUp('facade', true);
+      await w.setLink(true);
+      await w.calm();
+      const what = `${ends}, ${messages} messages`;
+      const show = () => {
+        for (const role of ['home', 'facade'] as Role[]) {
+          const r = shown(w, role, 'x')?.rev;
+          check(r === last, `${what}: ${role} shows ${r}, not ${last}`, w);
+          const n = conflicts(w, role, 'x').length;
+          check(n === 0, `${what}: ${n} conflicts at ${role}`, w);
+        }
+      };
+      show();
+      for (const days of [100, 100]) {
+        await w.jump(days);
+        await w.cleanUp('home');
+        await w.cleanUp('facade');
+        await w.calm();
+        show();
+      }
+      await settled(w);
+    }
+  }
+});
+
+/** Delivers until the link is in this phase. */
+async function until(w: World, phase: string): Promise<void> {
+  for (let i = 0; i < 80 && w.phase !== phase; i++) await w.deliver();
+  check(w.phase === phase, `never in ${phase}`, w);
+}
+
+test('40 the exchange stops after part of merge, then a restore', async (open) => {
+  for (const fresh of [false, true]) {
+    for (let steps = 0; steps < 10; steps++) {
+      const { w, h } = await apart(open);
+      await w.setLink(true);
+      await w.calm();
+      w.backup();
+      const last = await put(w, h, 'x');
+      await w.calm();
+      await w.setLink(false);
+      if (fresh) {
+        await w.replaceFacade();
+        w.backup();
+      } else await w.restore();
+      await w.setLink(true);
+      await until(w, 'all');
+      await w.removeDevice(w.phones[2]);
+      await w.switchAccess(w.phones[1], 'p1');
+      await put(w, h, 'y');
+      await until(w, 'merge');
+      for (let i = 0; i < steps; i++) await w.deliver();
+      await w.setLink(false);
+      const told = w.facade.picture.removedDevices.has(w.phones[2].device);
+      await w.restore(fresh ? 1 : 0);
+      await w.setLink(true);
+      await w.calm();
+      const what = `${fresh ? 'new Facade' : 'restore'}, ${steps} messages`;
+      if (told) {
+        check(
+          !w.home.picture.devices.has(w.phones[2].device),
+          `${what}: d2 is back`,
+          w,
+        );
+        const p1 = w.home.accessOf(w.phones[1].device).has('p1');
+        check(!p1, `${what}: d1 has p1 again`, w);
+      }
+      bothShow(w, 'x', last);
+      await settled(w);
+    }
+  }
+});
+
+test('41 the exchange stops while pages are put aside', async (open) => {
+  for (const then of ['nothing', 'crash', 'unpair', 'replace', 'restore']) {
+    const { w, h, f, x } = await apart(open);
+    await w.setLink(true);
+    await w.calm();
+    w.backup();
+    const last = await put(w, h, 'x');
+    await w.addCollection('p2');
+    await w.after();
+    await w.calm();
+    await w.setLink(false);
+    await w.sync(f, P);
+    await put(w, f, 'x');
+    await w.restore();
+    await w.setLink(true);
+    await until(w, 'all');
+    await w.deliver();
+    await w.deliver();
+    check(w.phase === 'all', 'all pages came at once', w);
+    const same = shown(w, 'home', 'x')?.rev === x;
+    check(same && !w.home.picture.paths.has('p2'), 'a page is visible', w);
+    await w.setLink(false);
+    if (then === 'crash') await w.crash('home');
+    if (then === 'restore') await w.restore();
+    if (then === 'unpair') await w.unpair();
+    if (then === 'replace') await w.replaceFacade();
+    check(shown(w, 'home', 'x')?.rev === x, 'Home has changed', w);
+    await w.setLink(true);
+    await w.calm();
+    if (then === 'nothing' || then === 'crash' || then === 'restore') {
+      check(shown(w, 'home', 'x')?.rev !== last, 'the edit is missing', w);
+      check(w.home.picture.paths.has('p2'), 'p2 is missing', w);
+    }
+    await settled(w);
+  }
+});
+
+test('42 an unverified edit in a full exchange', async (open) => {
+  const { w, h, f } = await apart(open);
+  const id = idOf(w);
+  const props = w.home.view(id).props!.rev;
+  await w.setLink(true);
+  await w.calm();
+  w.backup();
+  const last = await put(w, h, 'x');
+  await w.calm();
+  await w.setLink(false);
+  await w.sync(f, P);
+  tick(w);
+  w.edit(f, P, 'x');
+  await w.sync(f, P, { read: false, invalid: true });
+  await w.setProps(f, P, true);
+  await w.restore();
+  await w.setLink(true);
+  await w.calm();
+  check(w.network.fullExchanges > 1, 'the rollback was not noticed', w);
+  bothShow(w, 'x', last);
+  check(w.facade.view(id).props?.rev === props, 'the calendar is gone', w);
+  await settled(w);
+});
+
+test('42b an unverified edit between confirmation and rejection', async (open) => {
+  const { w, f } = await apart(open);
+  const good = await put(w, f, 'x');
+  await w.sync(f, P);
+  tick(w);
+  w.edit(f, P, 'x');
+  await w.sync(f, P, { read: false, invalid: true });
+  const bad = w.facade.head;
+  await w.setLink(true);
+  for (let i = 0; i < 60 && w.facade.cuts.confirmed !== bad; i++) {
+    w.network.queue = w.network.queue.filter((e) => e.name !== 'push');
+    await w.deliver();
+  }
+  check(w.facade.cuts.confirmed === bad, 'never confirmed', w);
+  await w.cleanUp('facade', true);
+  await w.setLink(false);
+  await w.jump(181);
+  await w.cleanUp('facade');
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', good);
+  await settled(w);
+});
+
+test('43 saved at Home, Home restored, refreshed at the Facade', async (open) => {
+  const { w, f } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  await w.sync(f, P);
+  await w.calm();
+  await w.setLink(false);
+  w.backup();
+  at(w, 1, 'home');
+  await put(w, f, 'b');
+  await w.restore();
+  at(w, 1, 'facade');
+  await w.setLink(true);
+  await w.calm();
+  await w.sync(f, P);
+  await w.calm();
+  check(!f.paths.get(P)!.items.has('b'), 'the phone keeps b', w);
+  await settled(w);
+});
+
+test('44 both nodes restart in turn many times', async (open) => {
+  const { w } = await apart(open);
+  await w.setLink(true);
+  await syncAll(w);
+  const lists = () => Math.max(...w.phones.map((p) => p.fullLists));
+  const before = lists();
+  const restarts = 40;
+  for (let i = 0; i < restarts; i++) {
+    await w.crash(i % 2 ? 'home' : 'facade');
+    await w.after();
+    await syncAll(w);
+    await syncAll(w);
+  }
+  const after = lists();
+  check(after - before <= 2 * restarts, `${after - before} full lists`, w);
+  for (let i = 0; i < 20; i++) {
+    await w.setLink(false);
+    await w.setLink(true);
+    await syncAll(w);
+  }
+  check(lists() === after, 'full lists without a restart', w);
+  await settled(w);
+});
+
+test('45 merge stops after each page, then Home is restored', async (open) => {
+  for (const again of [0, 1]) {
+    for (let pages = 0; pages < 6; pages++) {
+      const { w, h, f } = await apart(open);
+      await w.setLink(true);
+      await w.calm();
+      w.backup(); // 0: has `x`
+      const last = await put(w, h, 'x');
+      await erase(w, h, 'x');
+      await w.calm();
+      w.backup(); // 1: has the deletion too
+      for (const name of ['a', 'b', 'c', 'd']) await put(w, h, name);
+      await w.calm();
+      await syncAll(w);
+      await w.jump(181);
+      await w.cleanUp('facade');
+      await w.calm();
+      await w.setLink(false);
+      await w.restore(1);
+      await w.setLink(true);
+      await until(w, 'merge');
+      for (let i = 0; i < 2 * pages && w.phase === 'merge'; i++) {
+        await w.deliver();
+        await w.sync(f, P);
+        check(!f.paths.get(P)!.items.has('x'), `x after ${i} messages`, w);
+      }
+      await w.setLink(false);
+      await w.sync(f, P);
+      await w.restore(again);
+      at(w, 1, 'home');
+      await w.sync(f, P);
+      await w.setLink(true);
+      await w.calm();
+      if (again === 1) bothShow(w, 'x', undefined);
+      check(shown(w, 'home', 'x')?.rev !== last, 'an older x is back', w);
+      await settled(w);
+    }
+  }
+});
+
+test('46 the answer to resume is lost', async (open) => {
+  for (const then of ['nothing', 'crash', 'facade', 'middle', 'old']) {
+    for (const edits of [false, true]) {
+      const { w, h, f } = await apart(open);
+      await w.setLink(true);
+      await w.calm();
+      w.backup(); // 0: before the lost edit
+      const last = await put(w, h, 'x');
+      await w.calm();
+      await w.setLink(false);
+      const theirs = await put(w, f, 'y');
+      await w.restore(0);
+      await w.setLink(true);
+      await until(w, 'resume');
+      w.backup(); // 1: after `merged`, before the answer
+      await w.deliver();
+      const { processed } = w.facade.cuts;
+      check(w.home.contains(processed), 'resume was not applied', w);
+      w.network.queue = []; // the answer is lost
+      await w.setLink(false);
+      const n = w.network.fullExchanges;
+      if (edits) {
+        await put(w, f, 'z');
+        await put(w, h, 'v');
+      }
+      if (then === 'crash') await w.crash('home');
+      if (then === 'facade') await w.crash('facade');
+      if (then === 'middle') await w.restore(1);
+      if (then === 'old') await w.restore(0);
+      await w.setLink(true);
+      await w.calm();
+      const more = w.network.fullExchanges - n;
+      check(more === (then === 'old' ? 1 : 0), `${then}: ${more} more`, w);
+      bothShow(w, 'x', last);
+      bothShow(w, 'y', theirs);
+      await w.setLink(false);
+      await w.setLink(true);
+      await w.calm();
+      check(w.network.fullExchanges === n + more, 'one more each time', w);
+      await settled(w);
+    }
+  }
+});
