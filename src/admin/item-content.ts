@@ -1,11 +1,15 @@
 // What people need to tell two versions of an event, a task or a contact apart. Pure functions.
-import { ContentError } from '#altay/content/limits.ts';
+import { Budget, ContentError, Undecided } from '#altay/content/limits.ts';
 import {
   type Component,
   parseTree,
   type Property,
 } from '#altay/content/lines.ts';
-import { isBookkeeping, isSameContent } from '#altay/content/same.ts';
+import {
+  isBookkeeping,
+  isSameContent,
+  paramEssences,
+} from '#altay/content/same.ts';
 import {
   paramOf,
   propertiesOf,
@@ -19,6 +23,8 @@ import {
   type Written,
 } from '#altay/content/values.ts';
 import { DAY, HOUR, MINUTE } from '#altay/content/dates.ts';
+import { Zones } from '#altay/content/timing.ts';
+import { addDuration, UTC, type Zone } from '#altay/content/zone.ts';
 import { ruleText } from './repeat-text.ts';
 import type { DetailName, ItemContent, LocalTime } from './types.ts';
 
@@ -80,7 +86,7 @@ function calendarContent(main: Component, root: Component): ItemContent {
   const start = writtenOf(propertyOf(main, 'dtstart'));
   const due = main.name === 'vtodo' ? 'due' : 'dtend';
   const end = writtenOf(propertyOf(main, due)) ??
-    afterDuration(start, propertyOf(main, 'duration'));
+    afterDuration(start, propertyOf(main, 'duration'), root);
   const isEvent = main.name === 'vevent';
   return {
     title: valueOf(main, 'summary'),
@@ -103,13 +109,7 @@ function calendarContent(main: Component, root: Component): ItemContent {
 }
 
 function contactContent(card: Component): ItemContent {
-  const parts = (name: string) =>
-    propertiesOf(card, name).map((property) =>
-      // The parts are separated by semicolons that have no backslash before them.
-      property.value.split(/(?<!\\);/)
-        .map((value) => textOf({ ...property, value }).trim())
-        .filter((part) => part !== '').join(', ')
-    );
+  const parts = (name: string) => propertiesOf(card, name).map(partsText);
   const [organization] = parts('org');
   const title = valueOf(card, 'fn') ?? parts('n').find(Boolean) ??
     organization ?? valueOf(card, 'email');
@@ -126,6 +126,13 @@ function contactContent(card: Component): ItemContent {
       ...texts(card, 'notes', 'note'),
     ],
   };
+}
+
+/** The parts are separated by semicolons. A backslash belongs to the character after it. */
+function partsText(property: Property): string {
+  return (property.value.match(/(?:\\.|[^;\\]|\\$)+/g) ?? [])
+    .map((value) => textOf({ ...property, value }).trim())
+    .filter((part) => part !== '').join(', ');
 }
 
 function details(name: DetailName, values: (string | null)[]): Detail[] {
@@ -150,14 +157,29 @@ function writtenOf(property: Property | null): Local | null {
   });
 }
 
-/** By the clock on the wall. */
+/** Days follow the clock on the wall, and hours are real ones, also when the clock changes in between. */
 function afterDuration(
   start: Local | null,
   property: Property | null,
+  root: Component,
 ): Local | null {
   const length = property && readDuration(property.value.trim());
   if (start === null || !length) return null;
-  return { ...start, wall: start.wall + length.days * DAY + length.time };
+  const zone = zoneOf(start, root);
+  const end = addDuration(zone.toUtc(start.wall), length, zone);
+  return { ...start, wall: zone.toWall(end) };
+}
+
+/** Without one, or with one that nobody knows, every day has 24 hours. */
+function zoneOf({ zone, isUtc }: Local, root: Component): Zone {
+  if (zone === null || isUtc) return UTC;
+  try {
+    const budget = new Budget();
+    return new Zones(root, UTC, budget).find(zone);
+  } catch (error) {
+    if (error instanceof ContentError || error instanceof Undecided) return UTC;
+    throw error;
+  }
 }
 
 /** The end of whole days is the day after the last one, and a single day needs no end. */
@@ -186,14 +208,15 @@ function momentText(written: Local | null): string | null {
 
 // Details in words
 
+function datesText(property: Property): string[] {
+  return property.value.split(',')
+    .map((value) => momentText(writtenOf({ ...property, value })) ?? '');
+}
+
 function changedDates(main: Component, root: Component): string[] {
   const dates = (name: string, word: string) =>
-    propertiesOf(main, name).flatMap((property) =>
-      property.value.split(',').map((value) => {
-        const text = momentText(writtenOf({ ...property, value }));
-        return text === null ? '' : `${text}: ${word}`;
-      })
-    );
+    propertiesOf(main, name).flatMap(datesText)
+      .map((text) => text && `${text}: ${word}`);
   const changed = itemsOf(root).filter((item) => item !== main).map((item) => {
     const original = momentText(writtenOf(propertyOf(item, 'recurrence-id')));
     const now = momentText(writtenOf(propertyOf(item, 'dtstart')));
@@ -255,43 +278,125 @@ function statusText(property: Property): string {
 
 // Everything else
 
-/** What `contentOf` shows. */
-const SHOWN = new Set([
-  'summary dtstart dtend due duration location description rrule exdate rdate attendee status url',
-  'fn n org email tel adr bday note',
-].flatMap((names) => names.split(' ')));
+type Words = (property: Property) => string | null;
 
-/** Do two of them differ in something that `contentOf` does not show? */
+const moment: Words = (property) => momentText(writtenOf(property));
+const dates: Words = (property) => datesText(property).join(', ');
+
+/** Of these only the first one is shown. */
+const SHOWN_ONCE: Record<string, Words> = {
+  summary: filled,
+  location: filled,
+  fn: filled,
+  dtstart: moment,
+  dtend: moment,
+  due: moment,
+  duration: filled,
+};
+
+/** Of these all are shown. */
+const SHOWN: Record<string, Words> = {
+  description: filled,
+  rrule: ruleText,
+  exdate: dates,
+  rdate: dates,
+  attendee: guest,
+  status: statusText,
+  url: filled,
+  email: filled,
+  tel: filled,
+  bday: filled,
+  note: filled,
+  org: partsText,
+  adr: partsText,
+};
+
+/** What people see of a property, or `null` when they see nothing of it. */
+function wordsOf(owner: Component, property: Property): string | null {
+  const { name } = property;
+  const isFirst = propertyOf(owner, name) === property;
+  const words = SHOWN[name] ?? (isFirst ? SHOWN_ONCE[name] : undefined);
+  return words?.(property) || null;
+}
+
+/**
+ * Do two of them differ in something that `contentOf` does not show? That is a part that is not shown at all, or one that
+ * reads the same in both and is written in another way, such as the same number as a home and as a work phone.
+ */
 export function hasOtherDifferences(bodies: readonly string[]): boolean {
-  if (new Set(bodies.map(restOf)).size > 1) return true;
-  // Two that look the same here can differ in how it is written, such as the kind of a phone number.
+  const all = bodies.map(hiddenIn);
+  const words = new Set(all.flatMap((one) => [...one.keys()]));
+  // Words that only one of them has are a difference that people see.
+  const isHidden = [...words].some((key) =>
+    new Set(all.flatMap((one) => one.get(key) ?? [])).size > 1
+  );
+  if (isHidden) return true;
   const alike = Map.groupBy(bodies, (body) => JSON.stringify(contentOf(body)));
   return [...alike.values()].some(([first, ...others]) =>
     others.some((other) => !isSameContent(first, other))
   );
 }
 
-function restOf(body: string): string {
-  return readable(() => {
+/** By what people see: how that is written. Under the empty text is everything of which they see nothing. */
+function hiddenIn(body: string): Map<string, string> {
+  const found = new Map<string, string[]>([['', []]]);
+  const add = (words: string | null, name: string, text: string) => {
+    const key = words === null ? '' : `${name} ${words}`;
+    found.set(key, [...found.get(key) ?? [], text]);
+  };
+  const isReadable = readable(() => {
     const root = parseTree(body);
     const main = root.name === 'vcard' ? root : mainOf(root);
-    const lines: string[] = [];
-    const add = (component: Component, path: string) => {
-      const at = `${path}/${component.name}`;
-      for (const property of component.properties) {
-        if (isBookkeeping(component.name, property)) continue;
-        const { name, value, params } = property;
-        if (component === main && SHOWN.has(name)) continue;
-        lines.push(JSON.stringify([at, name, [...params].sort(), value]));
+    for (const { path, component } of partsOf(root, main)) {
+      const isMain = component === main;
+      for (const line of linesOf(component, path)) {
+        const words = isMain ? wordsOf(component, line.property) : null;
+        add(words, line.property.name, line.text);
       }
-      for (const inner of component.components) {
-        // Apps describe the same time zone in different ways, and a reminder is shown.
-        const isKnown = inner.name === 'vtimezone' ||
-          (component === main && inner.name === 'valarm');
-        if (!isKnown) add(inner, at);
-      }
-    };
-    add(root, '');
-    return lines.sort().join('\n');
-  }) ?? body;
+    }
+    for (const alarm of main?.components ?? []) {
+      if (alarm.name !== 'valarm') continue;
+      const lines = partsOf(alarm).flatMap(({ path, component }) =>
+        linesOf(component, path)
+      );
+      const text = lines.map(({ text }) => text).sort().join('\n');
+      add(reminder(alarm), alarm.name, text);
+    }
+    return true;
+  });
+  if (!isReadable) add(null, '', body);
+  return new Map(
+    [...found].map(([key, texts]) => [key, texts.sort().join('\n')]),
+  );
+}
+
+type Part = { path: string; component: Component };
+
+/**
+ * With everything inside, except time zones, which apps describe in different ways, and the reminders of `main`, which
+ * are shown.
+ */
+function partsOf(
+  component: Component,
+  main: Component | null = null,
+  path = '',
+): Part[] {
+  const at = `${path}/${component.name}`;
+  const inner = component.components.filter(({ name }) =>
+    name !== 'vtimezone' && !(name === 'valarm' && component === main)
+  );
+  return [
+    { path: at, component },
+    ...inner.flatMap((one) => partsOf(one, main, at)),
+  ];
+}
+
+function linesOf(component: Component, path: string) {
+  return component.properties
+    .filter((property) => !isBookkeeping(component.name, property))
+    .map((property) => {
+      const { name, value, params } = property;
+      const text = JSON.stringify([path, name, paramEssences(params), value]);
+      return { property, text };
+    });
 }
