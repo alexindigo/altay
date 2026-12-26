@@ -236,11 +236,12 @@ export function Password(props: { member: boolean }) {
           submit={text.change}
           busy='Changing...'
           cancel={address(props.member ? 'myDevices' : 'settings')}
+          clears
           onSubmit={async (value, form) => {
             const repeat = form.querySelector<HTMLInputElement>(
               '[name=confirm]',
             );
-            const worked = await task.run(async () => {
+            await task.run(async () => {
               if (value('next') !== repeat?.value) {
                 throw mistake('next', text.different);
               }
@@ -249,7 +250,6 @@ export function Password(props: { member: boolean }) {
               });
               return text.changed;
             });
-            if (worked) form.reset();
           }}
         >
           <Field

@@ -75,25 +75,38 @@ export function lengthOf(content: ItemContent): string | null {
   return length === 0 ? null : duration(length);
 }
 
-function dayAndTime(at: LocalTime, formats: Formats): string {
-  const day = formats.eventDay(at.date);
+function dayAndTime(
+  at: LocalTime,
+  formats: Formats,
+  withYear: boolean,
+): string {
+  const day = formats.eventDay(at.date, withYear);
   const time = formats.eventTime(at);
   return time === null ? day : `${day}, ${time}`;
 }
 
 const keyTime = (content: ItemContent) => content.start ?? content.end;
 
+/** The short form of a date has no year, which is not enough when they differ. */
+function yearsDiffer(versions: Version[]): boolean {
+  const years = versions.flatMap(({ content }) =>
+    [content?.start, content?.end].flatMap((at) => at?.date.slice(0, 4) ?? [])
+  );
+  return new Set(years).size > 1;
+}
+
 /** The large words of each version: the time, with the day only where the days differ, or the title. */
 export function headlines(versions: Version[], formats: Formats): string[] {
   const times = versions.map(({ content }) => content && keyTime(content));
   const oneDay = new Set(times.flatMap((at) => at ? [at.date] : [])).size === 1;
+  const withYear = yearsDiffer(versions);
   return versions.map(({ content }, index) => {
     if (!content) return 'Deleted';
     const at = times[index];
     if (!at) return content.title?.trim() || 'No title';
     const time = formats.eventTime(at);
-    if (time === null) return formats.eventDay(at.date);
-    return oneDay ? time : dayAndTime(at, formats);
+    if (time === null) return formats.eventDay(at.date, withYear);
+    return oneDay ? time : dayAndTime(at, formats, withYear);
   });
 }
 
@@ -106,14 +119,17 @@ export function summary(content: ItemContent | null): string {
 function factsOf(
   content: ItemContent,
   formats: Formats,
-  withEnd: boolean,
+  { withEnd, withYear }: { withEnd: boolean; withYear: boolean },
 ): Fact[] {
   const zone = keyTime(content)?.zone;
   const facts: Fact[] = [{ label: 'Title', value: content.title ?? 'None' }];
   if (content.end && withEnd) {
     facts.push({
       label: content.start ? 'Ends' : 'Due',
-      value: dayAndTime(content.end, formats),
+      value: dayAndTime(content.end, formats, withYear) +
+        (content.end.zone && content.end.zone !== zone
+          ? ` (${content.end.zone})`
+          : ''),
     });
   }
   if (zone) facts.push({ label: 'Time zone', value: zone });
@@ -134,8 +150,9 @@ export function differences(versions: Version[], formats: Formats): Fact[][] {
   const withEnd = versions.some(({ content }) =>
     content !== null && lengthOf(content) === null
   );
+  const withYear = yearsDiffer(versions);
   const all = versions.map(({ content }) =>
-    content ? factsOf(content, formats, withEnd) : null
+    content ? factsOf(content, formats, { withEnd, withYear }) : null
   );
   const known = all.filter((facts) => facts !== null);
   const labels = [...new Set(known.flat().map(({ label }) => label))];

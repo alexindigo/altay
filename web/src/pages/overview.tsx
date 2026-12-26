@@ -93,6 +93,8 @@ type Words = { title: string; text: string; to: string; link: string };
 export function attentionWords(
   attention: Attention,
   formats: Application['formats'],
+  /** Without a public server. */
+  local: boolean,
 ): Words {
   switch (attention.kind) {
     case 'conflict': {
@@ -136,7 +138,7 @@ export function attentionWords(
     case 'certificate':
       return {
         title: text.certificate,
-        text: failedWords(attention.certificate, formats.date),
+        text: failedWords(attention.certificate, formats.date, local),
         to: address('server'),
         link: text.server,
       };
@@ -257,7 +259,11 @@ function Needs(props: { overview: Overview }) {
     >
       <For each={props.overview.attention}>
         {(attention) => {
-          const words = attentionWords(attention, formats);
+          const words = attentionWords(
+            attention,
+            formats,
+            props.overview.link.state === 'none',
+          );
           return (
             <Notice
               // Nothing has to be done about an edit that was not applied.

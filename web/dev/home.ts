@@ -32,7 +32,8 @@ import {
   type StoredItem,
 } from './household.ts';
 
-const DAY = 24 * 60 * 60_000;
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 
 export const SETUP_CODE = 'ALTAY-SETUP-CODE';
 export const PASSWORD = 'example';
@@ -61,14 +62,16 @@ type Handlers = {
 const labels = {
   iphone: 'iPhone',
   mac: 'Mac',
-  davx5: 'phone',
+  davx5: 'Android phone',
   thunderbird: 'computer',
 };
 
-export function createHome(home: Household) {
+/** `now` is for what ends by itself. What the pages show has a fixed time, so that pictures stay the same. */
+export function createHome(home: Household, now: () => number = () => NOW) {
   let count = 0;
   const newId = (what: string) => `${what}-${++count}`;
-  const profiles = new Set<string>();
+  /** Until when each can be fetched. */
+  const profiles = new Map<string, number>();
 
   function find<T extends { id: string }>(list: T[], id: string): T {
     const found = list.find((one) => one.id === id);
@@ -179,7 +182,7 @@ export function createHome(home: Household) {
 
   function historyPage(cursor: string | null) {
     const from = Number(cursor ?? 0);
-    const next = from + 20;
+    const next = from + 25;
     return {
       items: home.items.slice(from, next).map((item) => itemRef(item, home)),
       next: next < home.items.length ? String(next) : null,
@@ -255,7 +258,7 @@ export function createHome(home: Household) {
         ...difference,
         now: rows(difference.person.id)
           .find(({ id }) => id === difference.collection.id)?.access ??
-          difference.now,
+          null,
       })),
     };
   }
@@ -270,16 +273,35 @@ export function createHome(home: Household) {
   }
 
   function checkPause(): void {
+    if (home.pausedUntil !== null && home.pausedUntil <= now()) {
+      home.pausedUntil = null;
+      home.failures = 0;
+    }
     if (home.pausedUntil !== null) {
       throw new Refused('paused', 'There were too many tries. Wait a little.', {
         retryAt: home.pausedUntil,
       });
     }
   }
+  /** The next try after ten wrong ones has to wait. */
   function failed(refusal: Refused): never {
-    if (++home.failures >= 10) home.pausedUntil = NOW + 5 * 60_000;
-    checkPause();
+    if (++home.failures >= 10) home.pausedUntil = now() + 15 * MINUTE;
     throw refusal;
+  }
+
+  function checkSetup(code: string): void {
+    if (home.setupDone) {
+      throw new Refused('setup_done', 'Altay is set up already. Sign in.');
+    }
+    checkPause();
+    if (code === SETUP_CODE) return;
+    failed(
+      new Refused(
+        'bad_code',
+        'This is not the setup code from the log of Altay.',
+        { field: 'code' },
+      ),
+    );
   }
 
   const me = () => home.session ?? '';
@@ -297,7 +319,7 @@ export function createHome(home: Household) {
     if (home.people.some((one) => one.username === username)) {
       throw new Refused(
         'username_taken',
-        'Someone else has this username. Choose another one.',
+        'Someone has this username already.',
         { field: 'username' },
       );
     }
@@ -343,7 +365,7 @@ export function createHome(home: Household) {
         return failed(
           new Refused(
             'bad_login',
-            'The username or the password is wrong. Check both and try again.',
+            'The username or the password is wrong.',
           ),
         );
       }
@@ -355,19 +377,12 @@ export function createHome(home: Household) {
       return null;
     },
     'POST /setup/code': ({ code }) => {
-      checkPause();
-      if (code !== SETUP_CODE) {
-        failed(
-          new Refused(
-            'bad_code',
-            'This is not the code from the log. Copy it again.',
-            { field: 'code' },
-          ),
-        );
-      }
+      checkSetup(code);
       return null;
     },
-    'POST /setup': ({ person, calendar }) => {
+    'POST /setup': ({ code, person, calendar }) => {
+      checkSetup(code);
+      need(calendar.name, 'name');
       const admin = addPerson(person, 'admin');
       addCollection({ ...calendar, owner: admin.id, contents: 'events' });
       addCollection({
@@ -394,12 +409,13 @@ export function createHome(home: Household) {
       const one = find(home.people, me());
       if (one.password !== current) {
         failed(
-          new Refused('bad_password', 'This is not your present password.', {
+          new Refused('bad_password', 'The current password is wrong.', {
             field: 'current',
           }),
         );
       }
-      one.password = need(next, 'next');
+      need(next, 'next');
+      one.password = next;
       home.browsers = home.browsers.filter(({ current }) => current);
       return null;
     },
@@ -447,7 +463,10 @@ export function createHome(home: Household) {
     'PATCH /people/:person': ({ name, password }, id) => {
       const one = find(home.people, id);
       if (name !== undefined) one.name = need(name, 'name');
-      if (password !== undefined) one.password = need(password, 'password');
+      if (password !== undefined) {
+        need(password, 'password');
+        one.password = password;
+      }
       return personView(one);
     },
     'DELETE /people/:person': ({ handOver }, id) => {
@@ -487,7 +506,7 @@ export function createHome(home: Household) {
       const ticket = kind === 'iphone' || kind === 'mac'
         ? newId('ticket')
         : null;
-      if (ticket) profiles.add(ticket);
+      if (ticket) profiles.set(ticket, now() + 15 * MINUTE);
       return {
         device: device(added),
         password: 'F7KR 3HWM WJ2V RY6Q LG5B T2PC N7XS D4MA',
@@ -504,7 +523,8 @@ export function createHome(home: Household) {
     'DELETE /devices/:device': (_, id) => {
       const one = find(home.devices, id);
       home.devices = home.devices.filter((other) => other !== one);
-      if (home.link.state === 'down') {
+      // Until the public server confirms it, also when that only takes a moment.
+      if (home.link.state !== 'none') {
         home.removals.push({
           device: id,
           name: one.name,
@@ -615,10 +635,10 @@ export function createHome(home: Household) {
         taken: ['server_taken', 'This server is already paired.'],
         unreachable: [
           'server_unreachable',
-          'The public server did not answer. Check that it runs and that its link port is open.',
+          'The public server does not answer.',
         ],
       };
-      if (refusals[code]) throw new Refused(...refusals[code]);
+      if (Object.hasOwn(refusals, code)) throw new Refused(...refusals[code]);
       if (code.length < 20) {
         throw new Refused(
           'bad_pairing_code',
@@ -730,11 +750,12 @@ export function createHome(home: Household) {
       }
       throw new Refused('not_found', 'There is no such route.');
     },
-    /** Once. */
+    /** Again for a few minutes after the first time, because a browser may ask twice. */
     profile(ticket: string): string | null {
-      return profiles.delete(ticket)
-        ? '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n'
-        : null;
+      const until = profiles.get(ticket) ?? 0;
+      if (until <= now()) return null;
+      profiles.set(ticket, Math.min(until, now() + 5 * MINUTE));
+      return '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n';
     },
   };
 }

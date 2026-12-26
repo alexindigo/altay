@@ -3,7 +3,7 @@ import type { ItemView } from '../../../src/admin/types.ts';
 import type { Fact } from '../client/versions.ts';
 import { itemTitle } from '../client/versions.ts';
 import { Icon } from './Icon.tsx';
-import { Button } from './Link.tsx';
+import { Actions, Button } from './Link.tsx';
 import { Panel } from './Panel.tsx';
 import { Dot } from './Row.tsx';
 
@@ -37,6 +37,8 @@ export function VersionChoice(props: {
   version: VersionWords;
   busy: boolean;
   onChoose(id: string): void;
+  /** For an edit that was not applied. */
+  onDelete?(id: string): void;
 }) {
   return (
     <article class={{ current: props.version.shown }}>
@@ -60,19 +62,33 @@ export function VersionChoice(props: {
         </For>
       </div>
       <small>{props.version.recorded}</small>
-      <Show when={props.version.action}>
-        {(action) => (
-          <Button
-            style={props.version.shown ? 'primary' : 'secondary'}
-            busy={props.busy}
-            label={props.version.label &&
-              `${action()} ${props.version.headline}`}
-            onPress={() => props.onChoose(props.version.id)}
-          >
-            {action()}
-          </Button>
-        )}
-      </Show>
+      <Actions>
+        <Show when={props.version.action}>
+          {(action) => (
+            <Button
+              style={props.version.shown ? 'primary' : 'secondary'}
+              busy={props.busy}
+              label={props.version.label &&
+                `${action()} ${props.version.headline}`}
+              onPress={() => props.onChoose(props.version.id)}
+            >
+              {action()}
+            </Button>
+          )}
+        </Show>
+        <Show when={props.onDelete}>
+          {(remove) => (
+            <Button
+              style='plain'
+              label={`Delete edit at ${props.version.headline}`}
+              busy={props.busy}
+              onPress={() => remove()(props.version.id)}
+            >
+              Delete
+            </Button>
+          )}
+        </Show>
+      </Actions>
     </article>
   );
 }

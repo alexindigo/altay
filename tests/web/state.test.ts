@@ -82,6 +82,8 @@ Deno.test('a task runs once at a time and keeps what came of it', async () => {
   const answer = Promise.withResolvers<string>();
   const first = task.run(() => answer.promise);
   assertEquals(task.store.get().busy, true);
+  task.clear();
+  assertEquals(task.store.get().busy, true);
   assertEquals(await task.run(() => Promise.resolve('second')), false);
   answer.resolve('Saved');
   assertEquals(await first, true);
@@ -149,6 +151,15 @@ Deno.test('the setup goes step by step and forgets its secrets', () => {
   setup.clear();
   assertEquals(setup.person(), null);
   assertEquals(setup.reachable('calendar'), 'code');
+});
+
+Deno.test('a refusal at the end is told once, at its step', () => {
+  const setup = createSetup();
+  setup.setProblem(problem('username_taken', 'username'));
+  const taken = setup.takeProblem();
+  assertEquals(taken?.field, 'username');
+  assertEquals(createTask(taken).store.get().problem, taken);
+  assertEquals(setup.takeProblem(), null);
 });
 
 Deno.test('a mistake leads to its step', () => {

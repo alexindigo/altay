@@ -110,3 +110,23 @@ Deno.test('problems of any kind', () => {
   assertEquals(problemOf(new Error('internal words')).code, 'unknown');
   assertEquals(mistake('next', 'Differs').problem.field, 'next');
 });
+
+Deno.test('a late answer to an earlier session does not end the new one', async () => {
+  const late = Promise.withResolvers<Response>();
+  let ended = 0;
+  const api = createApi({
+    fetch: (url) =>
+      url.endsWith('/session')
+        ? Promise.resolve(Response.json({ state: 'signed-in' }))
+        : late.promise,
+    now: () => 0,
+    signedOut: () => ended++,
+  });
+  const old = api.call('GET /people');
+  await api.call('POST /session', { body: { username: 'a', password: 'b' } });
+  late.resolve(
+    Response.json({ error: 'signed_out', message: 'x' }, { status: 401 }),
+  );
+  await assertRejects(() => old, ApiError);
+  assertEquals(ended, 0);
+});
