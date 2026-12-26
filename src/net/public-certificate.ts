@@ -127,7 +127,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 export type PublicCertificateOptions = {
   store: CertificateStore;
   challenges: Challenges;
-  /** Told about every new certificate, for the public server. */
+  /** Told about every new certificate, and once about the one from before a restart. */
   onChange(credential: Credential): void;
   /** Told about failures that are not the authority's. */
   report?: (error: unknown) => void;
@@ -146,6 +146,9 @@ export class PublicCertificate {
   /** Aborted when `wanted` changes: an attempt for the old one is of no use. */
   #changed = new AbortController();
   #loop: Promise<void> | null = null;
+  #step: Promise<number | null> | null = null;
+  /** The chain that `onChange` has taken. */
+  #handedOver: string | null = null;
 
   constructor(options: PublicCertificateOptions) {
     this.#options = options;
@@ -183,9 +186,25 @@ export class PublicCertificate {
     return served && { cert: served.chain, key: served.key };
   }
 
-  /** Asks the authority if it is time, and returns when to call again. */
-  async step(): Promise<number | null> {
+  /**
+   * Asks the authority if it is time, and returns when to call again. A call during another one shares
+   * its result: two attempts at once would mix up their accounts and orders.
+   */
+  step(): Promise<number | null> {
+    return this.#step ??= this.#runStep().finally(() => this.#step = null);
+  }
+
+  /** Also after a restart or after `onChange` has failed. */
+  #handOver(): void {
+    const credential = this.credential();
+    if (!credential || credential.cert === this.#handedOver) return;
+    this.#options.onChange(credential);
+    this.#handedOver = credential.cert;
+  }
+
+  async #runStep(): Promise<number | null> {
     const { store } = this.#options;
+    this.#handOver();
     const { wanted } = store.read();
     const due = nextAttempt(store.read());
     if (!wanted || due === null || due > this.#now()) return due;
@@ -215,7 +234,7 @@ export class PublicCertificate {
       }
       return nextAttempt(store.read());
     }
-    this.#options.onChange(this.credential()!);
+    this.#handOver();
     return nextAttempt(store.read());
   }
 

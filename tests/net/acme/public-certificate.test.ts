@@ -2,12 +2,14 @@ import {
   assert,
   assertEquals,
   assertNotEquals,
+  assertRejects,
   assertThrows,
 } from '@std/assert';
 import { X509Certificate } from 'node:crypto';
 import { revokeCertificate } from '#altay/net/acme/revoke.ts';
 import {
   createPrivateKeyPem,
+  type Credential,
   pinOfPrivateKey,
 } from '#altay/net/certificate.ts';
 import { LinkError } from '#altay/net/link-error.ts';
@@ -397,6 +399,45 @@ offlineTest('the status never repeats what the authority wrote', async () => {
     ca.settings.failCheck = 'dns';
     await certificate.step();
     assertEquals(JSON.stringify(store.state).includes('secret'), false);
+  });
+});
+
+offlineTest(
+  'a certificate that could not be handed over is handed over again',
+  async () => {
+    await withCertificate(async (all) => {
+      const { request, restart, ca, clock } = all;
+      const taken: Credential[] = [];
+      let broken = true;
+      const certificate = restart({
+        onChange: (credential) => {
+          if (broken) throw new Error('listener');
+          taken.push(credential);
+        },
+      });
+      certificate.put(request);
+      await assertRejects(() => certificate.step(), Error, 'listener');
+      assertEquals(certificate.status().state, 'ready');
+      broken = false;
+      ca.log.length = 0;
+      const next = await certificate.step();
+      assertEquals(taken, [certificate.credential()!]);
+      assert(next! > clock.now);
+      await certificate.step();
+      assertEquals([taken.length, ca.log], [1, []]);
+    });
+  },
+);
+
+offlineTest('two steps at once are one attempt', async () => {
+  await withCertificate(async (all) => {
+    const { certificate, request, ca, published, store } = all;
+    certificate.put(request);
+    const [a, b] = await Promise.all([certificate.step(), certificate.step()]);
+    assertEquals(a, b);
+    assertEquals([ca.accounts.size, ca.count('POST /order')], [1, 1]);
+    assertEquals(published.length, 1);
+    assertEquals(store.state.error, null);
   });
 });
 
