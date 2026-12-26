@@ -1,0 +1,117 @@
+import { assertEquals, assertMatch } from '@std/assert';
+import type { ItemContent, Version } from '../../src/admin/types.ts';
+import {
+  competing,
+  differences,
+  headlines,
+  itemTitle,
+  lengthOf,
+  seenIds,
+  shownVersion,
+  summary,
+  whyShown,
+} from '../../web/src/client/versions.ts';
+import { formats, item, NOW, version } from './sample.ts';
+
+const five = version('a', 'shown', '17:00');
+const four = version('b', 'competing', '16:00', {
+  recordedBy: 'away',
+  recordedAt: NOW - 1000,
+});
+const deleted: Version = { ...five, state: 'shown', content: null };
+const old = version('c', 'replaced', '15:00');
+
+Deno.test('the shown version and its competitors', () => {
+  const both = item([four, five, old]);
+  assertEquals(shownVersion(both)?.id, 'a');
+  assertEquals(competing(both).map(({ id }) => id), ['a', 'b']);
+  assertEquals(seenIds(both), ['b', 'a']);
+  assertEquals(competing(item([five, old])), []);
+  assertEquals(shownVersion(item([old])), null);
+});
+
+Deno.test('a title is always there', () => {
+  assertEquals(itemTitle(item([five])), 'Rehearsal');
+  assertEquals(
+    itemTitle({ ...item([five]), title: '  ' }),
+    'Event without a title',
+  );
+});
+
+Deno.test('the large words are what tells the versions apart', () => {
+  assertEquals(headlines([five, four], formats), ['5:00 PM', '4:00 PM']);
+  const other = version('d', 'competing', '16:00');
+  other.content!.start!.date = '2026-12-28';
+  assertEquals(headlines([five, other], formats), [
+    'Dec 27, 5:00 PM',
+    'Dec 28, 4:00 PM',
+  ]);
+  assertEquals(
+    headlines([deleted, five], formats)[0],
+    'Deleted',
+  );
+  const contact: ItemContent = {
+    title: 'Ada',
+    start: null,
+    end: null,
+    place: null,
+    details: [],
+  };
+  assertEquals(headlines([{ ...five, content: contact }], formats), ['Ada']);
+  const day = {
+    ...contact,
+    start: { date: '2026-12-27', time: null, zone: null },
+  };
+  assertEquals(headlines([{ ...five, content: day }], formats), ['Dec 27']);
+});
+
+Deno.test('how long and where', () => {
+  assertEquals(summary(five.content), '3 hours / Hall');
+  const content = five.content!;
+  assertEquals(lengthOf({ ...content, end: null }), null);
+  assertEquals(
+    lengthOf({ ...content, end: { ...content.end!, zone: 'UTC' } }),
+    null,
+  );
+  const days = {
+    ...content,
+    start: { date: '2026-12-27', time: null, zone: null },
+    end: { date: '2026-12-28', time: null, zone: null },
+  };
+  assertEquals(lengthOf(days), '2 days');
+});
+
+Deno.test('only what differs is listed, also what one of them lacks', () => {
+  const changed = structuredClone(four);
+  changed.content!.title = null;
+  changed.content!.details = [
+    { name: 'guests', value: 'a' },
+    { name: 'guests', value: 'b' },
+  ];
+  assertEquals(differences([five, four], formats), [[], []]);
+  assertEquals(differences([five, changed], formats), [
+    [{ label: 'Title', value: 'Rehearsal' }, {
+      label: 'Guests',
+      value: 'None',
+    }],
+    [{ label: 'Title', value: 'None' }, { label: 'Guests', value: 'a, b' }],
+  ]);
+  const open = structuredClone(four);
+  open.content!.end = null;
+  assertEquals(differences([five, open], formats)[0], [
+    { label: 'Ends', value: 'Dec 27, 8:00 PM' },
+  ]);
+  assertEquals(differences([five, deleted], formats), [
+    [],
+    [],
+  ]);
+});
+
+Deno.test('why a version is shown', () => {
+  assertMatch(whyShown([five, four], '5:00 PM'), /5:00 PM because Home/);
+  assertMatch(
+    whyShown([{ ...five, recordedAt: four.recordedAt }, four], 'x'),
+    /match/,
+  );
+  assertEquals(whyShown([five], 'x'), '');
+});
