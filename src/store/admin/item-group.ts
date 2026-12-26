@@ -256,7 +256,7 @@ export function historyGroups(
   }
 }
 
-/** Possible ones: an object can also replace versions of other objects, and those may be gone already. */
+/** The versions and the time of an item are the ones that `groupOf` finds, or the pages would be out of order. */
 function historyRows(
   db: Database,
   after: Place | null,
@@ -274,17 +274,24 @@ function historyRows(
        JOIN objects v ON v.collection = h.collection
          AND v.uid_tag = h.uid_tag AND v.visible = 1
        WHERE h.visible = 0 AND h.uid_tag IS NOT NULL
-     ), items AS (
-       SELECT m.collection, m.object, max(r.time) AS changed,
-         count(*) > 1 OR max(r.replaces) <> '' AS several
+     ), own AS (
+       SELECT m.collection, m.object, r.rev, r.time
        FROM members m JOIN revisions r
          ON r.collection = m.collection AND r.object = m.member
        WHERE r.place = 'held' AND r.kind <> 'props'
-       GROUP BY m.collection, m.object
+     ), versions AS (
+       SELECT collection, object, rev, time FROM own
+       UNION
+       SELECT o.collection, o.object, r.rev, r.time
+       FROM own o JOIN replaces x ON x.rev = o.rev
+       JOIN revisions r ON r.collection = x.collection AND r.mark = x.mark
+       WHERE r.place = 'held'
        UNION ALL
-       SELECT collection, object, max(time), count(*) > 1 FROM revisions
+       SELECT collection, object, rev, time FROM revisions
        WHERE place = 'removed' AND kind <> 'props'
-       GROUP BY collection, object
+     ), items AS (
+       SELECT collection, object, max(time) AS changed, count(*) > 1 AS several
+       FROM versions GROUP BY collection, object
      )
      SELECT collection, object, changed FROM items
      WHERE several AND (changed < ? OR changed = ?
