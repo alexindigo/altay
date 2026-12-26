@@ -1,4 +1,4 @@
-import { assertEquals } from '@std/assert';
+import { assertEquals, assertRejects } from '@std/assert';
 import type { Collection, Session } from '#altay/contract/vault.ts';
 import { FakeVault } from '#altay/testing/fake-vault.ts';
 import { event, family, PASSWORD } from './samples.ts';
@@ -99,4 +99,33 @@ Deno.test('a refused edit is kept once, and only from somebody who may write', a
   vault.addCollection('ann', 'calendar', 'work');
   const other = await open('ann');
   assertEquals(await other.keepRefused('x', item('old')), { kind: 'kept' });
+});
+
+Deno.test('a broken store fails for sessions that are open already', async () => {
+  const vault = family();
+  const [session, work] = await open(vault);
+  const item = { contentType: TYPE, body: event('a') };
+  const place = { path: 'work', name: 'a' };
+  const calls: (() => Promise<unknown>)[] = [
+    () => vault.unlock('anna', PASSWORD),
+    () => session.collections(),
+    () => session.collection('work'),
+    () => session.create('calendar', 'new', work.props),
+    () => session.move(place, { ...place, name: 'b' }, {}, true),
+    () => session.removeCollection('work'),
+    () => work.setProps({ displayName: 'X' }),
+    () => work.list(),
+    () => work.get(['a']),
+    () => work.all(),
+    () => work.put('a', item, {}),
+    () => work.remove('a', {}),
+    () => work.changes(work.token),
+  ];
+  vault.setBroken(true);
+  for (const call of calls) await assertRejects(call, Error, 'secret detail');
+  // The contract says that this one never throws.
+  assertEquals((await work.keepRefused('a', item)).kind, 'failed');
+  vault.setBroken(false);
+  const now = await session.collection('work') as Collection;
+  assertEquals([now.token, now.props], [work.token, work.props]);
 });

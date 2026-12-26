@@ -72,15 +72,35 @@ const MAX_ATTRIBUTES = 64;
 
 /**
  * RFC 4918, section 19: UTF-8 and UTF-16 are required. A byte order mark counts first, then
- * the `charset` of the header (RFC 7303, section 3).
+ * the `charset` of the header, then what the document says (RFC 7303, section 3).
  */
 export function decodeXml(bytes: Uint8Array, charset?: string | null): string {
   try {
-    return new TextDecoder(encodingOf(bytes, charset ?? 'utf-8'), {
+    return new TextDecoder(encodingOf(bytes, charset ?? declaredIn(bytes)), {
       fatal: true,
     }).decode(bytes);
   } catch {
     throw new XmlError(false);
+  }
+}
+
+/** The encoding in the XML declaration, or UTF-8 if there is none that can be true. */
+function declaredIn(bytes: Uint8Array): string {
+  const start = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
+  const name = /^<\?xml\s[^>]*?\sencoding\s*=\s*["']([\w.:-]+)["']/.exec(start)
+    ?.[1].toLowerCase();
+  // In UTF-16 the declaration would not be readable like this.
+  return name === undefined || name.startsWith('utf-16') || !isEncoding(name)
+    ? 'utf-8'
+    : name;
+}
+
+function isEncoding(name: string): boolean {
+  try {
+    new TextDecoder(name);
+    return true;
+  } catch {
+    return false;
   }
 }
 

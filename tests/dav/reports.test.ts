@@ -177,7 +177,7 @@ Deno.test('addressbook-query, also with a limit', async () => {
       `${PEOPLE}Adam.vcf`,
     ]);
     assertStringIncludes(valueOf(all[0], 'address-data')!, 'FN:Ada\n');
-    const limited = (count: number) =>
+    const limited = (count: number | string) =>
       `<A:limit><A:nresults>${count}</A:nresults></A:limit>`;
     const [note, ...some] = partsOf(await query(limited(1)));
     assertEquals([note.href, note.status], [
@@ -186,7 +186,17 @@ Deno.test('addressbook-query, also with a limit', async () => {
     ]);
     assertEquals(some.length, 1);
     assertEquals(partsOf(await query(limited(2))).length, 2);
-    assertEquals((await query(limited(0))).status, 400);
+    // Digits are all that RFC 6352, section 10.6.1, asks for.
+    assertEquals(
+      partsOf(await query(limited(0))).map((part) => [part.href, part.status]),
+      [[PEOPLE, 'HTTP/1.1 507 Insufficient Storage']],
+    );
+    for (const count of [4294967295, '9'.repeat(400)]) {
+      assertEquals(partsOf(await query(limited(count))).length, 2);
+    }
+    for (const count of ['', '-1', '1.5', 'x']) {
+      assertEquals((await query(limited(count))).status, 400, count);
+    }
   });
 });
 
