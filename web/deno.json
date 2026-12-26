@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "lib": ["dom", "dom.iterable", "esnext", "deno.ns"],
+    "jsx": "preserve",
+    "jsxImportSource": "@solidjs/web",
+    "strict": true
+  },
+  "nodeModulesDir": "auto",
+  "lock": { "path": "./deno.lock", "frozen": true },
+  "imports": {
+    "@solidjs/compiler": "npm:@solidjs/compiler@2.0.0-rc.13",
+    "@solidjs/signals": "npm:@solidjs/signals@2.0.0-rc.13",
+    "@solidjs/vite-plugin": "npm:@solidjs/vite-plugin@3.0.0-next.47",
+    "@solidjs/web": "npm:@solidjs/web@2.0.0-rc.13",
+    "@tabler/icons": "npm:@tabler/icons@3.46.0",
+    "axe-core": "npm:axe-core@4.11.0",
+    "solid-js": "npm:solid-js@2.0.0-rc.13",
+    "vite": "npm:vite@8.2.0"
+  },
+  "tasks": {
+    "build": "deno run -A npm:vite@8.2.0 build",
+    "check": "deno fmt --check && deno lint && deno check vite.config.ts src/main.tsx dev/server.ts",
+    "dev": "deno run --allow-net=127.0.0.1 --allow-read=dist dev/server.ts",
+    "test": "cd .. && deno test --allow-net=127.0.0.1 --allow-read --allow-write --allow-run=chromium --allow-env tests/web/browser/*.browser.ts"
+  },
+  "fmt": { "singleQuote": true, "exclude": ["dist", "node_modules"] },
+  "lint": { "exclude": ["dist", "node_modules"] }
+}

@@ -1,0 +1,174 @@
+// Every screen of the design, by the name that it has there, and further states that the design describes in words.
+export type Screen = {
+  name: string;
+  title: string;
+  scenario: string;
+  /** Who is signed in, when it is not the admin. */
+  as?: string;
+  hash: string;
+  /** What has to be done on the page to get there. */
+  steps?: 'sign-in' | 'code' | 'person' | 'expired' | {
+    connect: 'iPhone' | 'Mac' | 'DAVx5' | 'Thunderbird';
+  };
+  /** Not one of the pictures of the design. */
+  extra?: boolean;
+};
+
+const screen = (
+  name: string,
+  title: string,
+  hash: string,
+  more: Partial<Screen> = {},
+): Screen => ({ name, title, hash, scenario: 'everyday', ...more });
+
+const extra = (
+  name: string,
+  title: string,
+  hash: string,
+  scenario: string,
+  more: Partial<Screen> = {},
+): Screen => screen(name, title, hash, { scenario, extra: true, ...more });
+
+const member = { as: 'jun' };
+
+export const screens: Screen[] = [
+  screen('home', 'Overview', '#/'),
+  screen('down', 'Link down', '#/', { scenario: 'down' }),
+  screen('reconnecting', 'Reconnecting', '#/', { scenario: 'reconnecting' }),
+  screen('attention', 'Needs attention', '#/', { scenario: 'attention' }),
+  screen('local', 'Home only', '#/', { scenario: 'local' }),
+  screen('first', 'First day', '#/', { scenario: 'first' }),
+  screen('why', 'About the public server', '#/server', { scenario: 'local' }),
+  screen('pair', 'Pair a public server', '#/server/pair', {
+    scenario: 'local',
+  }),
+  screen('expired', 'Pairing code expired', '#/server/pair', {
+    scenario: 'local',
+    steps: 'expired',
+  }),
+  screen('server', 'Paired and healthy', '#/server'),
+  screen('waiting', 'Waiting for certificate', '#/server', {
+    scenario: 'waiting',
+  }),
+  screen('failed', 'Certificate failed', '#/server', { scenario: 'failed' }),
+  screen('unpair', 'Remove public server', '#/server/remove'),
+  screen('setup', 'One-time setup code', '#/', { scenario: 'setup' }),
+  screen('first-person', 'First person', '#/', {
+    scenario: 'setup',
+    steps: 'code',
+  }),
+  screen('first-calendar', 'First calendar', '#/', {
+    scenario: 'setup',
+    steps: 'person',
+  }),
+  screen('signin', 'Sign in', '#/', { scenario: 'signed-out' }),
+  screen('paused', 'Sign-in paused', '#/', {
+    scenario: 'paused',
+    steps: 'sign-in',
+  }),
+  screen('people', 'People', '#/people'),
+  screen('add-person', 'Add a person', '#/people/add'),
+  screen('person', 'Person details', '#/people/jun'),
+  screen('remove-person', 'Remove a person', '#/people/jun/remove'),
+  screen('devices', 'Devices', '#/devices'),
+  screen('add-device', 'Add a device', '#/devices/add/jun'),
+  screen('iphone', 'Add / iPhone', '#/devices/add/jun', {
+    steps: { connect: 'iPhone' },
+  }),
+  screen('mac', 'Add / Mac', '#/devices/add/jun', {
+    steps: { connect: 'Mac' },
+  }),
+  screen('davx', 'Add / DAVx5', '#/devices/add/jun', {
+    steps: { connect: 'DAVx5' },
+  }),
+  screen('thunderbird', 'Add / Thunderbird', '#/devices/add/jun', {
+    steps: { connect: 'Thunderbird' },
+  }),
+  screen('device', 'Device details', '#/devices/jun-phone'),
+  screen('remove-device', 'Remove a device', '#/devices/jun-phone/remove'),
+  screen('pending', 'Removal pending', '#/devices', { scenario: 'down' }),
+  screen('calendars', 'Calendars and address books', '#/calendars'),
+  screen('calendar', 'Calendar and sharing', '#/calendars/weekends'),
+  screen('book', 'Address book and sharing', '#/calendars/contacts'),
+  screen('create-calendar', 'New calendar', '#/calendars/new'),
+  screen('create-book', 'New address book', '#/calendars/new-book'),
+  screen('remove-calendar', 'Remove calendar', '#/calendars/weekends/remove'),
+  screen('remove-book', 'Remove address book', '#/calendars/contacts/remove'),
+  screen('my-devices', 'My devices', '#/my/devices', member),
+  screen('my-device', 'My phone', '#/my/devices/jun-phone', member),
+  screen('my-calendars', 'My calendars', '#/my/calendars', member),
+  screen('conflicts', 'Conflicts and history', '#/conflicts', {
+    scenario: 'attention',
+  }),
+  screen('clear', 'No conflicts', '#/conflicts'),
+  screen('conflict', 'Compare two edits', '#/conflicts/concert', {
+    scenario: 'attention',
+  }),
+  screen('history', 'Event history', '#/history/concert'),
+  screen('unreadable', 'Unreadable edit', '#/unreadable/edit-1', {
+    scenario: 'attention',
+  }),
+  screen('review', 'Check devices and access', '#/recovery', {
+    scenario: 'restored',
+  }),
+  screen('unrecoverable', 'Calendar could not be recovered', '#/recovery', {
+    scenario: 'unrecoverable',
+  }),
+  screen('repair', 'Pair again after restore', '#/recovery/pair', {
+    scenario: 'restored-unpaired',
+  }),
+  screen('settings', 'Settings', '#/settings'),
+  screen('name', 'Public name', '#/settings/name'),
+  screen('password', 'Web password', '#/settings/password'),
+  screen('browsers', 'Signed-in browsers', '#/settings/browsers'),
+  screen('backup', 'Backup', '#/settings/backup'),
+  screen('about', 'About Altay', '#/settings/about'),
+  extra('x-restarted', 'Home was restarted, link down', '#/', 'restarted'),
+  extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
+  extra('x-restored', 'Restore waits for a review', '#/', 'restored'),
+  extra('x-many', 'Many conflicts', '#/', 'many'),
+  extra(
+    'x-no-certificate',
+    'No valid certificate',
+    '#/server',
+    'no-certificate',
+  ),
+  extra('x-wait-device', 'Devices must wait', '#/devices/add', 'waiting'),
+  extra('x-no-devices', 'No devices', '#/devices', 'first'),
+  extra(
+    'x-my-password',
+    'A member changes the password',
+    '#/my/password',
+    'everyday',
+    member,
+  ),
+  extra('x-view', 'The view of a member', '#/people/jun/view', 'everyday'),
+  extra(
+    'x-hand-over',
+    'A person who shares',
+    '#/people/theo/remove',
+    'shared-by-member',
+  ),
+  extra(
+    'x-review-waiting',
+    'Review waits for changes',
+    '#/recovery',
+    'restored-waiting',
+  ),
+  extra(
+    'x-review-unpaired',
+    'Review without a public server',
+    '#/recovery',
+    'restored-unpaired',
+  ),
+  extra('x-no-review', 'Nothing to review', '#/recovery', 'everyday'),
+  extra('x-missing', 'No such page', '#/nothing', 'everyday'),
+  extra('x-gone', 'Something that was removed', '#/devices/none', 'everyday'),
+  extra('x-odd-home', 'Odd text: overview', '#/', 'odd'),
+  extra('x-odd-devices', 'Odd text: devices', '#/devices', 'odd'),
+  extra('x-odd-calendars', 'Odd text: calendars', '#/calendars', 'odd'),
+  extra('x-odd-calendar', 'Odd text: calendar', '#/calendars/weekends', 'odd'),
+  extra('x-odd-conflicts', 'Odd text: conflicts', '#/conflicts', 'odd'),
+  extra('x-odd-conflict', 'Odd text: three versions', '#/conflicts/odd', 'odd'),
+  extra('x-odd-history', 'Odd text: history', '#/history/odd', 'odd'),
+];
