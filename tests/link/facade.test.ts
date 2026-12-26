@@ -8,6 +8,7 @@ import { rows } from '#altay/store/database.ts';
 import { hasProcessed } from '#altay/store/log.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
+import type { Reserve } from '#altay/store/reserve.ts';
 import type { LinkCall } from '#altay/net/link-server.ts';
 import { newEntry, newPhone, TestNode } from '../store/setup.ts';
 import { idle } from './idle.ts';
@@ -32,8 +33,13 @@ async function withFacade(
     call: LinkCall;
     end: () => void;
   }) => Promise<void>,
+  reserve: Reserve | null = null,
 ): Promise<void> {
-  await using node = new TestNode({ role: 'facade', catchUpLimit: 1e9 });
+  await using node = new TestNode({
+    role: 'facade',
+    catchUpLimit: 1e9,
+    reserve,
+  });
   new StoredPairing(node.store).write({
     secret: null,
     peer: { pin: 'pin', node: newId() },
@@ -190,6 +196,34 @@ Deno.test('without a sign of Home nobody waits for it', async () => {
     time.advance(60_000);
     assertEquals(await now(), false, 'silent for a minute');
   });
+});
+
+Deno.test('a full disk takes no new records, but still learns of removals', async () => {
+  const reserve = {
+    isWhole: true,
+    refill: () => reserve.isWhole,
+    release: () => false,
+  };
+  await withFacade(async ({ node, link, call }) => {
+    const { record } = await newPhone([newEntry('work')]);
+    const push = (after: string | null, entry: Entry) =>
+      link.handlers.push({ after, answers: 0, ...page(entry) }, call);
+    const [first, second] = [`${RUN}.1`, `${RUN}.2`];
+    await push(null, { at: first, type: 'device', record });
+    reserve.isWhole = false; // as on a full disk
+    const newer = { ...record, version: 2 };
+    isError('storage_full')(
+      await assertRejects(async () =>
+        await push(first, { at: second, type: 'device', record: newer })
+      ),
+    );
+    const { device } = record;
+    await push(first, { at: second, type: 'device-removed', device });
+    assertEquals(
+      await node.read((db) => rows(db, 'SELECT 1 FROM devices')),
+      [],
+    );
+  }, reserve);
 });
 
 Deno.test('a removed device is gone from every file, and never comes back', async () => {

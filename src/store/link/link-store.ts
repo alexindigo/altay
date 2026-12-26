@@ -2,6 +2,7 @@
 // is one transaction. Its guard runs inside: it throws when the session has ended, and then nothing changes.
 import type { Cut, Id, Position, Run } from '#altay/contract/ids.ts';
 import type {
+  Entry,
   LogPage,
   RefusedEntry,
   Revision,
@@ -177,7 +178,7 @@ export class LinkStore {
           ...processedUpTo(through, peerRunsOf(db)),
         ]);
         setProcessed(db, through);
-      });
+      }, { urgent: needsNoRoom(entries) });
     });
     if (removes) this.#store.truncateLog();
   }
@@ -380,6 +381,24 @@ export class LinkStore {
     // What was heard from the old peer does not count for the new one.
     this.#store.setCatchUp(null);
   }
+}
+
+/**
+ * Deletions and entries that only take away may use the reserve of a full disk (9). Otherwise a full Facade could
+ * not even learn that a calendar was removed.
+ */
+export function needsNoRoom(entries: readonly Entry[]): boolean {
+  return entries.every((entry) => {
+    switch (entry.type) {
+      case 'revision':
+        return entry.revision.kind === 'deleted';
+      case 'device':
+      case 'refused':
+        return false;
+      default:
+        return true;
+    }
+  });
 }
 
 /** Throws for a page that cannot be a part of one log. */
