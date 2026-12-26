@@ -391,7 +391,7 @@ Deno.test('a zone that gives another time is a difference', () => {
   // An end or an extra date counts as much as the start.
   for (const more of ['DTEND', 'EXDATE', 'RDATE', 'X-OTHER']) {
     const item = [
-      'DTSTART:20270101T090000Z',
+      'DTSTART:20270701T090000Z',
       `${more};TZID=Custom:20270701T120000`,
     ];
     const summer = inZone(zone('Custom', ...SUMMER), ...item);
@@ -444,25 +444,38 @@ Deno.test('of a series every date counts, not only the first one', () => {
 });
 
 Deno.test('a zone that cannot be compared is a difference, unless its text is the same', () => {
-  const start = 'DTSTART;TZID=Custom:20270104T100000';
   const zones = [
     zone('Custom', ...SUMMER),
-    zone('Custom', ...SUMMER.toReversed(), SUMMER[0]),
+    zone('Custom', ...SUMMER.toReversed()),
     zone('Custom'),
     [...fixed('+0100'), ...fixed('+0200')],
   ];
-  const items = [
-    [start, 'RRULE:FREQ=HOURLY'],
-    [start, 'RRULE:FREQ=DAILY;BYHOUR=1,2'],
-    [start, 'X-OTHER;TZID=Custom:text'],
+  const item = [
+    'DTSTART;TZID=Custom:20270104T100000',
+    'X-OTHER;TZID=Custom:text',
   ];
-  for (const item of items) {
-    const texts = zones.map((one) => inZone(one, ...item));
-    texts.forEach((one, i) =>
-      texts.forEach((other, j) =>
-        assertEquals(isSameContent(one, other), i === j)
-      )
+  zones.forEach((one, i) =>
+    zones.forEach((other, j) => {
+      const texts = [
+        inZone(one, ...item, 'DTSTAMP:20261226T100000Z'),
+        inZone(other, ...item, 'DTSTAMP:20261227T100000Z'),
+      ];
+      assertEquals(isSameContent(texts[0], texts[1]), i === j);
+    })
+  );
+});
+
+Deno.test('a series with times of its own is compared all the same', () => {
+  const same = (rule: string, definition: string[]) => {
+    const item = ['DTSTART;TZID=Custom:20270104T100000', `RRULE:${rule}`];
+    return isSameContent(
+      inZone(zone('Custom', ...SUMMER), ...item),
+      inZone(definition, ...item),
     );
+  };
+  for (const rule of ['FREQ=HOURLY', 'FREQ=DAILY;BYHOUR=1,2']) {
+    assert(same(rule, zone('Custom', ...SUMMER.toReversed())));
+    assert(!same(rule, fixed('+0100')));
   }
 });
 
@@ -472,4 +485,42 @@ Deno.test('a zone that is defined twice says nothing for sure', () => {
   for (const one of [fixed('+0100'), fixed('+0200')]) {
     assert(!isSameContent(inZone(one, start), inZone(twice, start)));
   }
+});
+
+Deno.test('a reminder some days before counts by the clock of its own day', () => {
+  // Clocks change on 28 March, between the reminder and the event.
+  const item = (trigger: string) => [
+    'DTSTART;TZID=Custom:20270329T100000',
+    'BEGIN:VALARM',
+    `TRIGGER:${trigger}`,
+    'END:VALARM',
+  ];
+  const same = (trigger: string) =>
+    isSameContent(
+      inZone(fixed('+0200'), ...item(trigger)),
+      inZone(zone('Custom', ...SUMMER), ...item(trigger)),
+    );
+  for (const trigger of ['-P2D', '-P1W', '-P1DT30M']) {
+    assert(!same(trigger), trigger);
+  }
+  // Also when only the last of several reminders is on another day.
+  assert(!same('-PT1H\r\nREPEAT:9\r\nDURATION:-P1D'));
+});
+
+Deno.test('an extra date that lasts some days counts until its end', () => {
+  const item = [
+    'DTSTART:20270320T090000Z',
+    'RDATE;TZID=Custom;VALUE=PERIOD:20270326T100000/P3D',
+  ];
+  const summer = inZone(zone('Custom', ...SUMMER), ...item);
+  assert(!isSameContent(inZone(fixed('+0100'), ...item), summer));
+  // Its length can also be that of the whole event.
+  const other = [
+    'DTSTART;TZID=Custom:20270101T120000',
+    'DURATION:P3D',
+    'RDATE;TZID=Custom:20270326T120000',
+  ];
+  const definitions = [fixed('+0100'), zone('Custom', ...SUMMER)];
+  const [a, b] = definitions.map((one) => inZone(one, ...other));
+  assert(!isSameContent(a, b));
 });

@@ -62,7 +62,7 @@ type Handlers = {
 const labels = {
   iphone: 'iPhone',
   mac: 'Mac',
-  davx5: 'phone',
+  davx5: 'Android phone',
   thunderbird: 'computer',
 };
 
@@ -182,7 +182,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
 
   function historyPage(cursor: string | null) {
     const from = Number(cursor ?? 0);
-    const next = from + 20;
+    const next = from + 25;
     return {
       items: home.items.slice(from, next).map((item) => itemRef(item, home)),
       next: next < home.items.length ? String(next) : null,
@@ -283,9 +283,9 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       });
     }
   }
+  /** The next try after ten wrong ones has to wait. */
   function failed(refusal: Refused): never {
-    if (++home.failures >= 10) home.pausedUntil = now() + 5 * MINUTE;
-    checkPause();
+    if (++home.failures >= 10) home.pausedUntil = now() + 15 * MINUTE;
     throw refusal;
   }
 
@@ -298,7 +298,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     failed(
       new Refused(
         'bad_code',
-        'This is not the code from the log. Copy it again.',
+        'This is not the setup code from the log of Altay.',
         { field: 'code' },
       ),
     );
@@ -319,7 +319,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     if (home.people.some((one) => one.username === username)) {
       throw new Refused(
         'username_taken',
-        'Someone else has this username. Choose another one.',
+        'Someone has this username already.',
         { field: 'username' },
       );
     }
@@ -365,7 +365,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         return failed(
           new Refused(
             'bad_login',
-            'The username or the password is wrong. Check both and try again.',
+            'The username or the password is wrong.',
           ),
         );
       }
@@ -409,7 +409,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       const one = find(home.people, me());
       if (one.password !== current) {
         failed(
-          new Refused('bad_password', 'This is not your present password.', {
+          new Refused('bad_password', 'The current password is wrong.', {
             field: 'current',
           }),
         );
@@ -523,7 +523,8 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     'DELETE /devices/:device': (_, id) => {
       const one = find(home.devices, id);
       home.devices = home.devices.filter((other) => other !== one);
-      if (home.link.state === 'down') {
+      // Until the public server confirms it, also when that only takes a moment.
+      if (home.link.state !== 'none') {
         home.removals.push({
           device: id,
           name: one.name,
@@ -634,7 +635,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         taken: ['server_taken', 'This server is already paired.'],
         unreachable: [
           'server_unreachable',
-          'The public server did not answer. Check that it runs and that its link port is open.',
+          'The public server does not answer.',
         ],
       };
       if (Object.hasOwn(refusals, code)) throw new Refused(...refusals[code]);

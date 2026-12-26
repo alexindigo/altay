@@ -16,9 +16,15 @@ export interface Zone {
   /** The first moment with this wall time. One that is skipped counts with the offset before the gap. */
   toUtc(wall: number): number;
   toWall(utc: number): number;
+  /** The next moment, up to `until`, from which another offset can count. */
+  nextChange(utc: number, until: number): number | null;
 }
 
-export const UTC: Zone = { toUtc: (wall) => wall, toWall: (utc) => utc };
+export const UTC: Zone = {
+  toUtc: (wall) => wall,
+  toWall: (utc) => utc,
+  nextChange: () => null,
+};
 
 /** A STANDARD or DAYLIGHT part. */
 type Observance = {
@@ -123,6 +129,12 @@ class WrittenZone implements Zone {
     return utc + this.#offset(lastChange(this.#changesUntil(utc), utc));
   }
 
+  nextChange(utc: number, until: number): number | null {
+    const changes = this.#changesUntil(until);
+    const next = changes[lastChange(changes, utc) + 1]?.utc ?? Infinity;
+    return next <= until ? next : null;
+  }
+
   /** The offset after a change. Before the first change, the one it replaces. */
   #offset(index: number): number {
     return index < 0 ? this.#changes[0].before : this.#changes[index].after;
@@ -160,6 +172,13 @@ export function namedZone(name: string): Zone | null {
     toWall: (utc) =>
       utc + Temporal.Instant.fromEpochMilliseconds(utc)
           .toZonedDateTimeISO(name).offsetNanoseconds / 1e6,
+    nextChange: (utc, until) => {
+      const next = Temporal.Instant.fromEpochMilliseconds(utc)
+        .toZonedDateTimeISO(name).getTimeZoneTransition('next');
+      return next !== null && next.epochMilliseconds <= until
+        ? next.epochMilliseconds
+        : null;
+    },
   };
 }
 

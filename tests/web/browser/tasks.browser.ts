@@ -32,7 +32,7 @@ Deno.test('tasks', async (t) => {
       await page.title('Welcome to Altay');
       await page.fill('One-time code', 'wrong');
       await page.click('Continue');
-      await page.sees('This is not the code from the log.');
+      await page.sees('This is not the setup code from the log of Altay.');
       assertEquals(await page.focused(), 'One-time code');
       await page.fill('One-time code', SETUP_CODE);
       await page.click('Continue');
@@ -88,7 +88,7 @@ Deno.test('tasks', async (t) => {
       await page.title('Sign in at home');
       await page.fill('Username', 'mara');
       await page.fill('Web password', 'wrong');
-      for (let tries = 1; tries < 10; tries++) {
+      for (let tries = 1; tries < 11; tries++) {
         await page.click('Sign in');
         await page.waitFor(
           `document.querySelector('[role=alert]').textContent.includes('wrong') && !document.querySelector('[aria-disabled]')`,
@@ -96,7 +96,7 @@ Deno.test('tasks', async (t) => {
       }
       await page.click('Sign in');
       await page.sees('Sign-in is paused');
-      await page.sees('Try again at 10:47 AM.');
+      await page.sees('Try again at 10:57 AM.');
     });
 
     await task('add a person, then their device', {}, async (page) => {
@@ -106,7 +106,7 @@ Deno.test('tasks', async (t) => {
       await page.fill('Full name', 'Ada Vale');
       await page.fill('Username', 'jun');
       await page.click('Add a person');
-      await page.sees('Someone else has this username.');
+      await page.sees('Someone has this username already.');
       assertEquals(await page.focused(), 'Username');
       await page.fill('Username', 'ada');
       await page.click('Add a person');
@@ -122,7 +122,7 @@ Deno.test('tasks', async (t) => {
       );
       await page.click('Set up DAVx5');
       await page.title('Connect DAVx5');
-      await page.sees("Ada's phone");
+      await page.sees("Ada's Android phone");
       await page.sees(SECRET);
       await page.sees('https://sync.vale.example/');
     });
@@ -573,9 +573,7 @@ Deno.test('tasks', async (t) => {
     }, async (page) => {
       const count =
         `[...document.querySelectorAll('a')].filter((a) => a.textContent === 'History').length`;
-      assertEquals(await page.evaluate(count), 20);
-      await page.click('Show more');
-      await page.waitFor(`${count} === 40`);
+      assertEquals(await page.evaluate(count), 25);
       await page.click('Show more');
       await page.waitFor(`${count} === 45`);
       assertEquals(await page.has('Show more'), false);
@@ -594,7 +592,7 @@ Deno.test('tasks', async (t) => {
       await page.sees('It belongs to another Home');
       await page.fill('Pairing code', 'unreachable');
       await page.click('Pair server');
-      await page.sees('The public server did not answer.');
+      await page.sees('The public server does not answer.');
       assertEquals(
         await page.evaluate(`document.querySelector('[name=code]').value`),
         'unreachable',
@@ -659,7 +657,7 @@ Deno.test('tasks', async (t) => {
       await page.fill('Repeat web password', 'second');
       await page.fill('Current web password', 'wrong');
       await page.click('Change password');
-      await page.sees('This is not your present password.');
+      await page.sees('The current password is wrong.');
       await page.fill('Current web password', 'first');
       await page.click('Change password');
       await page.sees('Your web password was changed.');
@@ -685,7 +683,7 @@ Deno.test('tasks', async (t) => {
       await page.click('I checked all devices and their access.');
       await page.click('Finish review');
       await page.title('Overview');
-      await page.sees('Nothing needs attention');
+      await page.sees("Theo's old iPad / Removal pending");
     });
 
     await task('go on without a lost calendar', {
