@@ -4,6 +4,8 @@ import {
   assertInstanceOf,
   assertRejects,
 } from '@std/assert';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import { connect } from 'node:tls';
 import {
   createLinkCredential,
@@ -357,6 +359,133 @@ Deno.test('an answer is not given to a Home that was unpaired meanwhile', async 
     assertEquals(await refused(home.hello(emptyState())), 'unauthorized');
   });
 });
+
+/** A Facade that answers in an order of the test's choice. */
+async function withScript(
+  answer: (path: string) => Promise<[status: number, body: unknown]>,
+  run: (client: LinkClient) => Promise<void>,
+) {
+  const facade = await createLinkCredential();
+  const server = createServer(
+    { ...facade, minVersion: 'TLSv1.3' },
+    async (request, response) => {
+      const [status, body] = await answer(request.url!.slice(9));
+      response.writeHead(status).end(JSON.stringify(body));
+    },
+  );
+  await new Promise<void>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve())
+  );
+  const { port } = server.address() as AddressInfo;
+  const peer = {
+    url: `https://127.0.0.1:${port}`,
+    pin: pinOfCertificate(facade.cert),
+  };
+  try {
+    await run(new LinkClient(peer, await createLinkCredential()));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+const helloAnswer = (session: string) => ({
+  protocol: 1,
+  session: session.repeat(26),
+  filled: true,
+  ...emptyState(),
+});
+
+Deno.test('a late answer to an older hello does not replace the session', async () => {
+  const arrived = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<void>();
+  let hellos = 0;
+  await withScript(async (path) => {
+    if (path !== 'hello') {
+      return [200, { processed: null }];
+    }
+    if (hellos++ > 0) return [200, helloAnswer('b')];
+    arrived.resolve();
+    await late.promise;
+    return [200, helloAnswer('a')];
+  }, async (client) => {
+    const older = refused(client.hello(emptyState()));
+    await arrived.promise;
+    const { session } = await client.hello(emptyState());
+    const call = client.call('push', {
+      after: null,
+      entries: [],
+      through: null,
+      head: null,
+      answers: 0,
+    });
+    late.resolve();
+    assertEquals(await older, 'hello_needed');
+    assertEquals(session, 'b'.repeat(26));
+    // The session of the newer one is still in use.
+    assertEquals(await call, { processed: null });
+  });
+});
+
+Deno.test('a refusal from an ended session does not count either', async () => {
+  const arrived = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<void>();
+  await withScript(async (path) => {
+    if (path === 'hello') return [200, helloAnswer('a')];
+    arrived.resolve();
+    await late.promise;
+    return [409, { error: 'wrong_cut', processed: `${RUN}.3` }];
+  }, async (client) => {
+    await client.hello(emptyState());
+    const call = refused(client.call('getTls', {}));
+    await arrived.promise;
+    const next = client.hello(emptyState());
+    late.resolve();
+    assertEquals(await call, 'hello_needed');
+    await next;
+  });
+});
+
+for (const ending of ['hello', 'unpair'] as const) {
+  Deno.test(`a handler that fails after ${ending} is not heard`, async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const failures = [
+      new LinkError('wrong_cut', `${RUN}.3`),
+      new Error('disk'),
+    ];
+    let calls = 0;
+    await withLink({
+      paired: true,
+      handlers: {
+        changes: async () => {
+          const error = failures[calls++];
+          if (calls === failures.length) entered.resolve();
+          await release.promise;
+          throw error;
+        },
+      },
+    }, async ({ client, pairing, peer, home, reports }) => {
+      const { session } = await client().hello(emptyState());
+      const work = failures.map(() =>
+        raw(peer, home, {
+          path: '/link/v1/changes',
+          headers: { 'altay-session': session },
+          body: '{"after":null,"wait":0,"rejected":[]}',
+        })
+      );
+      await entered.promise;
+      if (ending === 'hello') await client().hello(emptyState());
+      else pairing.unpair();
+      release.resolve();
+      const code = ending === 'hello' ? 'hello_needed' : 'unauthorized';
+      for (const answer of await Promise.all(work)) {
+        assertEquals([answer.error, 'processed' in answer], [code, false]);
+      }
+      // Only Home does not hear of it. The disk is still broken.
+      assertEquals(reports, [['changes', failures[1]]]);
+    });
+  });
+}
 
 Deno.test('refusals keep their code, and unexpected failures say nothing', async () => {
   await withLink({

@@ -217,10 +217,20 @@ export async function enroll(
   return { node: answerOf(enrollResponse, answer).node, peer };
 }
 
+/** A refusal in an ended session says nothing about the present one. A `LinkFailure` stays true. */
+const ifEnded = (present: () => boolean) => (error: unknown): never => {
+  if (error instanceof LinkError && !present()) {
+    throw new LinkError('hello_needed');
+  }
+  throw error;
+};
+
 type SessionCall = Exclude<CallName, 'hello'>;
 
 export class LinkClient {
   #session: string | null = null;
+  /** Counts the calls of `hello`: only the last one may begin a session. */
+  #hellos = 0;
 
   constructor(
     private readonly peer: LinkPeer,
@@ -234,13 +244,16 @@ export class LinkClient {
   /** Begins a session. Answers to calls of the session before are no longer accepted. */
   async hello(state: State, signal?: AbortSignal): Promise<HelloResponse> {
     this.#session = null;
+    const mine = ++this.#hellos;
+    const present = () => this.#hellos === mine;
     const answer = await exchange(this.peer, this.credential, {
       method: 'POST',
       path: calls.hello.path,
       body: { protocols: [PROTOCOL], ...state },
       deadline: callDeadline('hello'),
       signal,
-    });
+    }).catch(ifEnded(present));
+    if (!present()) throw new LinkError('hello_needed');
     const response = answerOf(calls.hello.response, answer);
     this.#session = response.session;
     return response;
@@ -254,6 +267,7 @@ export class LinkClient {
   ): Promise<ResponseOf<Name>> {
     const session = this.#session;
     if (session === null) throw new LinkError('hello_needed');
+    const present = () => this.#session === session;
     const { method, path, response } = calls[name];
     const query = name === 'all'
       ? cursorQuery(request as { cursor?: string })
@@ -266,8 +280,8 @@ export class LinkClient {
       deadline: callDeadline(name),
       answerWithin: answerDeadline(name, (request as { wait?: number }).wait),
       signal,
-    });
-    if (this.#session !== session) throw new LinkError('hello_needed');
+    }).catch(ifEnded(present));
+    if (!present()) throw new LinkError('hello_needed');
     return answerOf(response, answer) as ResponseOf<Name>;
   }
 }

@@ -145,12 +145,22 @@ export async function startLinkServer(
       RequestOf<Name>,
       ResponseOf<Name>
     >;
-    const result = await handler(input, {
-      signal: AbortSignal.any([session.signal, gone, closing.signal]),
-      current,
-    });
-    if (!pairing.isPeer(pin)) throw new LinkError('unauthorized');
-    if (!sessions.isPresent(session)) throw new LinkError('hello_needed');
+    const signal = AbortSignal.any([session.signal, gone, closing.signal]);
+    // Neither an answer nor a refusal may reach a Home whose session has ended.
+    const requireCurrent = () => {
+      if (!pairing.isPeer(pin)) throw new LinkError('unauthorized');
+      if (!sessions.isPresent(session)) throw new LinkError('hello_needed');
+    };
+    let result: ResponseOf<Name>;
+    try {
+      result = await handler(input, { signal, current });
+    } catch (error) {
+      const expected = error instanceof LinkError || error === signal.reason;
+      if (!current() && !expected) options.report?.(name, error);
+      requireCurrent();
+      throw error;
+    }
+    requireCurrent();
     return result;
   }
 
