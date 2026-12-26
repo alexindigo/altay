@@ -16,6 +16,7 @@ import {
   secretIn,
   sessionCookie,
 } from '#altay/admin/browser.ts';
+import { nameToTry } from '#altay/admin/administration.ts';
 import { LinkHistory, minutesOf } from '#altay/admin/link-minutes.ts';
 import { BusyError, Passwords, ROUNDS } from '#altay/admin/passwords.ts';
 import {
@@ -173,6 +174,8 @@ Deno.test('names, usernames, colors and passwords', () => {
     refused(() => cleanUsername(name), 'username');
   }
   assertEquals(foldUsername('J\uff35N'), 'jun');
+  assertEquals(nameToTry(' J\uff35N '), 'jun');
+  assertEquals(nameToTry('x'.repeat(1001)), '');
   assertEquals(cleanColor('#AABBCC'), '#aabbcc');
   for (const color of ['', 'red', '#abc', '#aabbccdd', '#aabbcg']) {
     refused(() => cleanColor(color), 'color');

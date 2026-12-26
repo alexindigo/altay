@@ -28,7 +28,7 @@ import {
   ownerOf,
   prepareAccess,
 } from './access.ts';
-import { endOwnAccess } from './admin/change.ts';
+import { endAccess } from './admin/change.ts';
 import { personById } from './admin/household.ts';
 import { isSeenDue, noteSeen } from './admin/seen.ts';
 import { BEHIND, describe } from './collection.ts';
@@ -190,7 +190,7 @@ class StoredSession implements Session {
           if (personById(db, this.account) === undefined) {
             return { kind: 'read-only' };
           }
-          await endOwnAccess(this.#store, db, id, this.account);
+          await endAccess(this.#store, db, id, this.account);
           return { kind: 'ok', etag: null, created: false };
         }
         if (access !== 'write') return { kind: 'read-only' };

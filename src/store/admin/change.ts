@@ -159,7 +159,7 @@ function addSeal(db: Database, { collection, key, root }: NewSeal): void {
 }
 
 /** The person no longer has it. Everyone else keeps what they have. */
-export async function endOwnAccess(
+export async function endAccess(
   store: Store,
   db: Database,
   collection: Id,

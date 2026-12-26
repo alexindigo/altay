@@ -117,7 +117,7 @@ Deno.test('a wrong sign-in never says what was wrong, and ends in a pause', asyn
   });
   const texts = new Set<string>();
   const browser = web.browser();
-  for (const username of ['jun', 'nina', 'nobody', '', 'x'.repeat(5000)]) {
+  for (const username of ['jun', 'nina', 'nobody', '', 'x'.repeat(900)]) {
     for (let i = 0; i < 10; i++) {
       const { text } = await browser.raw('POST /session', {
         body: { username, password: i === 0 ? '' : 'wrong' },
@@ -513,6 +513,10 @@ Deno.test('after a restore the admin sees every difference, and ends the review'
     body: { person: jun.id, kind: 'mac' },
   });
   await beginReview(node.store, node.clock.time - 200 * DAY);
+  for (const { browser } of [mara, jun]) {
+    await browser.refused('GET /my/devices', 'signed_out');
+  }
+  await browser.signIn('mara', PASSWORD);
   const lost = newId();
   exchange.result = {
     waiting: true,

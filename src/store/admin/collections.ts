@@ -20,7 +20,7 @@ import { type Database, row, rows } from '../database.ts';
 import { writeProps } from '../edit.ts';
 import { openContent, openPlace } from '../place.ts';
 import type { Store } from '../store.ts';
-import { commitAccess, storedCollection } from './change.ts';
+import { commitAccess, endAccess, storedCollection } from './change.ts';
 import {
   type Grant,
   personById,
@@ -29,7 +29,6 @@ import {
   readPeople,
   refOf,
   withGrant,
-  withoutGrant,
 } from './household.ts';
 
 const COMPONENTS: Record<Contents, string[]> = {
@@ -184,9 +183,11 @@ export async function stopSharing(
 ): Promise<void> {
   await store.write(async (db) => {
     const grants = requireShareable(db, collection, person);
-    const rest = withoutGrant(grants, collection, person);
-    if (rest.length === grants.length) throw new Refusal('not_found');
-    await commitAccess(store, db, { grants: rest });
+    const has = grants.some((one) =>
+      one.collection === collection && one.person === person
+    );
+    if (!has) throw new Refusal('not_found');
+    await endAccess(store, db, collection, person);
   });
 }
 
