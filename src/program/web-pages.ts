@@ -1,5 +1,6 @@
 // The built web pages: a few files, read once at the start.
 import { encodeHex } from '@std/encoding';
+import { parseEntityTags } from '#altay/dav/headers.ts';
 import type { PublicHandler } from '#altay/net/public-server.ts';
 
 const FOLDER = new URL('../../web/dist/', import.meta.url);
@@ -75,6 +76,13 @@ async function headersOf(
   };
 }
 
+/** RFC 9110, section 13.1.2: any of a list, weak or not, or `*` for whatever there is. */
+function hasCopy(asked: string | null, etag: string): boolean {
+  if (asked === null) return false;
+  return asked.trim() === '*' ||
+    (parseEntityTags(asked) ?? []).some(({ tag }) => tag === etag);
+}
+
 function servePage(request: Request, pages: Map<string, Page>): Response {
   const page = pages.get(new URL(request.url).pathname);
   if (page === undefined) return new Response(null, { status: 404 });
@@ -82,7 +90,7 @@ function servePage(request: Request, pages: Map<string, Page>): Response {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
   }
-  if (request.headers.get('if-none-match') === headers.etag) {
+  if (hasCopy(request.headers.get('if-none-match'), headers.etag)) {
     return new Response(null, { status: 304, headers });
   }
   return new Response(request.method === 'HEAD' ? null : bytes, { headers });

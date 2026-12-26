@@ -1,7 +1,10 @@
-import { assertEquals, assertThrows } from '@std/assert';
+import { assert, assertEquals, assertThrows } from '@std/assert';
+import type { Credential } from '#altay/net/certificate.ts';
+import { createAuthority, DAY } from '../net/acme/fake-ca.ts';
 import {
   CertificateFiles,
   type CertificatePaths,
+  validUntil,
 } from '#altay/program/certificate-files.ts';
 import { createLog } from '#altay/program/log.ts';
 import { StartError } from '#altay/program/start-error.ts';
@@ -58,5 +61,44 @@ Deno.test('an expired certificate is still served, with a warning', () => {
     using files = new CertificateFiles(paths, log, () => later);
     assertEquals(files.credential, pair);
     assertEquals(events(lines), ['certificate-expired']);
+  });
+});
+
+Deno.test('the warning is about the files that are there now', async () => {
+  const [old, next] = [Date.UTC(2020, 0, 1), Date.now()];
+  const ended = await (await createAuthority(old - 20 * 365 * DAY))
+    .server({ ip: [127, 0, 0, 1] });
+  assert(validUntil(ended) < next);
+  withFiles((paths, lines) => {
+    const log = createLog('info', (line) => lines.push(line));
+    const put = ({ cert, key }: Credential) => {
+      Deno.writeTextFileSync(paths.certificate, cert);
+      Deno.writeTextFileSync(paths.key, key);
+    };
+    using files = new CertificateFiles(paths, log);
+    put(ended);
+    assertEquals(files.reread(), ended);
+    assertEquals(events(lines), ['certificate-expired']);
+    put(pair);
+    assertEquals(files.reread(), pair);
+    assertEquals(events(lines), ['certificate-expired']);
+  });
+});
+
+Deno.test('a chain that is not whole is not taken', () => {
+  withFiles((paths, lines) => {
+    const log = createLog('info', (line) => lines.push(line));
+    using files = new CertificateFiles(paths, log);
+    const cut = pair.cert.slice(0, pair.cert.length / 2);
+    const wrong = pair.cert.replace(/\nMII.{20}/, '\nAAAA');
+    for (const more of [cut, wrong]) {
+      Deno.writeTextFileSync(paths.certificate, `${pair.cert}\n${more}`);
+      assertEquals(files.reread(), null);
+      assertEquals(files.credential, pair);
+      assertEquals(events(lines.splice(0)), ['certificate-files-not-used']);
+    }
+    const chain = `${pair.cert}\n${authority.root}`;
+    Deno.writeTextFileSync(paths.certificate, chain);
+    assertEquals(files.reread()?.cert, chain);
   });
 });

@@ -45,10 +45,21 @@ Deno.test('the pages are served with their type and protection', async () => {
     const script = await ask(pages!, '/assets/a-1.js');
     assertEquals(await script.text(), 'x()');
     const etag = script.headers.get('etag')!;
-    const again = await ask(pages!, '/assets/a-1.js', {
-      headers: { 'if-none-match': etag },
-    });
-    assertEquals(again.status, 304);
+    for (
+      const [asked, status] of [
+        [etag, 304],
+        [`W/${etag}`, 304],
+        [`"other", ${etag}`, 304],
+        ['*', 304],
+        ['"other"', 200],
+        ['nonsense', 200],
+      ] as const
+    ) {
+      const again = await ask(pages!, '/assets/a-1.js', {
+        headers: { 'if-none-match': asked },
+      });
+      assertEquals([asked, again.status], [asked, status]);
+    }
     const head = await ask(pages!, '/', { method: 'HEAD' });
     assertEquals([head.status, await head.text()], [200, '']);
     assertEquals((await ask(pages!, '/', { method: 'POST' })).status, 405);

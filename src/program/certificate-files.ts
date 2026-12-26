@@ -30,12 +30,28 @@ export function readPair(paths: CertificatePaths): Credential | Problem {
   }
   try {
     const own = new X509Certificate(cert);
-    return own.checkPrivateKey(createPrivateKey(key))
-      ? { cert, key }
-      : 'not-a-pair';
+    if (!own.checkPrivateKey(createPrivateKey(key))) return 'not-a-pair';
+    return isWholeChain(cert) ? { cert, key } : 'not-a-pair';
   } catch {
     return 'not-a-pair';
   }
+}
+
+/** The server says nothing about a broken certificate further down, but phones would refuse the chain. */
+function isWholeChain(cert: string): boolean {
+  const begun = cert.split('-----BEGIN CERTIFICATE-----').slice(1);
+  return begun.every((rest) => {
+    const [body, ...more] = rest.split('-----END CERTIFICATE-----');
+    if (more.length !== 1) return false;
+    try {
+      new X509Certificate(
+        `-----BEGIN CERTIFICATE-----${body}-----END CERTIFICATE-----\n`,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
 export function validUntil({ cert }: Credential): number {
@@ -71,11 +87,11 @@ export class CertificateFiles implements Disposable {
       this.log.warning('certificate-files-not-used', { reason: found });
       return null;
     }
-    this.#warnIfOld();
     const { cert, key } = this.#current;
-    if (found.cert === cert && found.key === key) return null;
+    const isNew = found.cert !== cert || found.key !== key;
     this.#current = found;
-    return found;
+    this.#warnIfOld();
+    return isNew ? found : null;
   }
 
   watch(onChange: (credential: Credential) => void): void {
