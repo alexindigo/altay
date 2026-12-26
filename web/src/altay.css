@@ -561,6 +561,8 @@ input,
 select,
 textarea {
   font: inherit;
+  /* iOS zooms into a field with smaller text, and does not zoom back. */
+  font-size: max(16px, 1em);
   color: var(--ink);
   border: 1px solid var(--border);
   background: var(--paper);

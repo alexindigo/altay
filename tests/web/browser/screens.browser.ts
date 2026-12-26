@@ -4,7 +4,7 @@ import { assertEquals } from '@std/assert';
 import { SETUP_CODE } from '../../../web/dev/home.ts';
 import { type Screen, screens } from '../../../web/dev/screens.ts';
 import type { Page } from './chromium.ts';
-import { layoutProblems, middleProblems } from './layout.ts';
+import { layoutProblems, middleProblems, smallFields } from './layout.ts';
 import { withWorld } from './world.ts';
 
 const pictures = Deno.env.get('ALTAY_PICTURES');
@@ -74,6 +74,7 @@ Deno.test('screens', async (t) => {
               }
               assertEquals(await page.evaluate(layoutProblems), []);
               assertEquals(await page.evaluate(middleProblems), []);
+              if (phone) assertEquals(await page.evaluate(smallFields), []);
               // The colors are the same in both sizes.
               if (!phone || !dark) {
                 assertEquals(await accessibilityProblems(page), []);

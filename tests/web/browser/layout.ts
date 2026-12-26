@@ -37,3 +37,10 @@ export const middleProblems = `(() => {
     return parts.filter((el) => Math.abs(middle(el) - inner) > 1).map((el) => 'Not in the middle: ' + el.textContent.slice(0, 40));
   });
 })()`;
+
+/** iOS zooms into a field with smaller text and does not zoom back. Also those that are closed or hidden now. */
+export const smallFields =
+  `[...document.querySelectorAll('input, select, textarea')]
+  .map((field) => [field.name || field.id, parseFloat(getComputedStyle(field).fontSize)])
+  .filter(([, size]) => !(size >= 16))
+  .map(([name, size]) => name + ' has ' + size + ' px')`;
