@@ -33,13 +33,32 @@ export class Random {
   }
 }
 
+/** A setting from the environment. Refuses what would silently test nothing, or the same again. */
+export function wholeNumber(
+  name: string,
+  text: string | undefined,
+  usual: number,
+  least: number,
+): number {
+  if (text === undefined) return usual;
+  const number = Number(text);
+  if (
+    !/^[0-9]+$/.test(text) || !Number.isSafeInteger(number) || number < least
+  ) {
+    throw new Error(`${name} is not a whole number from ${least}`);
+  }
+  return number;
+}
+
+export function setting(name: string, usual: number, least: number): number {
+  return wholeNumber(name, Deno.env.get(name), usual, least);
+}
+
 /** `ALTAY_HISTORIES` and `ALTAY_SEED` change what a random test runs. It prints both. */
 export function histories(name: string, usual: number) {
-  const count = Number(Deno.env.get('ALTAY_HISTORIES') ?? usual);
-  const chosen = Deno.env.get('ALTAY_SEED');
-  const seed = chosen === undefined
-    ? crypto.getRandomValues(new Uint32Array(1))[0]
-    : Number(chosen);
+  const count = setting('ALTAY_HISTORIES', usual, 1);
+  const random = crypto.getRandomValues(new Uint32Array(1))[0];
+  const seed = setting('ALTAY_SEED', random, 0);
   console.log(`${name}: ${count} histories from seed ${seed}`);
   return { count, seed };
 }

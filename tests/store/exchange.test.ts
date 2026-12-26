@@ -5,7 +5,6 @@ import { clean } from '#altay/store/clean.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import {
   addToHome,
-  closePair,
   conflictsIn,
   DAY,
   event,
@@ -189,24 +188,28 @@ Deno.test('two stores that exchange everything in any order show the same', asyn
   const end = async ({ both }: { both: Pair }) => {
     await requireConsistent(both.home);
     await requireConsistent(both.facade);
-    await closePair(both);
+    await both[Symbol.asyncDispose]();
   };
-  await runHistories('exchange', 300, async (random, index, lane) => {
-    let own = pairs.get(lane);
-    if (own === undefined || own.used === 100) {
-      if (own !== undefined) await end(own);
-      const both = await quickPair();
-      pairs.set(lane, own = { both, phone: both.phone, used: 0 });
-    }
-    own.used++;
-    // A calendar of its own, and the phone has only this one.
-    const { both } = own;
-    const entry = newEntry(`h-${index}`);
-    own.phone = await withCollections(own.phone, [entry]);
-    await addToHome(both.home, [entry], [own.phone]);
-    await giveDevice(both.facade, own.phone);
-    await importRevisions(both.facade.store, await both.home.held(entry.id));
-    await history(random, both, own.phone, entry);
-  }, LANES);
-  for (const own of pairs.values()) await end(own);
+  try {
+    await runHistories('exchange', 300, async (random, index, lane) => {
+      let own = pairs.get(lane);
+      if (own === undefined || own.used === 100) {
+        if (own !== undefined) await end(own);
+        const both = await quickPair();
+        pairs.set(lane, own = { both, phone: both.phone, used: 0 });
+      }
+      own.used++;
+      // A calendar of its own, and the phone has only this one.
+      const { both } = own;
+      const entry = newEntry(`h-${index}`);
+      own.phone = await withCollections(own.phone, [entry]);
+      await addToHome(both.home, [entry], [own.phone]);
+      await giveDevice(both.facade, own.phone);
+      await importRevisions(both.facade.store, await both.home.held(entry.id));
+      await history(random, both, own.phone, entry);
+    }, LANES);
+    for (const own of pairs.values()) await end(own);
+  } finally {
+    for (const { both } of pairs.values()) await both[Symbol.asyncDispose]();
+  }
 });

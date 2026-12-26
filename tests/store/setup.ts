@@ -97,6 +97,7 @@ export class TestNode {
   readonly role: Role;
   store: Store;
   readonly #options: NodeOptions;
+  #disposed = false;
 
   constructor(options: NodeOptions = {}) {
     this.#options = options;
@@ -187,6 +188,8 @@ export class TestNode {
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
+    if (this.#disposed) return;
+    this.#disposed = true;
     await this.store.close();
     if (this.#options.dir === undefined) {
       Deno.removeSync(this.dir, { recursive: true });
@@ -310,7 +313,7 @@ export type Pair = {
   entry: KeyringEntry;
   atHome: () => Promise<Collection>;
   atFacade: () => Promise<Collection>;
-};
+} & AsyncDisposable;
 
 /** Home and Facade that know each other, with the link down and one calendar on both. */
 export async function pair(): Promise<Pair> {
@@ -332,12 +335,11 @@ export async function pair(): Promise<Pair> {
     entry,
     atHome: () => open(home, phone, 'work'),
     atFacade: () => open(facade, phone, 'work'),
+    [Symbol.asyncDispose]: async () => {
+      await home[Symbol.asyncDispose]();
+      await facade[Symbol.asyncDispose]();
+    },
   };
-}
-
-export async function closePair({ home, facade }: Pair): Promise<void> {
-  await home[Symbol.asyncDispose]();
-  await facade[Symbol.asyncDispose]();
 }
 
 /** Everything `from` holds arrives at `to`, and `from` learns that. */

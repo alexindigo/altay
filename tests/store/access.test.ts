@@ -12,7 +12,6 @@ import { rows } from '#altay/store/database.ts';
 import { sealingKey } from '#altay/store/place.ts';
 import {
   addToHome,
-  closePair,
   dump,
   newEntry,
   newPhone,
@@ -23,7 +22,7 @@ import {
 } from './setup.ts';
 
 Deno.test('properties are logged before the records that give access', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { home, entry } = both;
   const next = newEntry('next');
   const phone = await withCollections(both.phone, [entry, next]);
@@ -33,7 +32,6 @@ Deno.test('properties are logged before the records that give access', async () 
       .map(({ type }) => type)
   );
   assertEquals(types, ['device', 'revision']);
-  await closePair(both);
 });
 
 Deno.test('all records are stored, or none', async () => {
