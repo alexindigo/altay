@@ -21,42 +21,55 @@ Deno.test({
   fn: async () => {
     const reserve = new ReserveFile(`${dir}/altay.sqlite-reserve`);
     const node = new TestNode({ dir, reserve, durable: true });
-    const entry = newEntry('work');
-    const phone = await newPhone([entry]);
-    await addToHome(node, [entry], [phone]);
-    let calendar = await open(node, phone, 'work');
-    let stored = 0;
-    for (let i = 0; i < 1000; i++) {
-      const text = 'a'.repeat(i < 300 ? 100000 : 500);
-      const result = await calendar.put(`n${i}`, event(`u${i}`, text), {});
-      if (result.kind === 'ok') stored++;
-      else assertEquals(result.kind, 'storage-full');
+    const other = `${dir}/other`;
+    try {
+      const entry = newEntry('work');
+      const phone = await newPhone([entry]);
+      await addToHome(node, [entry], [phone]);
+      let calendar = await open(node, phone, 'work');
+      let stored = 0;
+      for (let i = 0; i < 1000; i++) {
+        const text = 'a'.repeat(i < 300 ? 100000 : 500);
+        const result = await calendar.put(`n${i}`, event(`u${i}`, text), {});
+        if (result.kind === 'ok') stored++;
+        else assertEquals(result.kind, 'storage-full');
+      }
+      assert(stored > 10 && stored < 1000);
+      // Something else takes the last bytes.
+      fill(other);
+      assertEquals(
+        (await calendar.put('x', event('x'), {})).kind,
+        'storage-full',
+      );
+      await node.restart();
+      calendar = await open(node, phone, 'work');
+      const names = Object.keys(await shownIn(calendar));
+      assertEquals(names.length, stored);
+      for (const name of names) {
+        assertEquals((await calendar.remove(name, {})).kind, 'ok');
+      }
+      assertEquals(await shownIn(calendar), {});
+      assertEquals(
+        (await calendar.put('x', event('x'), {})).kind,
+        'storage-full',
+      );
+      remove(other);
+      await requireConsistent(node);
+      console.log(`${stored} items stored and deleted`);
+    } finally {
+      remove(other); // first, because closing may need space
+      await node.store.close();
     }
-    assert(stored > 10 && stored < 1000);
-    // Something else takes the last bytes.
-    fill(`${dir}/other`);
-    assertEquals(
-      (await calendar.put('x', event('x'), {})).kind,
-      'storage-full',
-    );
-    await node.restart();
-    calendar = await open(node, phone, 'work');
-    const names = Object.keys(await shownIn(calendar));
-    assertEquals(names.length, stored);
-    for (const name of names) {
-      assertEquals((await calendar.remove(name, {})).kind, 'ok');
-    }
-    assertEquals(await shownIn(calendar), {});
-    assertEquals(
-      (await calendar.put('x', event('x'), {})).kind,
-      'storage-full',
-    );
-    Deno.removeSync(`${dir}/other`);
-    await requireConsistent(node);
-    await node.store.close();
-    console.log(`${stored} items stored and deleted`);
   },
 });
+
+function remove(path: string): void {
+  try {
+    Deno.removeSync(path);
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+}
 
 function fill(path: string): void {
   const file = Deno.openSync(path, { write: true, create: true });

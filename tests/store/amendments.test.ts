@@ -5,7 +5,6 @@ import { importRevisions } from '#altay/store/import.ts';
 import type { Reserve } from '#altay/store/reserve.ts';
 import {
   allOf,
-  closePair,
   event,
   login,
   newPhone,
@@ -29,7 +28,7 @@ function connect({ home, facade }: Pair): void {
 }
 
 Deno.test('1 a listing without a token catches up while the link is up', async () => {
-  const both = await pair();
+  await using both = await pair();
   const calendar = await both.atFacade();
   await (await both.atHome()).put('x', event('u'), {});
   assertEquals(await shownIn(calendar), {});
@@ -38,21 +37,19 @@ Deno.test('1 a listing without a token catches up while the link is up', async (
   await (await both.atHome()).put('y', event('v'), {});
   const names = (await allOf(calendar)).map(({ name }) => name);
   assertEquals(names.sort(), ['x', 'y']);
-  await closePair(both);
 });
 
 Deno.test('1 a listing does not wait for ever, and then shows what is here', async () => {
-  const both = await pair();
+  await using both = await pair();
   const calendar = await both.atFacade();
   await calendar.put('x', event('u'), {});
   const { facade } = both;
   facade.store.setCatchUp(() => Promise.resolve(false));
   assertEquals(Object.keys(await shownIn(calendar)), ['x']);
-  await closePair(both);
 });
 
 Deno.test('2 after a 503 for a token, listings of this device and calendar get one too', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { home, facade, phone, entry } = both;
   const second = await newPhone([entry]);
   await writeAccess(home.store, { devices: [second] });
@@ -77,11 +74,10 @@ Deno.test('2 after a 503 for a token, listings of this device and calendar get o
   assertEquals(Object.keys(await shownIn(again)), ['x']);
   facade.store.setCatchUp(null);
   assertEquals((await again.list()).kind, 'ok');
-  await closePair(both);
 });
 
 Deno.test('2 a refused path counts too, and without a peer it ends', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { facade, phone } = both;
   await facade.sql('UPDATE devices SET version = version');
   const session = await login(facade, phone);
@@ -94,7 +90,6 @@ Deno.test('2 a refused path counts too, and without a peer it ends', async () =>
   await facade.sql('UPDATE node SET paired = 0');
   assertEquals((await calendar.list()).kind, 'ok');
   assert(!facade.store.catchUps.wasRefused(phone.record.device, 'later'));
-  await closePair(both);
 });
 
 Deno.test('3 a full disk refuses edits, but never a deletion', async () => {

@@ -45,9 +45,22 @@ export function tokenOf(store: Store, db: Database, collection: Id): Token {
   return {
     id: collection,
     view: store.view,
-    pos: readNode(db).pos,
+    pos: latestPos(db, collection),
     ...latestOf(db, collection),
   };
+}
+
+/**
+ * The latest change in this collection (amendment 10), so that a write elsewhere leaves the token alone.
+ * The clean-up counts as one when it removes an object, or a new token would be older than the floor.
+ */
+function latestPos(db: Database, collection: Id): number {
+  return row<{ pos: number }>(
+    db,
+    `SELECT max(coalesce((SELECT max(pos) FROM objects WHERE collection = ?1), 0),
+       coalesce((SELECT floor FROM collections WHERE id = ?1), 0)) AS pos`,
+    collection,
+  )!.pos;
 }
 
 /** False when the token contains a position that this node has not processed (11.3). */

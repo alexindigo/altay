@@ -98,7 +98,7 @@ class StoredSession implements Session {
     return this.#store.read(async (db) => {
       const found: Collection[] = [];
       const keyring = await currentKeyring(db, this.#device);
-      for (const entry of keyring?.collections ?? []) {
+      for (const entry of keyring.collections) {
         const place = await openPlace(db, entry);
         if (place === null) continue;
         found.push(
@@ -144,6 +144,7 @@ class StoredSession implements Session {
         return { kind: 'invalid-data' };
       }
       return await this.#store.write(async (db) => {
+        await currentKeyring(db, this.#device); // The device may be gone by now.
         if (isPathUsed(db, path)) return { kind: 'exists' };
         const entry: KeyringEntry = {
           path,

@@ -47,9 +47,12 @@ export class CatchUps {
       return true;
     }
     if (this.#run === null) return false;
+    const run = this.#run;
     const since = this.#clock();
     const step = ++this.#step;
-    if (!await within(this.#run, this.#limit)) return false;
+    if (!await within(run, this.#limit)) return false;
+    // Another link has taken over meanwhile. What the old one heard says nothing about its peer.
+    if (this.#run !== run) return false;
     this.#since = Math.max(this.#since, since);
     // Only what was refused before the peer was asked is settled by its answer.
     for (const [who, when] of this.#refused) {

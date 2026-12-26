@@ -121,6 +121,28 @@ Deno.test('a read keeps its view, and does not wait for a write', async () => {
   });
 });
 
+Deno.test('a reader that fails is closed, not lost or used again', async () => {
+  await withPath(async (path) => {
+    const store = home(path);
+    const first = store.openSnapshot();
+    run(first.db, 'COMMIT');
+    assertThrows(() => first.close());
+    assert(!first.db.isOpen);
+    const second = store.openSnapshot();
+    second.close();
+    // It is idle now. A transaction that is still open keeps the next one from beginning.
+    assert(second.db.isOpen);
+    run(second.db, 'BEGIN');
+    assertThrows(() => store.openSnapshot());
+    assert(!second.db.isOpen);
+    const third = store.openSnapshot();
+    third.close();
+    assert(third.db.isOpen);
+    await store.close();
+    assert(!third.db.isOpen);
+  });
+});
+
 Deno.test('a process that was replaced by another cannot write', async () => {
   await withPath(async (path) => {
     const old = home(path);

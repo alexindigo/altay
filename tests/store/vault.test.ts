@@ -16,7 +16,7 @@ import { NotFilledError } from '#altay/store/vault.ts';
 import {
   addToHome,
   allOf,
-  closePair,
+  dump,
   etagOf,
   event,
   exchange,
@@ -226,6 +226,45 @@ Deno.test('access is checked again inside the write', async () => {
   await assertRejects(() => allOf(calendar), AccessLostError);
 });
 
+Deno.test('a device that is removed during its request can do nothing more', async () => {
+  const { node, phone, entry, work } = await single();
+  await using _ = node;
+  const second = await newPhone([entry], phone.account);
+  await writeAccess(node.store, { devices: [second] });
+  const calendar = await work();
+  await calendar.put('x', event('u'), {});
+  const session = await login(node, phone);
+  const { device } = phone.record;
+  await node.sql('DELETE FROM devices WHERE device = ?', device);
+  await node.sql("INSERT INTO removed VALUES (?, 'device')", device);
+  const before = await dump(node);
+  const at = (name: string) => ({ path: 'work', name });
+  const tries = [
+    () => session.create('calendar', 'new', propsNamed('New')),
+    () => session.collections(),
+    () => session.collection('work'),
+    () => session.collection('none'),
+    () => session.removeCollection('work'),
+    () => session.move(at('x'), at('y'), {}, false),
+    () => calendar.put('x', event('u'), {}),
+    () => calendar.remove('x', {}),
+    () => calendar.setProps({ color: '#123456' }),
+    () => calendar.list(),
+  ];
+  for (const attempt of tries) {
+    await assertRejects(async () => void await attempt(), AccessLostError);
+  }
+  assertEquals(await dump(node), before);
+});
+
+Deno.test('a device without calendars has an empty list', async () => {
+  const { node } = await single();
+  await using _ = node;
+  const empty = await newPhone([]);
+  await writeAccess(node.store, { devices: [empty] });
+  assertEquals(await (await login(node, empty)).collections(), []);
+});
+
 Deno.test('properties change one by one, and the components stay', async () => {
   const { node, work } = await single();
   await using _ = node;
@@ -300,7 +339,7 @@ Deno.test('a removed calendar is gone for everybody, for good', async () => {
 });
 
 Deno.test('a Facade leaves calendars to Home, but takes edits', async () => {
-  const both = await pair();
+  await using both = await pair();
   const session = await login(both.facade, both.phone);
   const created = await session.create('calendar', 'new', propsNamed('New'));
   assertEquals(kind(created), 'needs-home');
@@ -314,7 +353,6 @@ Deno.test('a Facade leaves calendars to Home, but takes edits', async () => {
     await shownIn(await both.atHome()),
     await shownIn(await both.atFacade()),
   );
-  await closePair(both);
 });
 
 Deno.test('moving between calendars', async () => {
@@ -378,7 +416,7 @@ Deno.test('moving between calendars', async () => {
 });
 
 Deno.test('between calendars the new item is logged first, in a rename the deletion', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { home, phone, entry } = both;
   const other = newEntry('other');
   await addToHome(home, [other], [
@@ -402,11 +440,10 @@ Deno.test('between calendars the new item is logged first, in a rename the delet
     ['item', other.id],
     ['deleted', entry.id],
   ]);
-  await closePair(both);
 });
 
 Deno.test('a renamed item cannot come back under its old name', async () => {
-  const both = await pair();
+  await using both = await pair();
   // Without a UID, or the old name would be hidden as a duplicate anyway.
   const calendar = await both.atHome();
   const old = etagOf(await calendar.put('x', event(null), {}));
@@ -420,7 +457,6 @@ Deno.test('a renamed item cannot come back under its old name', async () => {
   assertEquals(await shownIn(await both.atFacade()), { y: etagOf(moved) });
   await exchange(both);
   assertEquals(await shownIn(await both.atFacade()), { y: etagOf(moved) });
-  await closePair(both);
 });
 
 Deno.test('changes since a token, and every other answer to one', async () => {
@@ -453,7 +489,7 @@ Deno.test('changes since a token, and every other answer to one', async () => {
 });
 
 Deno.test('a token that knows more than this node, with and without the link', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { home, facade, phone } = both;
   await (await both.atHome()).put('x', event('u'), {});
   const { token } = await both.atHome();
@@ -477,11 +513,10 @@ Deno.test('a token that knows more than this node, with and without the link', a
   await facade.sql('UPDATE node SET paired = 0');
   assertEquals(await session.collection('new'), 'not-found');
   assertEquals(await calendar.changes(token), { kind: 'invalid-token' });
-  await closePair(both);
 });
 
 Deno.test('a path that arrives while the request waits is found', async () => {
-  const both = await pair();
+  await using both = await pair();
   const { facade, phone, entry } = both;
   const entries = [entry, newEntry('new')];
   const next = await withCollections(phone, entries);
@@ -496,5 +531,4 @@ Deno.test('a path that arrives while the request waits is found', async () => {
     return true;
   });
   assertEquals((await open(facade, phone, 'new')).props, propsNamed('new'));
-  await closePair(both);
 });
