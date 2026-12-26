@@ -25,6 +25,8 @@ jobs:
           deno-version: 2.9.10
       - run: deno task check
       - run: deno task test
+      - name: Kill the store in the middle of its work
+        run: deno task test:crash
       - name: Check the crypto vectors with a second implementation
         run: |
           python3 -m pip install --quiet --break-system-packages cryptography
