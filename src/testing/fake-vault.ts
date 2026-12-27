@@ -145,16 +145,13 @@ export class FakeVault implements Vault {
 
   unlock(username: string, password: string): Promise<Session | null> {
     this.unlocks++;
-    if (this.#broken) {
-      return Promise.reject(new Error('secret detail of the store'));
-    }
-    const user = this.#users.get(username);
-    const device = user?.devices.get(password);
-    return Promise.resolve(
-      user === undefined || device === undefined
+    return this.#access(() => {
+      const user = this.#users.get(username);
+      const device = user?.devices.get(password);
+      return user === undefined || device === undefined
         ? null
-        : this.#session(username, user, device),
-    );
+        : this.#session(username, user, device);
+    });
   }
 
   #user(username: string): User {
@@ -163,23 +160,29 @@ export class FakeVault implements Vault {
     return user;
   }
 
+  /** What the store does on every access: fails when it is broken, and answers later. */
+  #access<T>(work: () => T): Promise<T> {
+    return this.#broken
+      ? Promise.reject(new Error('secret detail of the store'))
+      : Promise.resolve(work());
+  }
+
   #session(username: string, user: User, device: string): Session {
     return {
       device,
       account: `account-${username}`,
       username,
       collections: () =>
-        Promise.resolve(
-          [...user.places].map(([path, place]) =>
-            this.#collection(path, place)
-          ),
+        this.#access(() =>
+          [...user.places].map(([path, place]) => this.#collection(path, place))
         ),
-      collection: (path) => Promise.resolve(this.#findCollection(user, path)),
+      collection: (path) =>
+        this.#access(() => this.#findCollection(user, path)),
       create: (type, path, props) =>
-        Promise.resolve(this.#create(user, type, path, props)),
-      removeCollection: (path) => Promise.resolve(this.#drop(user, path)),
+        this.#access(() => this.#create(user, type, path, props)),
+      removeCollection: (path) => this.#access(() => this.#drop(user, path)),
       move: (from, to, source, overwrite) =>
-        Promise.resolve(this.#move(user, from, to, source, overwrite)),
+        this.#access(() => this.#move(user, from, to, source, overwrite)),
     };
   }
 
@@ -238,34 +241,33 @@ export class FakeVault implements Vault {
       access,
       props: { ...shelf.props },
       token: this.#token(shelf),
-      setProps: (change) => {
-        if (access !== 'write') return Promise.resolve({ kind: 'read-only' });
-        if (this.#full) return Promise.resolve({ kind: 'storage-full' });
-        Object.assign(shelf.props, change, {
-          components: shelf.props.components,
-        });
-        shelf.seq++;
-        return Promise.resolve({ kind: 'ok', etag: null, created: false });
-      },
+      setProps: (change) =>
+        this.#access(() =>
+          access === 'write'
+            ? this.#setProps(shelf, change)
+            : { kind: 'read-only' }
+        ),
       list: () =>
-        Promise.resolve(
+        this.#access(() =>
           this.#lag(shelf) ??
-            { kind: 'ok', token: this.#token(shelf), items: listed(shelf) },
+            { kind: 'ok', token: this.#token(shelf), items: listed(shelf) }
         ),
       get: (names) =>
-        Promise.resolve(names.map((name) => itemOf(shelf.entries.get(name)))),
-      all: () => Promise.resolve(this.#lag(shelf) ?? allItems(shelf)),
+        this.#access(() =>
+          names.map((name) => itemOf(shelf.entries.get(name)))
+        ),
+      all: () => this.#access(() => this.#lag(shelf) ?? allItems(shelf)),
       put: (name, item, when) =>
-        Promise.resolve(
+        this.#access(() =>
           access === 'write'
             ? this.#put(shelf, name, item, when)
-            : { kind: 'read-only' },
+            : { kind: 'read-only' }
         ),
       remove: (name, when) =>
-        Promise.resolve(
+        this.#access(() =>
           access === 'write'
             ? this.#remove(shelf, name, when)
-            : { kind: 'read-only' },
+            : { kind: 'read-only' }
         ),
       keepRefused: (name, item) =>
         Promise.resolve(
@@ -273,8 +275,15 @@ export class FakeVault implements Vault {
             ? this.#keepRefused(shelf, path, name, item)
             : { kind: 'not-kept' },
         ),
-      changes: (token) => Promise.resolve(this.#changes(shelf, token)),
+      changes: (token) => this.#access(() => this.#changes(shelf, token)),
     };
+  }
+
+  #setProps(shelf: Shelf, change: Partial<Props>): Result {
+    if (this.#full) return { kind: 'storage-full' };
+    Object.assign(shelf.props, change, { components: shelf.props.components });
+    shelf.seq++;
+    return { kind: 'ok', etag: null, created: false };
   }
 
   /** The real store compares what can be read, and knows older versions too. */
@@ -284,6 +293,7 @@ export class FakeVault implements Vault {
     name: string,
     item: NewItem,
   ): Keeping {
+    if (this.#broken) return { kind: 'failed', reason: 'Error' };
     if (this.#full) return { kind: 'failed', reason: 'StorageFullError' };
     const isKnown = shelf.entries.get(name)?.shown?.item.body === item.body ||
       shelf.refused.some((one) =>

@@ -82,6 +82,15 @@ Deno.test('media types', () => {
   });
 });
 
+Deno.test('a semicolon in quotes does not end a parameter', () => {
+  const charsetOf = (parameters: string) =>
+    parseMediaType(`application/xml; ${parameters}`).charset;
+  assertEquals(charsetOf('note="x;charset=iso-8859-1;y"'), null);
+  assertEquals(charsetOf('note="a\\";charset=x;"; charset="utf-8"'), 'utf-8');
+  // A quote that never ends is a character like others.
+  assertEquals(charsetOf('note="x; charset=utf-8'), 'utf-8');
+});
+
 Deno.test('Destination: our host, whatever the scheme and port', () => {
   const at = (destination: string, forwarded?: string) =>
     destinationOf(
@@ -98,6 +107,9 @@ Deno.test('Destination: our host, whatever the scheme and port', () => {
   assertEquals(at('https://out.example/dav/x', 'out.example'), '/dav/x');
   assertEquals(statusOf(() => at('https://other.example/dav/x')), 502);
   assertEquals(statusOf(() => at('//other.example/dav/x')), 400);
+  // To a URL parser these name a host too.
+  assertEquals(statusOf(() => at('/\\other.example/dav/x')), 502);
+  assertEquals(statusOf(() => at('/\t/other.example/dav/x')), 502);
   assertEquals(statusOf(() => at('dav/x')), 400);
   assertEquals(
     statusOf(() => destinationOf(new Request('http://cal.example/'))),

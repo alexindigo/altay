@@ -123,3 +123,26 @@ Deno.test('the charset of the header counts when there is no byte order mark', (
   );
   assertThrows(() => decodeXml(wide(true, false), 'nonsense'), XmlError);
 });
+
+Deno.test('the encoding that the document names counts when nothing else does', () => {
+  const latin = (encoding: string) =>
+    Uint8Array.from(
+      `<?xml version='1.0' encoding=${encoding}?><a>\u00fc</a>`,
+      (char) => char.charCodeAt(0),
+    );
+  const named = latin('"ISO-8859-1"');
+  const textIn = (bytes: Uint8Array, charset?: string) =>
+    textOf(parseXml(decodeXml(bytes, charset)));
+  assertEquals(textIn(named), '\u00fc');
+  assertEquals(textIn(latin("'windows-1252'")), '\u00fc');
+  // The header comes first.
+  assertThrows(() => decodeXml(named, 'utf-8'), XmlError);
+  // These cannot be true, or nobody knows them. Such a body was always read as UTF-8.
+  for (const encoding of ['"UTF-16"', '"utf-16le"', '"nonsense"', '"UTF-8"']) {
+    const text = `<?xml version="1.0" encoding=${encoding}?><a>\u00fc</a>`;
+    assertEquals(textIn(new TextEncoder().encode(text)), '\u00fc', encoding);
+  }
+  // Only at the start.
+  const later = '<a>\u00fc<?xml version="1.0" encoding="iso-8859-1"?></a>';
+  assertEquals(decodeXml(new TextEncoder().encode(later)), later);
+});
