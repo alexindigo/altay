@@ -66,6 +66,7 @@ const RULES: Readonly<Record<number, string>> = {
   73: 'an object with an old deletion goes, though its event was just replaced',
   74: 'the days of the history count only from what replaces a version',
   75: 'what a mark names later counts from the cleared version too',
+  76: 'a new version gets a position that a forged one names',
 };
 
 const LIMIT = 60_000;
@@ -358,9 +359,18 @@ function longRowAndOldBackup(mutation: Mutation): World {
   return w;
 }
 
+/** By a Facade that somebody took over, at a position that is named already. */
+function editUnseen(w: World, device: string, name: string): string {
+  w.facade.skips = false;
+  const id = w.home.s.paths.get('p0')!;
+  const uid = w.facade.view(id).visible.get(name)!.uidTag;
+  return w.facade.put(device, 'p0', name, { uid, body: 1 }, {}).rev!;
+}
+
 /**
- * A forged version of `y` names the next positions of Home, and is cleared. Half
- * a year later Home gets there: nobody sees that edit, but it is in the history.
+ * A forged version of `y` names the next positions of its own Facade, and is
+ * cleared. Half a year later the Facade gets there, and does not skip them:
+ * nobody sees that edit, but it is in the history.
  */
 function namedBeforeWritten(mutation: Mutation): World {
   const w = begin(mutation, true);
@@ -370,8 +380,8 @@ function namedBeforeWritten(mutation: Mutation): World {
     w.sync(h, 'p0');
   }
   w.calm();
-  const { run, s } = w.home;
-  const next = Array.from({ length: 9 }, (_, i) => `${run}.${s.seq + 1 + i}`);
+  const { run, s } = w.facade;
+  const next = Array.from({ length: 9 }, (_, i) => `${run}.${s.seq + 2 + i}`);
   w.facade.forge(f.device, 'p0', 'y', [], next);
   w.calm();
   w.clear(0);
@@ -379,7 +389,7 @@ function namedBeforeWritten(mutation: Mutation): World {
   w.calm();
   const id = w.home.s.paths.get('p0')!;
   const old = w.home.view(id).visible.get('z')!;
-  const rev = w.home.restoreRevision(old, 'other');
+  const rev = editUnseen(w, f.device, 'z');
   w.calm();
   w.cleanUp('home');
   const left = w.home.revisions(id, 'z').map((r) => r.rev);

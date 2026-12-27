@@ -266,6 +266,8 @@ export class Node {
   private split: (() => void) | null = null; // mutation 6 only
   private touched = new Map<string, Set<string>>(); // id -> names concerned
   private sealFor: readonly string[] = []; // keys of the current request
+  /** Not a Facade that somebody took over: it can write at any position. */
+  skips = true;
   private marks = new Map<string, Set<Position>>(); // cache per collection
   private news: Position[] = []; // cleared ones that this transaction brought
 
@@ -347,6 +349,19 @@ export class Node {
     s.runs[s.runs.length - 1] = { ...run, last: s.seq };
     s.head = `${this.run}.${s.seq}`;
     return s.head;
+  }
+
+  /**
+   * 7.1: a new revision gets no position that something in its collection names
+   * already, or it would count as replaced. A forged one can name those that a
+   * node will use later. The steps become longer, as it can name very many.
+   */
+  private skipNamed(id: string): void {
+    if (!this.skips || this.mutation === 76) return;
+    const marks = this.marksIn(id);
+    for (let step = 1; marks.has(`${this.run}.${this.s.seq + 1}`); step *= 2) {
+      this.s.seq += step;
+    }
   }
 
   private nextPos(): number {
@@ -701,7 +716,7 @@ export class Node {
 
   /**
    * What somebody who took over the Facade can write: a version that claims to
-   * replace all that is shown under these other names, and loses.
+   * replace all that is shown under these other names, and `more`, and loses.
    */
   forge(
     device: string,
@@ -725,7 +740,7 @@ export class Node {
         invalid: false,
       },
       {
-        replaces: [...marksFor(over), ...more],
+        replaces: [...marksFor(over), ...more].slice(0, MAX_MARKS),
         base: over.map((r) => r.rev),
       },
       0,
@@ -810,6 +825,7 @@ export class Node {
     const s = this.s;
     const { collection, name } = what;
     const list = this.revisions(collection, name);
+    this.skipNamed(collection);
     const rev = this.allocate();
     const r: Revision = {
       ...what,

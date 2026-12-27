@@ -1,4 +1,4 @@
-// The 46 fixed cases of section 13 of version 1, one test each, and 47 to 72 for
+// The 46 fixed cases of section 13 of version 1, one test each, and 47 to 73 for
 // later changes: cleared conflicts (7.5), refused edits, 8.5. Each test states what
 // the design promises, so a red test is a mistake in the design.
 
@@ -1858,21 +1858,24 @@ Deno.test('71 an old deletion under an event that was replaced just now', () => 
   settled(w);
 });
 
-Deno.test('72 a forged version names what Home writes much later', () => {
+Deno.test('72 an edit at a position that a forged version had named', () => {
   const { w, h, f } = apartClearing();
   w.setLink(true);
   const old = put(w, h, 'y');
   syncAll(w);
-  const { run, s } = w.home;
-  const next = Array.from({ length: 9 }, (_, i) => `${run}.${s.seq + 1 + i}`);
+  // Its own next positions: a Facade that was taken over need not skip them.
+  const { run, s } = w.facade;
+  const next = Array.from({ length: 9 }, (_, i) => `${run}.${s.seq + 2 + i}`);
   w.facade.forge(f.device, P, 'x', [], next);
+  w.facade.skips = false;
   w.calm();
   w.clear(0);
   w.jump(181);
   w.calm();
   // The edit is not shown, but the admin finds it for its 180 days, and also
   // the version before it, which was good until now.
-  const now = w.home.restoreRevision(shown(w, 'home', 'y')!, 'other');
+  const uid = shown(w, 'facade', 'y')!.uidTag;
+  const now = w.facade.put(f.device, P, 'y', { uid, body: 1 }, {}).rev!;
   check(next.includes(now), 'another position', w);
   w.calm();
   for (const days of [0, 100, 79]) {
@@ -1888,4 +1891,35 @@ Deno.test('72 a forged version names what Home writes much later', () => {
   // The forged one took `y` away from the phones, which is known.
   const list = w.failures.map((f) => `${f.code}: ${f.detail}`).join('; ');
   check(list === '', list, w);
+});
+
+Deno.test('73 a node skips the positions that a forged version names', () => {
+  for (const role of ['home', 'facade'] as Role[]) {
+    for (const cleared of [false, true]) {
+      const { w, h, f } = apartClearing();
+      w.setLink(true);
+      put(w, h, 'y');
+      put(w, h, 'z');
+      syncAll(w);
+      const { run, s } = w.node(role);
+      const next = Array.from(
+        { length: 90 },
+        (_, i) => `${run}.${s.seq + 2 + i}`,
+      );
+      w.facade.forge(f.device, P, 'x', [], next);
+      w.calm();
+      if (cleared) w.clear(0);
+      w.calm();
+      const phone = role === 'home' ? h : f;
+      const edited = put(w, phone, 'y');
+      const made = put(w, phone, 'new');
+      erase(w, phone, 'z');
+      check(!next.includes(edited) && !next.includes(made), 'named', w);
+      w.calm();
+      bothShow(w, 'y', edited);
+      bothShow(w, 'new', made);
+      bothShow(w, 'z', undefined);
+      settled(w);
+    }
+  }
 });

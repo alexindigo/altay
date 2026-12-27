@@ -1027,6 +1027,8 @@ export class World implements Hooks {
 
   private newFacade(): void {
     this.pairing++;
+    // The days begin again: this Facade has confirmed nothing yet.
+    for (const t of this.truth.values()) if (!t.cleared) t.met = null;
     this.known.facade.clear();
     this.had.clear();
     this.facade = this.newNode('facade');
@@ -1182,16 +1184,28 @@ export class World implements Hooks {
    */
   forge(phone: Phone, path: string, index: number, most = Infinity): void {
     if (!this.paired) return;
+    // Then Home learns of the forged one before it writes anything else. What it
+    // has written before that is replaced, whatever the rule is.
+    const atOnce = this.link.up && index % 3 === 0 && this.calm();
     const id = this.facade.access(phone.device, path);
     if (typeof id === 'number' || id === 'not in keyring') return;
     const names = [...this.facade.view(id).visible.keys()].sort();
     const [name] = names.splice(index % Math.max(1, names.length), 1);
-    if (names.length === 0) return;
+    if (name === undefined) return;
     const others = names.slice(0, most);
+    // What Home will write next. It must skip these, or nobody sees it.
+    const { run, s } = this.home;
+    const next = Array.from(
+      { length: atOnce ? 1 + index % 16 : 0 },
+      (_, i) => `${run}.${s.seq + 1 + i}`,
+    );
     this.note(`forged at the Facade: ${path}/${name} over ${others}`);
-    if (this.facade.forge(phone.device, path, name, others)) {
+    if (this.facade.forge(phone.device, path, name, others, next)) {
       this.count('forged version that replaces other events');
     }
+    if (next.length === 0) return;
+    this.calm();
+    this.count('forged version that names what Home writes next');
   }
 
   cleanUp(role: Role, early = false): void {
