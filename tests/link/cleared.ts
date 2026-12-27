@@ -4,6 +4,7 @@ import type { Id, Position } from '#altay/contract/ids.ts';
 import { choose, type Held as Ranked } from '#altay/store/choose.ts';
 import { type Database, rows } from '#altay/store/database.ts';
 import { isAccepted, parseToken, tokenOf } from '#altay/store/token.ts';
+import { linkedNames } from '../store/linked-names.ts';
 import type { Held, Picture, SimNode } from './node.ts';
 import { KEEP, type Truth, type World } from './world.ts';
 
@@ -216,21 +217,28 @@ function checkSameAsBefore(w: World, node: SimNode): void {
         .some((t) => wasTrue(t) && t.knew.has(rev));
       if (cleared !== null && !isKnown) back.push(cleared.revision);
     }
-    const then = choose([...heldIn(node, id), ...back].map(named)).visible;
+    const held = heldIn(node, id);
+    const then = choose([...held, ...back].map(named)).visible;
     const { visible, props } = node.view(id);
     const now = new Map(visible);
     if (props !== null) now.set(props.name, props);
+    const winners = back.flatMap(({ rev }) => winnersOver(w, rev))
+      .map((rev) => w.truth.get(rev)!)
+      .map(({ name, uid: uidTag }) => ({ name, uidTag }));
     for (const name of new Set([...then.keys(), ...now.keys()])) {
       const [old, is] = [then.get(name), now.get(name)];
       if (old?.rev === is?.rev) continue;
-      const isContinued = back.some(({ rev }) =>
+      // Something that has nothing to do with this name explains nothing.
+      const names = linkedNames(name, [...held, ...back, ...winners]);
+      const mine = back.filter((one) => names.has(one.name));
+      const isContinued = mine.some(({ rev }) =>
         winnersOver(w, rev).some((one) => continued(w, one, rev))
       );
       if (isContinued) {
         w.count('deleted conflict would be back after a later edit');
-      } else if (back.some(({ rev }) => beatenLater(w, node, rev))) {
+      } else if (mine.some(({ rev }) => beatenLater(w, node, rev))) {
         w.count('deleted conflict would be back, its winner is one now');
-      } else if (is && back.some((one) => newUnderName(w, is, one))) {
+      } else if (is && mine.some((one) => newUnderName(w, is, one))) {
         w.count('another event has the name of a deleted conflict now');
       } else {
         const what = `${node.role} shows ${is?.rev}, not ${old?.rev}`;

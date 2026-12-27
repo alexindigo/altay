@@ -5,7 +5,7 @@ import { Icon, type IconName } from './Icon.tsx';
 export function Notice(props: {
   title: JSX.Element;
   text?: JSX.Element;
-  /** One link or button. */
+  /** One link or button, or `Actions` with the answers to a question. */
   action?: JSX.Element;
   tone?: 'info' | 'warn' | 'ok';
   /** It is the answer to something that was just done, so a screen reader says it at once. */

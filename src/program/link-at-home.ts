@@ -25,6 +25,7 @@ import {
   pairedPeer,
   type Peer,
 } from '#altay/store/link/keep.ts';
+import { readExchange } from '#altay/store/link/exchange.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { readNode } from '#altay/store/log.ts';
 import type { Store } from '#altay/store/store.ts';
@@ -44,6 +45,8 @@ const SHOWN: Record<LinkProblem, Shown | null> = {
   'home-full': null,
   // The pages show it as a paused restore.
   'unrecoverable': null,
+  // The overview asks, also while Home cannot reach the Facade.
+  'unexpected-rollback': null,
 };
 
 export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
@@ -128,6 +131,7 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
     return {
       waiting: status !== undefined && status.lastExchange === null,
       unrecoverable: status?.unrecoverable ?? [],
+      asked: readExchange(db).asked,
       lostDevices: row<{ n: number }>(
         db,
         'SELECT count(*) AS n FROM lost_devices',
@@ -142,6 +146,10 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
 
   async acceptLoss(collections: Id[]): Promise<void> {
     await this.#links.giveUp(collections);
+    this.#running?.retry();
+  }
+
+  retry(): void {
     this.#running?.retry();
   }
 

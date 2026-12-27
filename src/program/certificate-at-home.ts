@@ -36,6 +36,8 @@ export class CertificateAtHome {
   readonly #now: () => number;
   /** What the Facade said last. */
   #status: TlsStatus | null = null;
+  /** It says that one is ready, and Home cannot use that. */
+  #isUnusable = false;
   #serve: (credential: Credential) => void = () => {};
 
   constructor(options: CertificateAtHomeOptions) {
@@ -67,8 +69,8 @@ export class CertificateAtHome {
     const { served } = stored.read();
     const end = served === null ? 0 : lifetime(served.cert).to;
     const until = end > this.#now() ? end : null;
-    if (isPaired && this.#status?.state === 'failed') {
-      const reason = this.#status.error;
+    if (isPaired && (this.#status?.state === 'failed' || this.#isUnusable)) {
+      const reason = this.#isUnusable ? 'unusable' : this.#status!.error;
       return { state: 'failed', source: 'server', reason, validUntil: until };
     }
     if (until !== null) {
@@ -86,12 +88,13 @@ export class CertificateAtHome {
     const status = await link.call('getTls', {});
     this.#status = status;
     this.#take(status, wanted);
-    return PAUSES[status.state];
+    return this.#isUnusable ? PAUSES.failed : PAUSES[status.state];
   }
 
   /** The Facade is gone, and what it said too. Its last chain works until it ends. */
   forget(): void {
     this.#status = null;
+    this.#isUnusable = false;
   }
 
   /** What a new Facade is asked for. Its key was never used before. */
@@ -119,10 +122,12 @@ export class CertificateAtHome {
     const { stored, files, onReplaced } = this.#options;
     const { served } = stored.read();
     const found = homeCredential(status, [wanted.key]);
-    if (found === null || found.cert === served?.cert) return;
+    const isGood = found !== null && isUsable(found, wanted.name, this.#now());
+    // While it gets a new one, the Facade can still have one for the name or the key before.
+    this.#isUnusable = status.state === 'ready' && !isGood;
+    // The one that is served stays, or none: phones must be able to use what takes its place.
+    if (!isGood || found.cert === served?.cert) return;
     const isReplaced = served !== null && served.key !== found.key;
-    // The one before ends then, so phones must be able to use this one.
-    if (isReplaced && !isUsable(found, wanted.name, this.#now())) return;
     // Nothing is revoked before this is served.
     if (files === null) this.#serve(found);
     stored.change((state) => withChain(state, found));

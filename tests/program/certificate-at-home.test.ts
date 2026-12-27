@@ -1,5 +1,11 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
-import { type Credential, pinOfPrivateKey } from '#altay/net/certificate.ts';
+import { lifetime } from '#altay/net/acme/chain.ts';
+import {
+  type Credential,
+  pinOfPrivateKey,
+  readPrivateKey,
+  spkiOf,
+} from '#altay/net/certificate.ts';
 import type { PutTlsRequest, TlsStatus } from '#altay/net/link-calls.ts';
 import {
   CertificateAtHome,
@@ -7,6 +13,7 @@ import {
 } from '#altay/program/certificate-at-home.ts';
 import { validUntil } from '#altay/program/certificate-files.ts';
 import type { HomeCertificate } from '#altay/store/link/keep.ts';
+import { createAuthority, type Issue, issue } from '../net/acme/fake-ca.ts';
 import { authority, NAME } from './setup.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -191,6 +198,84 @@ Deno.test('the certificate of a Facade before is served until the new one can ta
   assertEquals([world.served, world.state.revoke], [[mine], [old]]);
   await world.ask(certificate);
   assertEquals(world.steps.length, 3);
+});
+
+Deno.test('a useless certificate with the right key never takes the place of a good one', async () => {
+  const world = new World();
+  const certificate = world.certificate();
+  const good = await authority.server({ dns: NAME });
+  const { key } = good;
+  world.state.wanted = { name: NAME, key, mode: 'production' };
+  world.deliver(good);
+  await world.ask(certificate);
+  const { now } = world;
+  const make = (change: Partial<Issue>) =>
+    issue({
+      subject: 'server',
+      issuer: 'fake root',
+      issuerKey: authority.key,
+      spki: spkiOf(readPrivateKey(key)!),
+      dns: NAME,
+      from: now - DAY,
+      to: now + DAY,
+      ...change,
+    });
+  const useless: [string, string][] = [
+    ['name', await make({ dns: 'other.example.org' })],
+    ['too late', await make({ to: now - 1000 })],
+    ['too early', await make({ from: now + DAY / 2 })],
+    ['chain', await make({}) + (await createAuthority()).root],
+  ];
+  for (const [what, cert] of useless) {
+    world.deliver({ cert, key });
+    const pause = await world.ask(certificate);
+    assertEquals([certificate.credential, world.served], [good, [good]], what);
+    const view = certificate.view(true);
+    assert(view.state === 'failed' && view.reason === 'unusable', what);
+    assertEquals(view.validUntil, lifetime(good.cert).to);
+    assert(pause <= 60_000);
+  }
+  // A key that is not the one of Home, though it says that everything is ready.
+  world.deliver(await authority.server({ dns: NAME }));
+  await world.ask(certificate);
+  assertEquals([certificate.credential, certificate.view(true).state], [
+    good,
+    'failed',
+  ]);
+  // A renewed one that can be used is served, and nothing is wrong any more.
+  const renewed = { cert: await make({ to: now + 2 * DAY }), key };
+  world.deliver(renewed);
+  await world.ask(certificate);
+  assertEquals(certificate.credential, renewed);
+  assertEquals(certificate.view(true).state, 'ready');
+});
+
+Deno.test('the first certificate has to be usable too', async () => {
+  const world = new World();
+  const certificate = world.certificate();
+  const other = await authority.server({ dns: 'other.example.org' });
+  const mine = await authority.server({ dns: NAME });
+  world.state.wanted = { name: NAME, key: other.key, mode: 'production' };
+  world.deliver(other);
+  // While it gets one, a Facade can still have the one for the name before.
+  world.status.state = 'pending';
+  await world.ask(certificate);
+  assertEquals(certificate.view(true), { state: 'waiting' });
+  world.deliver(other);
+  await world.ask(certificate);
+  assertEquals([certificate.credential, world.served], [null, []]);
+  assertEquals(certificate.view(true), {
+    state: 'failed',
+    source: 'server',
+    reason: 'unusable',
+    validUntil: null,
+  });
+  certificate.forget();
+  assertEquals(certificate.view(true), { state: 'waiting' });
+  world.state.wanted.key = mine.key;
+  world.deliver(mine);
+  await world.ask(certificate);
+  assertEquals(certificate.credential, mine);
 });
 
 Deno.test('while the new certificate cannot be served, the old one stays valid', async () => {

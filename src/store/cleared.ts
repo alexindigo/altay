@@ -115,17 +115,17 @@ export function applyCleared(
 
 /**
  * Part of a transaction, Home only: the marks in `all`. Only Home makes marks. So it takes nothing from them, also not
- * for a mark that it has, unless it was rolled back itself (8.4, at the `hello` of this exchange): then it takes them
- * all. Returns the false ones, which it has never made. The admin must be told of them.
+ * for a mark that it has, unless it was restored itself (amendment 25, at the `hello` of this exchange): then it takes
+ * them all. Returns the false ones, which it has never made. The admin must be told of them.
  */
 export function takeCleared(
   store: Store,
   db: Database,
   prepared: readonly PreparedCleared[],
-  { rolledBack, now }: { rolledBack: boolean; now: number },
+  { restored, now }: { restored: boolean; now: number },
 ): ClearedMark[] {
   if (store.role !== 'home') throw new Error('only Home asks for `all`');
-  if (rolledBack) {
+  if (restored) {
     mergeCleared(store, db, prepared, now);
     return [];
   }

@@ -3,6 +3,7 @@ import { assert, assertEquals, assertMatch } from '@std/assert';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import { encodePairingCode } from '#altay/net/pairing-code.ts';
 import { beginReview } from '#altay/store/admin/restores.ts';
+import { readExchange } from '#altay/store/link/exchange.ts';
 import { event } from '../store/setup.ts';
 import { openNamed } from './family.ts';
 import { newId } from '#altay/crypto/ids.ts';
@@ -677,6 +678,7 @@ Deno.test('after a restore the admin sees every difference, and ends the review'
   exchange.result = {
     waiting: true,
     unrecoverable: [lost],
+    asked: false,
     lostDevices: 2,
     differences: [
       { device: device.id, collection: family, home: 'write', facade: 'read' },
@@ -723,6 +725,32 @@ Deno.test('after a restore the admin sees every difference, and ends the review'
   await browser.refused('POST /recovery/finish', 'not_ready');
   exchange.result = { ...exchange.result, waiting: false };
   assertEquals(await browser.call('POST /recovery/finish'), { state: 'none' });
+});
+
+Deno.test('the admin says that Home was restored, but only when asked', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { node, exchange } = web;
+  const { browser } = mara;
+  const kinds = async () =>
+    (await browser.call('GET /overview')).attention.map(({ kind }) => kind);
+  const state = () => node.read((db) => readExchange(db));
+  assertEquals(await browser.call('POST /recovery/confirm'), { state: 'none' });
+  assertEquals((await state()).expected, false);
+
+  await node.sql('INSERT INTO exchange (id, asked) VALUES (1, 1)');
+  exchange.result = { ...exchange.result, asked: true, waiting: true };
+  assertEquals(await kinds(), ['unexpected-restore']);
+  await jun.browser.refused('POST /recovery/confirm', 'admin_only');
+  exchange.retries = 0;
+  const review = await browser.call('POST /recovery/confirm');
+  assert(review.state === 'review');
+  assertEquals([review.waiting, review.backupAt], [true, null]);
+  const { expected, asked } = await state();
+  assertEquals([expected, asked, exchange.retries], [true, false, 1]);
+  // Nobody has to sign in again for that.
+  exchange.result = { ...exchange.result, asked: false };
+  assertEquals(await kinds(), ['recovery']);
 });
 
 Deno.test('conflicts and history over the web', async () => {

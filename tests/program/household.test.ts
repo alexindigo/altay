@@ -160,6 +160,77 @@ Deno.test('a restored Home gets back what only the Facade still has', async () =
   });
 });
 
+Deno.test('a database that was put back by hand waits for the admin, also after a restart', async () => {
+  await using house = new Household();
+  const { home: folder } = house;
+  const database = databaseIn(folder.data);
+  const copy = `${folder.dir}/copy.sqlite`;
+  await house.startFacade();
+  let phone: Phone;
+  let lost: string;
+  await folder.run(async (home) => {
+    const browser = await setUp(home);
+    await pair(browser, house.pairingCode());
+    const login = await addDevice(browser);
+    lost = (await addDevice(browser)).id;
+    const near = house.near(home);
+    phone = new Phone(login, await calendarOf(near, login));
+    await phone.save(near, 'a.ics', event('a', 'Before'));
+    await pairedAgain(home);
+  });
+  // The program has ended, so the one file has everything. A snapshot of the machine does the same.
+  assert(
+    ![...Deno.readDirSync(folder.data)].some(({ name }) =>
+      name.endsWith('-wal')
+    ),
+  );
+  Deno.copyFileSync(database, copy);
+  await folder.run(async (home) => {
+    const browser = browserAt(home);
+    await browser.signIn('anna', PASSWORD);
+    await browser.call('DELETE /devices/:device', { path: [lost] });
+    await phone.save(house.near(home), 'b.ics', event('b', 'Afterwards'));
+    await pairedAgain(home);
+  });
+  Deno.copyFileSync(copy, database);
+
+  const asks = async (browser: Browser) => {
+    const { attention } = await browser.call('GET /overview');
+    return attention.some(({ kind }) => kind === 'unexpected-restore');
+  };
+  const devices = async (browser: Browser) =>
+    (await browser.call('GET /devices')).devices.map(({ id }) => id);
+  const seen = async (home: Home) => {
+    phone.items.clear();
+    await phone.refresh(house.near(home));
+    return phone.titles();
+  };
+  await folder.run(async (home) => {
+    const browser = browserAt(home);
+    await browser.signIn('anna', PASSWORD);
+    await until(() => asks(browser), 'the question');
+    assertEquals(await seen(home), { 'a.ics': 'Before' });
+    assert((await devices(browser)).includes(lost));
+  });
+  await house.stopFacade();
+  await folder.run(async (home) => {
+    const browser = browserAt(home);
+    await browser.signIn('anna', PASSWORD);
+    // Nobody can ask the Facade now, and Home still knows.
+    assert(await asks(browser));
+    await house.startFacade();
+    await browser.call('POST /recovery/confirm');
+    await until(async () => {
+      const state = await browser.call('GET /recovery');
+      return state.state === 'review' && !state.waiting;
+    }, 'everything from the Facade');
+    assert(!await asks(browser));
+    const all = { 'a.ics': 'Before', 'b.ics': 'Afterwards' };
+    assertEquals(await seen(home), all);
+    assert(!(await devices(browser)).includes(lost));
+  });
+});
+
 Deno.test('a Facade without a Home tells strangers nothing', async () => {
   await using house = new Household();
   await house.startFacade();

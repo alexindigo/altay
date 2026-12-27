@@ -367,7 +367,7 @@ export async function take(
   ...page: Page[]
 ): Promise<ClearedMark[]> {
   const { store } = nodeAt(world, side);
-  const rolledBack = world.restored.has(side);
+  const restored = world.restored.has(side);
   return await store.write(async (db) => {
     const parts: (Arrival[] | { marks: PreparedCleared[] })[] = [];
     for (const part of page) {
@@ -382,7 +382,7 @@ export async function take(
       parts.flatMap((part) => {
         if (!('marks' in part)) applyImport(store, db, part, now);
         else if (side === 'facade') applyCleared(store, db, part.marks, now);
-        else return takeCleared(store, db, part.marks, { rolledBack, now });
+        else return takeCleared(store, db, part.marks, { restored, now });
         return [];
       })
     );

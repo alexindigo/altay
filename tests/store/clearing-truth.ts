@@ -2,6 +2,7 @@
 import { assert } from '@std/assert';
 import type { Position } from '#altay/contract/ids.ts';
 import { choose, type Held } from '#altay/store/choose.ts';
+import { linkedNames } from './linked-names.ts';
 import { heldIn } from './setup.ts';
 import {
   choiceAt,
@@ -104,17 +105,23 @@ export async function requireSameWithThem(
     .filter((lost) => !all.some((t) => t.gone !== 'lost' && knew(t, lost)));
   const then = choose([...held, ...back]).visible;
   const now = (await choiceAt(world, side)).visible;
+  const winners = back.flatMap(({ rev }) => winnersOver(world, rev));
+  const versions = [...held, ...back, ...winners]
+    .map(({ object, uidTag }) => ({ name: object, uidTag }));
   for (const object of new Set([...then.keys(), ...now.keys()])) {
     const is = now.get(object);
     if (then.get(object)?.rev === is?.rev) continue;
-    const isContinued = back.some((lost) =>
+    // Something that has nothing to do with this name explains nothing.
+    const names = linkedNames(object, versions);
+    const mine = back.filter((lost) => names.has(lost.object));
+    const isContinued = mine.some((lost) =>
       winnersOver(world, lost.rev).some((one) => continued(world, one, lost))
     );
     if (isContinued) count(world, 'would be back after a later edit');
-    else if (await someOf(back, (lost) => isBeatenLater(world, side, lost))) {
+    else if (await someOf(mine, (lost) => isBeatenLater(world, side, lost))) {
       count(world, 'would be back, its winner is a conflict now');
     } else if (
-      is !== undefined && back.some((lost) => isNewUnderName(world, is, lost))
+      is !== undefined && mine.some((lost) => isNewUnderName(world, is, lost))
     ) count(world, 'another event has its name now');
     else throw new Error(`apps would see something else at ${side}`);
   }

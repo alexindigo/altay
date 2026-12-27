@@ -5,6 +5,7 @@ import { type CatchUp, CatchUps } from './catch-up.ts';
 import {
   createFile,
   type Database,
+  isConstraint,
   isFull,
   migrate,
   openReader,
@@ -16,6 +17,7 @@ import {
 import {
   createNode,
   currentRun,
+  hasAhead,
   readNode,
   type Role,
   startRun,
@@ -47,13 +49,13 @@ const MAX_IDLE_READERS = 4;
 
 export class Store {
   readonly role: Role;
-  readonly run: Id = newId();
   readonly clock: () => number;
   readonly catchUps: CatchUps;
   readonly #path: string;
   readonly #db: Database;
   readonly #reserve: Reserve;
   readonly #idle: Database[] = [];
+  #run: Id = newId();
   #view: Id = newId();
   #last: Promise<unknown> = Promise.resolve();
   #writing = false;
@@ -105,6 +107,29 @@ export class Store {
     startRun(this.#db, this.run);
   }
 
+  /** Changes only within a write, and then as with a restart. */
+  get run(): Id {
+    return this.#run;
+  }
+
+  /**
+   * Within a write, outside of `commit`: what a restart would do, because somebody has positions that this run has not
+   * reached yet. They stay theirs, and the next ones here are new.
+   */
+  beginRun(): void {
+    if (!this.#writing) throw new Error('not in a write');
+    const next = newId();
+    this.#makingRoom(() =>
+      transaction(this.#db, () => {
+        this.#requireRun();
+        startRun(this.#db, next);
+      })
+    );
+    this.#run = next;
+    this.newView();
+    this.#tell();
+  }
+
   /** Tokens given out under another view are refused (section 3). */
   get view(): Id {
     return this.#view;
@@ -142,9 +167,24 @@ export class Store {
    */
   commit<T>(change: () => T, { urgent = false } = {}): T {
     if (!this.#writing) throw new Error('not in a write');
-    const result = this.#transact(change, urgent);
+    let result: T;
+    try {
+      result = this.#transact(change, urgent);
+    } catch (error) {
+      if (isConstraint(error)) this.#leaveTaken();
+      throw error;
+    }
     this.#tell();
     return result;
+  }
+
+  /** A write needed a position that is taken. The next ones must not fail in the same way. */
+  #leaveTaken(): void {
+    try {
+      if (hasAhead(this.#db, this.run)) this.beginRun();
+    } catch (error) {
+      this.#report(error);
+    }
   }
 
   /** The change is on disk. Whatever a listener does, the write has succeeded. */
@@ -188,8 +228,7 @@ export class Store {
     if (!urgent && !this.#reserve.refill()) throw this.#refuse();
     const attempt = () =>
       transaction(this.#db, () => {
-        // Another process that opened the database has taken over.
-        if (currentRun(this.#db) !== this.run) throw new Error('replaced');
+        this.#requireRun();
         return change();
       });
     if (urgent) return this.#makingRoom(attempt);
@@ -198,6 +237,11 @@ export class Store {
     } catch (error) {
       throw isFull(error) ? this.#refuse() : error;
     }
+  }
+
+  /** Another process that opened the database may have taken over. */
+  #requireRun(): void {
+    if (currentRun(this.#db) !== this.run) throw new Error('replaced');
   }
 
   /** Repeats `work` with more and more of the reserve while the disk is full. */

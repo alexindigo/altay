@@ -125,6 +125,33 @@ export function contains(db: Database, cut: Cut): boolean {
       ) !== undefined;
 }
 
+/** Is this a position in any run of this node, also one that its log has not reached? */
+export function isOwn(db: Database, cut: Cut): boolean {
+  const at = cut === null ? null : parsePosition(cut);
+  return at !== null &&
+    row(db, 'SELECT 1 FROM runs WHERE run = ?', at.run) !== undefined;
+}
+
+/** A position that this process will use itself. Nobody can have it yet, except after `goesOnTwice`. */
+export function isAhead(db: Database, run: Id, cut: Cut): boolean {
+  const at = cut === null ? null : parsePosition(cut);
+  return at !== null && at.run === run && at.seq > readNode(db).seq;
+}
+
+/** Is something stored at a position that this process will use itself? */
+export function hasAhead(db: Database, run: Id): boolean {
+  const { seq } = readNode(db);
+  return ['revisions', 'refused'].some((table) =>
+    row(
+      db,
+      `SELECT 1 FROM ${table} WHERE rev > ?1 || '.' AND rev < ?1 || '/'
+         AND CAST(substr(rev, 28) AS INTEGER) > ?2 LIMIT 1`,
+      run,
+      seq,
+    ) !== undefined
+  );
+}
+
 /** Has this node processed the peer's log up to here? */
 export function hasProcessed(db: Database, cut: Cut): boolean {
   if (cut === null) return true;

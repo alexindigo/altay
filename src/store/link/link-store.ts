@@ -2,7 +2,6 @@
 // is one transaction. Its guard runs inside: it throws when the session has ended, and then nothing changes.
 import type { Cut, Id, Position, Run } from '#altay/contract/ids.ts';
 import type {
-  ClearedMark,
   Entry,
   LogPage,
   RefusedEntry,
@@ -16,7 +15,14 @@ import { prepareCleared, type PreparedCleared } from '../cleared.ts';
 import { type Database, rows, run } from '../database.ts';
 import { Draft } from '../draft.ts';
 import { prepareImport } from '../import.ts';
-import { contains, hasProcessed, readNode, type Role } from '../log.ts';
+import {
+  contains,
+  hasProcessed,
+  isAhead,
+  isOwn,
+  readNode,
+  type Role,
+} from '../log.ts';
 import { prepareRefused } from '../refuse.ts';
 import type { Store } from '../store.ts';
 import { applyEntries, dropCollection, reject } from './apply.ts';
@@ -25,8 +31,10 @@ import { processedUpTo, rolledBack, seqOf } from './cuts.ts';
 import {
   forgetExchange,
   type Greeting,
+  readExchange,
   receiveHello,
   resumed,
+  UnexpectedRollback,
 } from './exchange.ts';
 import { type Peer, writeLink } from './keep.ts';
 import { PAGE_LIMITS, type PageLimits } from './limits.ts';
@@ -42,7 +50,11 @@ import {
   setProcessed,
   stateOf,
 } from './peer.ts';
-import { prepareTakeOver, type TakeOver } from './take-over.ts';
+import {
+  type FalseRemovals,
+  prepareTakeOver,
+  type TakeOver,
+} from './take-over.ts';
 
 export type Guard = () => void;
 
@@ -54,10 +66,25 @@ export class WrongCutError extends Error {
   }
 }
 
+/** The Facade gives something a position that only Home can give. Nothing of the page is applied. */
+export class FalsePositionError extends Error {
+  override name = 'FalsePositionError';
+  constructor() {
+    super('a position of this node from the peer');
+  }
+}
+
+function requireNone(
+  cuts: readonly Cut[],
+  isFalse: (cut: Cut) => boolean,
+): void {
+  if (cuts.some(isFalse)) throw new FalsePositionError();
+}
+
 export type TakenOver = {
   merged: Position;
-  /** Deleted conflicts that Home has never deleted. The admin must be told of them. */
-  falseMarks: ClearedMark[];
+  /** What Home has never removed. It was ignored, and the admin must be told of it. */
+  falseRemovals: FalseRemovals;
 };
 
 export class LinkStore {
@@ -121,6 +148,19 @@ export class LinkStore {
     this.#store.setCatchUp(run);
   }
 
+  /** Changes when this node must not go on with its run. The session ends then, as with a restart. */
+  get run(): Id {
+    return this.#store.run;
+  }
+
+  /**
+   * The peer has more of the present run than this node: the machine goes on from a snapshot with its memory in it. This
+   * run would give positions to new changes that others have already.
+   */
+  #goesOnTwice(db: Database, { processed }: State): boolean {
+    return isAhead(db, this.#store.run, processed);
+  }
+
   /** `change` runs in a transaction of its own. */
   async #commit<T>(
     guard: Guard,
@@ -156,6 +196,14 @@ export class LinkStore {
     after: Cut,
     guard: Guard,
   ): Promise<void> {
+    if (this.role === 'home') {
+      this.#look((db) =>
+        requireNone(
+          [through, ...entries.map(({ at }) => at)],
+          (at) => isOwn(db, at),
+        )
+      );
+    }
     requireOrder(after, { entries, through });
     const removes = entries.some(({ type }) => type === 'device-removed');
     await this.#store.write(async (db) => {
@@ -218,17 +266,27 @@ export class LinkStore {
 
   // The beginning of a session (8.4)
 
-  /** Home: the Facade's answer to `hello`. */
+  /** Home: the Facade's answer to `hello`. Throws `UnexpectedRollback` when the admin has to say what is true. */
   async greeted(
     theirs: State,
     filled: boolean,
     guard: Guard,
   ): Promise<Greeting> {
     this.#endMerge();
-    const greeting = await this.#commit(guard, (db) => {
-      dropAside(db);
-      return receiveHello(db, theirs, filled, this.#store.clock());
-    }, true);
+    const store = this.#store;
+    const greeting = await store.write((db) => {
+      const wasAsked = readExchange(db).asked;
+      const isTwice = this.#goesOnTwice(db, theirs);
+      const found = store.commit(() => {
+        guard();
+        dropAside(db);
+        return receiveHello(db, theirs, filled, store.clock());
+      }, { urgent: true });
+      // At the first question already, because Home goes on saving until the answer. Not each time it is asked again.
+      if (isTwice && (found !== null || !wasAsked)) store.beginRun();
+      return Promise.resolve(found);
+    });
+    if (greeting === null) throw new UnexpectedRollback();
     if (greeting.newView) this.#store.newView();
     return greeting;
   }
@@ -238,14 +296,20 @@ export class LinkStore {
     theirs: State,
     guard: Guard,
   ): Promise<{ filled: boolean } & State> {
-    const { newView, answer } = await this.#commit(guard, (db) => {
-      dropAside(db);
-      const before = stateOf(db, this.#store.clock());
-      const back = rolledBack(before, theirs);
-      const news = receiveTable(db, theirs.runs);
-      const filled = readNode(db).filled === 1;
-      return { newView: back || news, answer: { filled, ...before } };
-    }, true);
+    const store = this.#store;
+    const { newView, answer } = await store.write((db) => {
+      guard();
+      // Before the answer, so that Home hears of the new run.
+      if (this.#goesOnTwice(db, theirs)) store.beginRun();
+      return Promise.resolve(store.commit(() => {
+        dropAside(db);
+        const before = stateOf(db, store.clock());
+        const back = rolledBack(before, theirs);
+        const news = receiveTable(db, theirs.runs);
+        const filled = readNode(db).filled === 1;
+        return { newView: back || news, answer: { filled, ...before } };
+      }, { urgent: true }));
+    });
     if (newView) this.#store.newView();
     return answer;
   }
@@ -258,7 +322,21 @@ export class LinkStore {
 
   /** On disk, and without any effect until `takeOver` or `resume`. */
   async putAside(page: AllPage | MergePage, guard: Guard): Promise<void> {
-    await this.#commit(guard, (db) => putAside(db, page));
+    await this.#commit(guard, (db) => {
+      // An honest Facade can have versions of the present run, but none that Home has not made yet.
+      if ('refused' in page) {
+        const { revisions, refused, removed } = page;
+        requireNone(
+          refused.map(({ revision }) => revision.rev),
+          (at) => isOwn(db, at),
+        );
+        requireNone(
+          [...revisions, ...removed.cleared].map(({ rev }) => rev),
+          (at) => isAhead(db, this.#store.run, at),
+        );
+      }
+      putAside(db, page);
+    });
   }
 
   async dropAside(): Promise<void> {
@@ -276,18 +354,18 @@ export class LinkStore {
     const result = await store.write(async (db) => {
       const plan = await prepareTakeOver(store, db, exchange);
       if (plan.unrecoverable !== null) return plan;
-      const { merged, falseMarks } = store.commit(() => {
+      const taken = store.commit(() => {
         guard();
         return plan.apply();
       });
       this.#endMerge();
       // Within the write, so that nothing later is in this view.
-      this.#merging = { ...store.openSnapshot(), home: merged };
-      return { merged, falseMarks, removes: plan.removes };
+      this.#merging = { ...store.openSnapshot(), home: taken.merged };
+      return { taken, removes: plan.removes };
     });
     if ('unrecoverable' in result) return result;
     if (result.removes) store.truncateLog();
-    return { merged: result.merged, falseMarks: result.falseMarks };
+    return result.taken;
   }
 
   /** Home, step 4: what it held when it logged `merged`. */
