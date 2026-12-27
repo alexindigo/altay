@@ -21,6 +21,7 @@ import { type Bytes, toBase64 } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { sealKeyring } from '#altay/crypto/keyring.ts';
 import { collectionKeys, deviceKeys, newRoot } from '#altay/crypto/keys.ts';
+import { sealRevision } from '#altay/crypto/revision.ts';
 import { formatPassword, newPassword } from '#altay/crypto/password.ts';
 import {
   type HomeDevice,
@@ -365,6 +366,24 @@ export async function pair(): Promise<Pair> {
   };
 }
 
+/** A version as a Facade can make it that follows no rule about positions. Nothing stores it. */
+export async function sealAt(
+  rev: Position,
+  roots: CollectionRoots & { id: Id },
+  name: string,
+  item: NewItem,
+  { replaces, time }: { replaces: Mark[]; time: number },
+): Promise<Revision> {
+  return await sealRevision(
+    await collectionKeys(roots),
+    { collection: roots.id, rev, key: roots.seals.at(-1)!.key, replaces, time },
+    { kind: 'item', name, uid: uidIn(item), ...item },
+  );
+}
+
+const uidIn = ({ body }: NewItem): string | null =>
+  /^UID:(.*?)\r?$/m.exec(body)?.[1] ?? null;
+
 /**
  * Somebody who took over the Facade writes a version that says that it replaces all these. It is so old that it loses.
  * Returns its position.
@@ -376,14 +395,13 @@ export async function forge(
   item: NewItem,
   replaces: Mark[],
 ): Promise<Position> {
-  const uid = /^UID:(.*?)\r?$/m.exec(item.body)?.[1] ?? null;
   return await store.write(async (db) => {
     const draft = new Draft(store.run, db);
     const { key } = roots.seals.at(-1)!;
     const { revision } = await draft.seal(
       await collectionKeys(roots),
       { collection: roots.id, key, replaces, time: 1 },
-      { kind: 'item', name, uid, ...item },
+      { kind: 'item', name, uid: uidIn(item), ...item },
     );
     store.commit(() => applyDraft(store, db, draft, store.clock()));
     return revision.rev;

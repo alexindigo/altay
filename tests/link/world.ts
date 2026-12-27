@@ -14,11 +14,12 @@ import { clearConflictsBefore } from '#altay/store/cleared.ts';
 import { rows } from '#altay/store/database.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import { readExchange } from '#altay/store/link/exchange.ts';
-import type { Role } from '#altay/store/log.ts';
+import { readNode, type Role } from '#altay/store/log.ts';
 import { AccessLostError } from '#altay/store/place.ts';
 import { splitMarks } from '#altay/store/revisions.ts';
 import { NotFilledError } from '#altay/store/vault.ts';
 import { OpenError } from '#altay/crypto/errors.ts';
+import { markOf } from '#altay/crypto/ids.ts';
 import {
   event,
   forge,
@@ -1387,6 +1388,8 @@ export class World implements Names {
 
   async #newFacade(): Promise<void> {
     this.#pairing++;
+    // The days begin again: this Facade has confirmed nothing yet.
+    for (const t of this.truth.values()) if (!t.cleared) t.met = null;
     this.known.facade.clear();
     this.had.clear();
     this.network.abandon();
@@ -1623,16 +1626,28 @@ export class World implements Names {
 
   /**
    * Somebody who took over the Facade writes a version of one event that claims to replace all others of that calendar,
-   * or only one, and loses at once.
+   * or only one, and loses at once. Sometimes it also names what Home will write next, which Home must skip. But only if
+   * it learns of that at once: what it has written before that is replaced.
    */
   async forge(phone: Phone, path: string, at: number, most = 1e9) {
     const node = this.facade;
     const id = node.accessOf(phone.device).get(path);
     if (!this.paired || id === undefined) return;
+    const atOnce = this.network.up && at % 3 === 0 && await this.calm();
+    // Calm takes time, and the admin may have decided something.
+    if (!node.accessOf(phone.device).has(path)) return;
     const { visible } = node.view(id);
     const names = [...visible.keys()].sort();
     const [name] = names.splice(at % Math.max(1, names.length), 1);
-    if (names.length === 0) return;
+    if (name === undefined) return;
+    const { home } = this;
+    const { seq } = home.look(readNode);
+    const next = await Promise.all(
+      Array.from(
+        { length: atOnce ? 1 + at % 16 : 0 },
+        (_, i) => markOf(`${home.store.run}.${seq + 1 + i}`),
+      ),
+    );
     const over = names.slice(0, most).map((one) => visible.get(one)!);
     const entry = node.keyringOf(phone.device)!.collections
       .find((one) => one.id === id)!;
@@ -1648,10 +1663,14 @@ export class World implements Names {
           { ...entry, seals: entry.seals.slice(0, 1) }, // every device has it
           name,
           item,
-          [...new Set(marks)].slice(0, 100),
+          [...new Set([...next, ...marks])].slice(0, 100),
         ),
     );
     this.count('forged version that replaces other events');
+    if (atOnce) {
+      await this.calm();
+      this.count('forged version that names what Home writes next');
+    }
     await this.after();
   }
 

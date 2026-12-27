@@ -34,6 +34,7 @@ import {
   type Pair,
   pair,
   requireConsistent,
+  sealAt,
   send,
   shownIn,
   type TestNode,
@@ -517,7 +518,7 @@ Deno.test('an object with an old deletion stays while its event was just replace
   await requireConsistent(home);
 });
 
-Deno.test('a forged version that names later edits of Home does not end their history', async () => {
+Deno.test('a forged version that names later edits does not end their history', async () => {
   for (const edited of ['before', 'after'] as const) {
     await using both = await pair();
     const { home, facade, clock, entry } = both;
@@ -525,33 +526,30 @@ Deno.test('a forged version that names later edits of Home does not end their hi
     const before = parseEtag(etagOf(await here.put('x', event('u', '1'), {})))!;
     await here.put('y', event('v', 'other'), {});
     await exchange(both);
-    // The positions that Home will use next. The Facade knows its run and its counter.
-    const [run, seq] = before.rev.split('.');
-    const next = await Promise.all(
-      Array.from(
-        { length: 9 },
-        (_, i) => markOf(`${run}.${Number(seq) + i + 2}`),
-      ),
-    );
-    await forge(facade, entry, 'y', event('v', 'lie'), next);
+    const later = `${facade.store.run}.100`;
+    const lie = [await markOf(later)];
+    await forge(facade, entry, 'y', event('v', 'lie'), lie);
     await exchange(both);
-    // Home can delete it before or after it gets to these positions.
+    // Home can delete it before or after there is a version at this position. An honest node would skip it.
     clock.tick();
     if (edited === 'after') assertEquals(await clear(home), 1);
     clock.tick(KEEP_MS);
-    const later = parseEtag(etagOf(await here.put('x', event('u', '2'), {})))!;
-    await exchange(both);
+    const replaces = [await markOf(before.rev)];
+    const time = clock.time;
+    await importRevisions(home.store, [
+      await sealAt(later, entry, 'x', event('u', '2'), { replaces, time }),
+    ]);
     if (edited === 'before') assertEquals(await clear(home), 1);
     for (const time of [0, KEEP_MS - 1]) {
       clock.tick(time);
       await clean(home.store);
-      for (const { rev } of [before, later]) {
+      for (const rev of [before.rev, later]) {
         assertEquals(await holds(home, rev), true, edited);
       }
     }
     clock.tick(1);
     await clean(home.store);
-    assertEquals(await holds(home, later.rev), false);
+    assertEquals(await holds(home, later), false);
     await requireConsistent(home);
   }
 });
