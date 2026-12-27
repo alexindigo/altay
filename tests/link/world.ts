@@ -260,6 +260,7 @@ export class World implements Names {
   #lies = 0;
   /** How many more pages of the Facade have a version at a position that Home will use itself. */
   #falsePositions = 0;
+  readonly #claimed = new Set<Position>();
   readonly #lied = new WeakSet<State>();
   /** The last question of Home comes from such a lie. */
   #wasLiedTo = false;
@@ -270,7 +271,6 @@ export class World implements Names {
   #devices: Map<Id, string> = new Map();
   #merged: string | null = null;
   #decided = 'null';
-  readonly #differences = new Set<string>();
   #writing: Writing | null = null;
   readonly #backups: Backup[] = [];
   readonly #usedPaths = new Set<string>();
@@ -683,10 +683,12 @@ export class World implements Names {
     const { store, picture } = this.home;
     const [collection] = picture.paths.values();
     const { seq } = this.home.look(readNode);
+    const rev = `${store.run}.${seq + by}`;
+    this.#claimed.add(rev);
     return {
       collection: collection ?? newId(),
       object: newId(),
-      rev: `${store.run}.${seq + by}`,
+      rev,
       key: newId(),
       replaces: [],
       kind: 'item',
@@ -696,8 +698,17 @@ export class World implements Names {
     };
   }
 
-  refusedPage(): void {
-    this.count('page with a false position refused');
+  tookPage(positions: readonly Position[], isRefused: boolean): void {
+    if (this.attack !== null) return;
+    if (isRefused) this.count('page with a false position refused');
+    const wrong = positions.filter((at) => this.#claimed.has(at));
+    if (isRefused && wrong.length === 0) {
+      this.fail('9-refuses', 'Home refuses an honest page');
+    }
+    const { quarantined } = this.home.picture;
+    if (wrong.some((at) => quarantined.has(at))) {
+      this.fail('9-position', 'Home has something at a position of its own');
+    }
   }
 
   asked(theirs: State): void {
@@ -834,9 +845,8 @@ export class World implements Names {
       rows<Row>(db, 'SELECT * FROM access_differences')
     );
     for (const { device, collection, result, time } of found) {
-      const one = `${device} ${collection} ${time}`;
-      if (result !== null || this.#differences.has(one)) continue;
-      this.#differences.add(one);
+      // Only what this exchange has listed: the time is the one of its transaction.
+      if (result !== null || time !== home.clock()) continue;
       this.note(`    listed: ${device} has no access to ${collection}`);
       for (const g of this.grants) {
         if (g.device === device && g.id === collection && g.gives) {
