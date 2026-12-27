@@ -1,34 +1,59 @@
 ### kde-01 home sets, on the URL the user typed
-# source: code, davprincipalhomesetsfetchjob.cpp:59; KDE does not try well-known itself
+# source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
 # expect: 207 with current-user-principal
-PROPFIND /dav/ HTTP/1.1
+PROPFIND / HTTP/1.1
 Host: {{host}}
 Authorization: Basic {{basic}}
-Content-Type: text/xml
+User-Agent: KDE DAV groupware client
+Content-Type: text/xml; charset=utf-8
 Depth: 0
 
-<propfind xmlns="DAV:"><prop xmlns="DAV:"><calendar-home-set xmlns="urn:ietf:params:xml:ns:caldav"/><current-user-principal xmlns="DAV:"/><principal-URL xmlns="DAV:"/></prop></propfind>
+<?xml version="1.0" encoding="utf-8"?>
+<propfind xmlns="DAV:">
+ <prop xmlns="DAV:">
+  <calendar-home-set xmlns="urn:ietf:params:xml:ns:caldav"/>
+  <current-user-principal xmlns="DAV:"/>
+  <principal-URL xmlns="DAV:"/>
+ </prop>
+</propfind>
 
 ### kde-02 calendars
-# source: code, kdav caldavprotocol.cpp (6.31 and later adds sync-token)
-# expect: 207; a calendar missing here is removed from the computer
+# source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
+# expect: 207 without a sync-token; a calendar missing here is removed from the computer
 PROPFIND /dav/calendars/anna/ HTTP/1.1
 Host: {{host}}
 Authorization: Basic {{basic}}
-Content-Type: text/xml
+User-Agent: KDE DAV groupware client
+Content-Type: text/xml; charset=utf-8
 Depth: 1
 
-<propfind xmlns="DAV:"><prop xmlns="DAV:"><displayname xmlns="DAV:"/><resourcetype xmlns="DAV:"/><calendar-color xmlns="http://apple.com/ns/ical/"/><supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav"/><current-user-privilege-set xmlns="DAV:"/><getctag xmlns="http://calendarserver.org/ns/"/><sync-token xmlns="DAV:"/></prop></propfind>
+<?xml version="1.0" encoding="utf-8"?>
+<propfind xmlns="DAV:" xmlns:P="https://bitfire.at/webdav-push">
+ <prop xmlns="DAV:">
+  <displayname xmlns="DAV:"/>
+  <resourcetype xmlns="DAV:"/>
+  <calendar-color xmlns="http://apple.com/ns/ical/"/>
+  <supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav"/>
+  <current-user-privilege-set xmlns="DAV:"/>
+  <getctag xmlns="http://calendarserver.org/ns/"/>
+  <sync-token xmlns="DAV:"/>
+  <P:transports xmlns:P="https://bitfire.at/webdav-push"/>
+  <P:topic xmlns:P="https://bitfire.at/webdav-push"/>
+  <P:supported-triggers xmlns:P="https://bitfire.at/webdav-push"/>
+ </prop>
+</propfind>
 
-### kde-03 changes, PIM 26.12 with KDAV 6.31
-# source: code, davitemssyncjob.cpp:127
-# expect: 207; KDE does not recover from 403 valid-sync-token
+### kde-03 changes, with a token from before
+# source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
+# expect: 207; after a 403 it sends the same token forever
 REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
 Host: {{host}}
 Authorization: Basic {{basic}}
-Content-Type: text/xml
+User-Agent: KDE DAV groupware client
+Content-Type: text/xml; charset=utf-8
 Depth: 1
 
+<?xml version="1.0" encoding="utf-8"?>
 <D:sync-collection xmlns:D="DAV:">
     <D:sync-token>{{token}}</D:sync-token>
     <D:sync-level>1</D:sync-level>
@@ -38,13 +63,67 @@ Depth: 1
     </D:prop>
 </D:sync-collection>
 
-### kde-04 list without a token, older versions
-# source: code, kdav caldavprotocol.cpp:50
+### kde-04 list
+# source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
 # expect: 207
 REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
 Host: {{host}}
 Authorization: Basic {{basic}}
-Content-Type: text/xml
+User-Agent: KDE DAV groupware client
+Content-Type: text/xml; charset=utf-8
 Depth: 1
 
-<calendar-query xmlns="urn:ietf:params:xml:ns:caldav"><prop xmlns="DAV:"><getetag xmlns="DAV:"/><resourcetype xmlns="DAV:"/></prop><filter xmlns="urn:ietf:params:xml:ns:caldav"><comp-filter xmlns="urn:ietf:params:xml:ns:caldav" name="VCALENDAR"><comp-filter xmlns="urn:ietf:params:xml:ns:caldav" name="VEVENT"/></comp-filter></filter></calendar-query>
+<?xml version="1.0" encoding="utf-8"?>
+<calendar-query xmlns="urn:ietf:params:xml:ns:caldav">
+ <prop xmlns="DAV:">
+  <getetag xmlns="DAV:"/>
+  <resourcetype xmlns="DAV:"/>
+ </prop>
+ <filter xmlns="urn:ietf:params:xml:ns:caldav">
+  <comp-filter xmlns="urn:ietf:params:xml:ns:caldav" name="VCALENDAR">
+   <comp-filter xmlns="urn:ietf:params:xml:ns:caldav" name="VEVENT">
+    <time-range xmlns="urn:ietf:params:xml:ns:caldav" start="20260926T000900Z"/>
+   </comp-filter>
+  </comp-filter>
+ </filter>
+</calendar-query>
+
+### kde-05 address books
+# source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
+# expect: 207 without a sync-token
+PROPFIND /dav/contacts/anna/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+User-Agent: KDE DAV groupware client
+Content-Type: text/xml; charset=utf-8
+Depth: 1
+
+<?xml version="1.0" encoding="utf-8"?>
+<propfind xmlns="DAV:">
+ <prop xmlns="DAV:">
+  <displayname xmlns="DAV:"/>
+  <resourcetype xmlns="DAV:"/>
+  <getctag xmlns="http://calendarserver.org/ns/"/>
+  <sync-token xmlns="DAV:"/>
+ </prop>
+</propfind>
+
+### kde-06 changes of contacts, with a token from before
+# source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
+# expect: as kde-03
+REPORT /dav/contacts/anna/people-p7d2m4xw/ HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+User-Agent: KDE DAV groupware client
+Content-Type: text/xml; charset=utf-8
+Depth: 1
+
+<?xml version="1.0" encoding="utf-8"?>
+<D:sync-collection xmlns:D="DAV:">
+    <D:sync-token>{{token}}</D:sync-token>
+    <D:sync-level>1</D:sync-level>
+    <D:prop>
+        <D:getetag/>
+        <D:resourcetype/>
+    </D:prop>
+</D:sync-collection>

@@ -1,5 +1,9 @@
 // The requests of real apps, in the order in which the apps send them.
-import { assertEquals, assertStringIncludes } from '@std/assert';
+import {
+  assertEquals,
+  assertNotEquals,
+  assertStringIncludes,
+} from '@std/assert';
 import { type Client, clientOf, parseRequests } from './client-requests.ts';
 import {
   type Answer,
@@ -11,7 +15,7 @@ import {
   withServer,
   type World,
 } from './harness.ts';
-import { event, family } from './samples.ts';
+import { card, event, family } from './samples.ts';
 
 const HOME = '/dav/calendars/anna/';
 const FAMILY = `${HOME}family-k3v9q2mt/`;
@@ -288,15 +292,58 @@ Deno.test('KDE', async () => {
       PRINCIPAL,
     );
     const calendar = at(await send('kde-02'), FAMILY);
-    assertEquals([...calendar.other.keys()], ['calendar-color']);
-    const token = valueOf(calendar, 'sync-token')!;
-    await put(world, `${FAMILY}a.ics`, event('a'));
+    assertEquals([...calendar.other.keys()], [
+      'calendar-color',
+      'sync-token',
+      'transports',
+      'topic',
+      'supported-triggers',
+    ]);
+    const book = at(await send('kde-05'), PEOPLE);
+    assertEquals([...book.other.keys()], ['sync-token']);
+    await put(world, `${FAMILY}a.ics`, event('a', '20261227T100000Z'));
+    const part = only(await send('kde-04'));
+    assertEquals(part.href, `${FAMILY}a.ics`);
+    assertEquals([...part.found.keys()], ['getetag', 'resourcetype']);
+  });
+});
+
+Deno.test('KDE sees after a restart that something may have changed', async () => {
+  await withClient('kde.http', async (send, world) => {
+    for (const [id, path] of [['kde-02', FAMILY], ['kde-05', PEOPLE]]) {
+      const tag = async () => valueOf(at(await send(id), path), 'getctag');
+      const before = await tag();
+      assertEquals(await tag(), before);
+      world.vault.newView();
+      assertNotEquals(await tag(), before);
+    }
+  });
+});
+
+Deno.test('KDE with a token from before a restart gets everything and a new token', async () => {
+  await withClient('kde.http', async (send, world) => {
     for (
-      const answer of [await send('kde-03', { token }), await send('kde-04')]
+      const [id, item, body] of [
+        ['kde-03', `${FAMILY}a.ics`, event('a')],
+        ['kde-06', `${PEOPLE}p.vcf`, card('p', 'Paula Example')],
+      ]
     ) {
+      const token = tokenOf(await send(id, { token: '' }));
+      const etag = await put(world, item, body);
+      assertEquals(only(await send(id, { token })).href, item);
+      world.vault.newView();
+      const answer = await send(id, { token });
+      assertEquals(answer.status, 207);
       const part = only(answer);
-      assertEquals(part.href, `${FAMILY}a.ics`);
-      assertEquals([...part.found.keys()], ['getetag', 'resourcetype']);
+      assertEquals([part.href, valueOf(part, 'getetag')], [item, etag]);
+      assertNotEquals(tokenOf(answer), token);
+      const next = await send(id, { token: tokenOf(answer) });
+      assertEquals([next.status, partsOf(next)], [207, []]);
+      // Not when a newer state is known elsewhere: the list would be older than what KDE has.
+      world.vault.setBehind(60);
+      const newer = tokenOf(answer).replace(/\d+$/, '99');
+      assertEquals((await send(id, { token: newer })).status, 503);
+      world.vault.setBehind(null);
     }
   });
 });

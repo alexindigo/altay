@@ -1,6 +1,11 @@
 // The requests of real apps against a whole Home: HTTPS, the real store and the real reading of content.
 // `tests/dav/clients.test.ts` looks at every property; here each app sets itself up and stays in step.
-import { assert, assertEquals, assertStringIncludes } from '@std/assert';
+import {
+  assert,
+  assertEquals,
+  assertNotEquals,
+  assertStringIncludes,
+} from '@std/assert';
 import { parseXml } from '#altay/dav/xml.ts';
 import { type Client, clientOf } from '../dav/client-requests.ts';
 import {
@@ -195,11 +200,22 @@ Deno.test('KDE: set up and follow changes', async () => {
       valueOf(only(await send('kde-01')), 'current-user-principal'),
       PRINCIPAL,
     );
-    const token = valueOf(at(await send('kde-02'), FAMILY), 'sync-token')!;
-    await save(world, 'a', `${FAMILY}a.ics`);
-    for (
-      const answer of [await send('kde-03', { token }), await send('kde-04')]
-    ) assertEquals(only(answer).href, `${FAMILY}a.ics`);
+    const calendar = async () => at(await send('kde-02'), FAMILY);
+    const before = await calendar();
+    assertEquals(before.other.has('sync-token'), true);
+    const path = `${FAMILY}a.ics`;
+    const saved = await world.send('PUT', path, {
+      headers: ICS,
+      body: event('a', 'Lunch').replaceAll(':20260105T', ':20261227T'),
+    });
+    assertEquals(saved.status, 201);
+    const token = valueOf(before, 'getctag')!;
+    assertNotEquals(valueOf(await calendar(), 'getctag'), token);
+    assertEquals(only(await send('kde-04')).href, path);
+    // One from before it was kept from them, good or refused.
+    for (const old of [token, 'urn:altay:sync:1:old']) {
+      assertEquals(only(await send('kde-03', { token: old })).href, path);
+    }
   });
 });
 
