@@ -127,3 +127,49 @@ Depth: 1
         <D:resourcetype/>
     </D:prop>
 </D:sync-collection>
+
+### kde-07 move to another calendar
+# source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
+# expect: 201; it keeps the ETag from before and does not read one in the answer
+MOVE /dav/calendars/anna/family-k3v9q2mt/1798324908.R202.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+User-Agent: KDE DAV groupware client
+Destination: https://{{host}}/dav/calendars/anna/school-m2c7x5qa/1798324908.R202.ics
+Overwrite: T
+
+### kde-08 change after the move
+# source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed, alarm left out
+# expect: 204 with the ETag from before the move
+PUT /dav/calendars/anna/school-m2c7x5qa/1798324908.R202.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+User-Agent: KDE DAV groupware client
+Content-Type: text/calendar
+If-Match: {{etag}}
+
+BEGIN:VCALENDAR
+PRODID:-//K Desktop Environment//NONSGML libkcal 4.3//EN
+VERSION:2.0
+X-KDE-ICAL-IMPLEMENTATION-VERSION:1.0
+BEGIN:VEVENT
+DTSTAMP:20261226T224147Z
+CREATED:20261226T224147Z
+UID:k-new
+LAST-MODIFIED:20261226T224147Z
+SUMMARY:Changed here
+LOCATION:After the move
+DTSTART:20261227T140000Z
+DTEND:20261227T150000Z
+TRANSP:OPAQUE
+END:VEVENT
+END:VCALENDAR
+
+### kde-09 delete after the move
+# source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
+# expect: 204 with the ETag from before the move
+DELETE /dav/calendars/anna/school-m2c7x5qa/1798324908.R202.ics HTTP/1.1
+Host: {{host}}
+Authorization: Basic {{basic}}
+User-Agent: KDE DAV groupware client
+If-Match: {{etag}}

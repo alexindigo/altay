@@ -348,6 +348,21 @@ Deno.test('KDE with a token from before a restart gets everything and a new toke
   });
 });
 
+Deno.test('KDE changes or deletes an event that it has just moved', async () => {
+  for (const id of ['kde-08', 'kde-09']) {
+    await withClient('kde.http', async (send, world) => {
+      const name = '1798324908.R202.ics';
+      const etag = await put(world, `${FAMILY}${name}`, event('k-new'));
+      assertEquals((await send('kde-07')).status, 201);
+      assertEquals((await send(id, { etag })).status, 204);
+      const now = await world.send('GET', `${HOME}school-m2c7x5qa/${name}`);
+      assertEquals(now.status, id === 'kde-08' ? 200 : 404);
+      if (id === 'kde-08') assertStringIncludes(now.text, 'After the move');
+      assertEquals(world.vault.refused, []);
+    });
+  }
+});
+
 Deno.test('GNOME', async () => {
   await withClient('gnome.http', async (send, world) => {
     assertEquals((await send('gnome-01', {}, false)).status, 401);
