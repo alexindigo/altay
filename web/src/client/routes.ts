@@ -25,6 +25,7 @@ const patterns = {
   server: '/server',
   pair: '/server/pair',
   unpair: '/server/remove',
+  unpairExposed: '/server/remove/exposed',
   recovery: '/recovery',
   repair: '/recovery/pair',
   settings: '/settings',

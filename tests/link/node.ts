@@ -7,6 +7,7 @@ import type {
   ClearedMark,
   Keyring,
   Revision,
+  State,
 } from '#altay/contract/revision.ts';
 import type { Bytes } from '#altay/crypto/bytes.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
@@ -16,7 +17,14 @@ import { best } from '#altay/store/choose.ts';
 import { type Database, migrate, rows } from '#altay/store/database.ts';
 import { contains, hasProcessed, type Role } from '#altay/store/log.ts';
 import { rolledBack, runsContain } from '#altay/store/link/cuts.ts';
-import { LinkStore } from '#altay/store/link/link-store.ts';
+import {
+  type Greeting,
+  UnexpectedRollback,
+} from '#altay/store/link/exchange.ts';
+import { FalsePositionError, LinkStore } from '#altay/store/link/link-store.ts';
+import type { FalseRemovals } from '#altay/store/link/take-over.ts';
+import { markRestored } from '#altay/store/admin/restores.ts';
+import type { AllPage } from '#altay/net/link-calls.ts';
 import type { PageLimits } from '#altay/store/link/limits.ts';
 import {
   type Cuts,
@@ -84,13 +92,17 @@ export interface Names {
   unlockOf(device: Id): Bytes | null;
   /** Called after every commit, before anything else runs. `before`: what the node had until then. */
   committed(node: SimNode, before: Picture): void;
-  /** Home has the answer to `hello`. Was it rolled back, as it says itself and by what both nodes told? */
-  greeted(says: boolean, told: boolean): void;
-  /** Home has imported everything of the Facade, with these marks. It says that `falseMarks` are not its own. */
+  /** Home has accepted the answer to `hello`. `told`: it was rolled back, by what both nodes said. */
+  greeted(greeting: Greeting, told: boolean): void;
+  /** A page came from the Facade with these positions, and Home has applied it, put it aside or refused it. */
+  tookPage(positions: readonly Position[], isRefused: boolean): void;
+  /** Home asks the admin whether it was restored, because of this answer. */
+  asked(theirs: State): void;
+  /** Home has imported everything of the Facade, which said this. It says that `wrong` is not its own. */
   tookOver(
-    marks: readonly ClearedMark[],
-    falseMarks: readonly ClearedMark[],
-    rolledBack: boolean,
+    said: AllPage['removed'] & { records: Id[] },
+    wrong: FalseRemovals,
+    restored: boolean,
   ): void;
 }
 
@@ -259,36 +271,85 @@ export class SimNode {
   }
 
   #watchExchange(link: LinkStore): void {
-    const { takeOver, greeted, putAside } = link;
-    let marks: ClearedMark[] = [];
-    link.greeted = async (theirs, filled, guard) => {
-      marks = [];
-      const told = rolledBack(link.state(), theirs);
-      const greeting = await greeted.call(link, theirs, filled, guard);
-      if (this.link === link) {
-        this.#setup.names.greeted(greeting.rolledBack, told);
+    const { takeOver, greeted, putAside, apply } = link;
+    const watched = async (
+      positions: readonly Position[],
+      work: Promise<void>,
+    ): Promise<void> => {
+      const told = (isRefused: boolean) => {
+        if (this.link !== link || this.role !== 'home') return;
+        this.#setup.names.tookPage(positions, isRefused);
+      };
+      try {
+        await work;
+      } catch (error) {
+        if (error instanceof FalsePositionError) told(true);
+        throw error;
       }
-      return greeting;
+      told(false);
+    };
+    link.apply = (page, after, guard) =>
+      watched(
+        page.entries.map(({ at }) => at),
+        apply.call(link, page, after, guard),
+      );
+    const nothing = () => ({
+      devices: [] as Id[],
+      collections: [] as Id[],
+      cleared: [] as ClearedMark[],
+      records: [] as Id[],
+    });
+    let said = nothing();
+    link.greeted = async (theirs, filled, guard) => {
+      said = nothing();
+      const told = rolledBack(link.state(), theirs);
+      try {
+        const greeting = await greeted.call(link, theirs, filled, guard);
+        if (this.link === link) this.#setup.names.greeted(greeting, told);
+        return greeting;
+      } catch (error) {
+        const asks = error instanceof UnexpectedRollback;
+        if (asks && this.link === link) this.#setup.names.asked(theirs);
+        throw error;
+      }
     };
     link.putAside = async (page, guard) => {
-      await putAside.call(link, page, guard);
-      if ('removed' in page) marks.push(...page.removed.cleared);
+      const positions = 'refused' in page
+        ? [...page.revisions, ...page.refused.map(({ revision }) => revision)]
+        : [];
+      await watched(
+        positions.map(({ rev }) => rev),
+        putAside.call(link, page, guard),
+      );
+      if (!('removed' in page)) return;
+      said.devices.push(...page.removed.devices);
+      said.collections.push(...page.removed.collections);
+      said.cleared.push(...page.removed.cleared);
+      said.records.push(...page.devices.map(({ device }) => device));
     };
     link.takeOver = async (exchange, guard) => {
       const result = await takeOver.call(link, exchange, guard);
       if (this.link === link && 'merged' in result) {
-        const { falseMarks } = result;
-        this.#setup.names.tookOver(marks, falseMarks, exchange.rolledBack);
+        const { falseRemovals } = result;
+        this.#setup.names.tookOver(said, falseRemovals, exchange.restored);
       }
       return result;
     };
   }
 
-  /** The process ends at once, and a new one starts from the files as they are, or as they were. */
-  async restart(files?: string): Promise<void> {
+  /**
+   * The process ends at once, and a new one starts from the files as they are, or as they were. `isMarked`: they were put
+   * back by `altay restore`.
+   */
+  async restart(files?: string, isMarked = false): Promise<void> {
     const [old, home, facade] = [this.store, this.home, this.facade];
     const dir = this.#newDir();
     copyFiles(files ?? this.#dir, dir);
+    if (isMarked) {
+      const db = new DatabaseSync(`${dir}/altay.sqlite`);
+      markRestored(db, null);
+      db.close();
+    }
     this.struck = true; // whatever the old process still tries
     this.#dir = dir;
     this.home = null;

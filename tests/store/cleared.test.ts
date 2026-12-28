@@ -63,13 +63,13 @@ const tell = async ({ store }: TestNode, marks: readonly ClearedMark[]) => {
 const takeAll = async (
   { store }: TestNode,
   marks: readonly ClearedMark[],
-  rolledBack: boolean,
+  restored: boolean,
 ) => {
   const prepared = await prepareCleared(marks);
   return await store.write((db) =>
     Promise.resolve(
       store.commit(() =>
-        takeCleared(store, db, prepared, { rolledBack, now: store.clock() })
+        takeCleared(store, db, prepared, { restored, now: store.clock() })
       ),
     )
   );
@@ -289,8 +289,8 @@ Deno.test('only Home deletes conflicts, and a removed calendar has no marks', as
   assertEquals(marks.length, 1);
   await (await login(home, phone)).removeCollection('work');
   assertEquals(await marksOf(home), []);
-  for (const rolledBack of [true, false]) {
-    assertEquals(await takeAll(home, marks, rolledBack), []);
+  for (const restored of [true, false]) {
+    assertEquals(await takeAll(home, marks, restored), []);
     assertEquals(await marksOf(home), []);
   }
 });

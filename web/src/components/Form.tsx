@@ -332,6 +332,8 @@ export function RadioGroup(
 export function CheckBox(
   props: {
     name: string;
+    /** At the start. */
+    checked?: boolean;
     onChange(checked: boolean): void;
     children: JSX.Element;
   },
@@ -341,6 +343,7 @@ export function CheckBox(
       <input
         type='checkbox'
         name={props.name}
+        checked={props.checked}
         onChange={(event) => props.onChange(event.currentTarget.checked)}
       />
       <span>{props.children}</span>

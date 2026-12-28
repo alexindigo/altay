@@ -32,6 +32,7 @@ import {
 import { listPeople, viewPerson } from '#altay/store/admin/people.ts';
 import {
   acceptLoss,
+  confirmRestore,
   finishReview,
   viewRecovery,
 } from '#altay/store/admin/restores.ts';
@@ -349,6 +350,10 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
       return await recovery(home);
     },
   ),
+  'POST /recovery/confirm': admin(nothing, async ({ home }) => {
+    await confirmRestore(home.store, home.exchange);
+    return await recovery(home);
+  }),
   'POST /recovery/finish': admin(nothing, async ({ home }) => {
     await finishReview(home.store, home.exchange);
     return await recovery(home);

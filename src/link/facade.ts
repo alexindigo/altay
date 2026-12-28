@@ -1,6 +1,6 @@
 // The Facade's side of the exchange: what it does for each call of Home. See the Home-Facade API, 8.4, 8.5
 // and 11.3. The certificate calls of 8.6 are not here.
-import type { Cut } from '#altay/contract/ids.ts';
+import type { Cut, Id } from '#altay/contract/ids.ts';
 import type { LinkCall, LinkHandlers } from '#altay/net/link-server.ts';
 import { LinkError } from '#altay/net/link-error.ts';
 import { WrongCutError } from '#altay/store/link/link-store.ts';
@@ -25,18 +25,23 @@ export class FacadeLink {
   /** The highest `ask` that Home got in this session. */
   #askSent = 0;
   #session = false;
+  /** The run of this node when the session began. */
+  #run: Id;
   #open = 0;
   #lastCall = 0;
 
   constructor(store: LinkStore, timing: Timing = realTiming) {
     this.#store = store;
+    this.#run = store.run;
     this.#timing = timing;
     this.#stopListening = store.onGrowth(() => this.#bell.ring());
     store.catchUp(() => this.#catchUp());
     this.handlers = {
       hello: this.#call(async (state, _call, guard) => {
         this.#session = false;
+        this.#run = store.run;
         const answer = await store.greet(state, guard);
+        this.#run = store.run;
         this.#session = true;
         this.#askSent = this.#needs.isWaiting ? 0 : this.#needs.last;
         return answer;
@@ -56,7 +61,10 @@ export class FacadeLink {
         if (page.through === page.head) this.#needs.settle(answers);
         return { processed: page.through };
       }),
-      all: this.#call(({ cursor }) => Promise.resolve(store.all(cursor))),
+      all: this.#call(({ cursor }, _call, guard) => {
+        guard();
+        return Promise.resolve(store.all(cursor));
+      }),
       merge: this.#call(async (page, _call, guard) => {
         await store.putAside(page, guard);
         return {};
@@ -82,7 +90,8 @@ export class FacadeLink {
     return async (request, call) => {
       this.#open++;
       const guard = () => {
-        if (!call.current()) throw new LinkError('hello_needed');
+        const isOver = !call.current() || this.#store.run !== this.#run;
+        if (isOver) throw new LinkError('hello_needed');
       };
       try {
         return await work(request, call, guard);

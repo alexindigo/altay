@@ -891,8 +891,12 @@ code {
     gap: 4px 10px;
   }
   .notice > a,
-  .notice > button {
+  .notice > button,
+  .notice > .actions {
     grid-column: 2;
+  }
+  .notice > .actions {
+    margin-top: 8px;
   }
   .notice > .icon {
     width: 21px;

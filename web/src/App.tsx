@@ -131,6 +131,8 @@ function Page(props: { route: Route }) {
       return <Pair />;
     case 'unpair':
       return <Unpair />;
+    case 'unpairExposed':
+      return <Unpair exposed />;
     case 'recovery':
       return <RecoveryPage />;
     case 'repair':

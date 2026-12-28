@@ -1,8 +1,11 @@
 import { assertEquals, assertRejects, assertThrows } from '@std/assert';
+import { X509Certificate } from 'node:crypto';
+import { rootCertificates } from 'node:tls';
 import {
   chainPin,
   checkChain,
   createRequest,
+  leadsTo,
   lifetime,
   readChain,
 } from '#altay/net/acme/chain.ts';
@@ -55,6 +58,36 @@ Deno.test('checkChain refuses another key, name, time or issuer', async () => {
   invalid(() => checkChain(chain, NAME, key, NOW + 3650 * DAY));
   invalid(() => checkChain(cert + other.root, NAME, key, NOW));
   invalid(() => checkChain(authority.root + cert, NAME, key, NOW));
+});
+
+Deno.test('leadsTo wants the signature of a known authority, and not only its name', async () => {
+  const { chain, cert, authority } = await setup();
+  const other = await createAuthority(NOW); // It has the same name.
+  for (const one of [cert, chain]) {
+    assertEquals(leadsTo(one, [other.root, authority.root], NOW), true);
+    assertEquals(leadsTo(one, ['unreadable', authority.root], NOW), true);
+    assertEquals(leadsTo(one, [other.root], NOW), false);
+    assertEquals(leadsTo(one, [], NOW), false);
+  }
+  assertEquals(leadsTo(cert, [authority.root], NOW + 3651 * DAY), false);
+  // A server certificate vouches for nobody, whatever it has signed.
+  const mine = await authority.server({ dns: NAME });
+  const made = await issue({
+    subject: 'x',
+    issuer: 'server',
+    issuerKey: mine.key,
+    spki: spkiOf(readPrivateKey(mine.key)!),
+    dns: NAME,
+    from: NOW,
+    to: NOW + DAY,
+  });
+  assertEquals(leadsTo(made, [mine.cert], NOW), false);
+});
+
+Deno.test("the system knows the authority of Let's Encrypt", () => {
+  const names = rootCertificates.map((pem) => new X509Certificate(pem).subject);
+  assertEquals(names.some((one) => one.includes('CN=ISRG Root X1')), true);
+  assertEquals(leadsTo(rootCertificates[0], rootCertificates, 0), true);
 });
 
 /** Root, intermediate and leaf, which begin on different days. */

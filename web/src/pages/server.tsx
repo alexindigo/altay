@@ -1,4 +1,4 @@
-import { createSignal, Show } from 'solid-js';
+import { createSignal, Show, untrack } from 'solid-js';
 import type { Certificate, Server } from '../../../src/admin/types.ts';
 import type { Problem } from '../client/api.ts';
 import { describeLink, problemWords } from '../client/link.ts';
@@ -71,6 +71,10 @@ const text = {
   renewFiles:
     'Replace the certificate files on the home machine. Phones cannot be set up until then. Altay reads the files again within 10 minutes.',
   reason: (words: string) => `The certificate service said: ${words}`,
+  untrusted:
+    'The public server sent a certificate from an authority that Home does not know. Home keeps the one it has. Somebody else may control the public server, or this Altay is old: update it first.',
+  unusable:
+    'The public server sent a certificate that does not fit. Home does not use it. Check the public name and the clocks of both machines.',
   again: 'Check again',
   name: 'Public name',
   noName: 'Not set',
@@ -260,8 +264,11 @@ export function failedWords(
   if (source === 'files') return text.renewFiles;
   return [
     validUntil === null ? text.mustWait : text.works(date(validUntil)),
-    text.checkName,
-    reason && text.reason(reason),
+    ...reason === 'unusable'
+      ? [text.unusable]
+      : reason === 'untrusted'
+      ? [text.untrusted]
+      : [text.checkName, reason && text.reason(reason)],
   ].filter(Boolean).join(' ');
 }
 
@@ -330,12 +337,15 @@ export function Pair() {
   );
 }
 
-export function Unpair() {
+/** `exposed`: somebody may have had access to the server. The admin can still change it. */
+export function Unpair(props: { exposed?: boolean }) {
   const app = useApplication();
   const go = useGo();
   const server = useResource((call) => call('GET /server'));
   const task = useTask();
-  const [exposed, setExposed] = createSignal(false);
+  const [exposed, setExposed] = createSignal(
+    untrack(() => props.exposed) ?? false,
+  );
   function remove(): void {
     void task.run(async () => {
       const isExposed = exposed();
@@ -356,7 +366,11 @@ export function Unpair() {
           task={task.state()}
           onConfirm={remove}
         >
-          <CheckBox name='exposed' onChange={setExposed}>
+          <CheckBox
+            name='exposed'
+            checked={exposed()}
+            onChange={setExposed}
+          >
             {text.exposed}
           </CheckBox>
           <Show when={exposed()}>

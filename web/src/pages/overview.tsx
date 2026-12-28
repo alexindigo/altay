@@ -5,8 +5,9 @@ import { duration, plural } from '../client/format.ts';
 import { problemWords } from '../client/link.ts';
 import { address } from '../client/routes.ts';
 import { itemTitle } from '../client/versions.ts';
+import { Outcome } from '../components/Form.tsx';
 import { Heading, Section } from '../components/Heading.tsx';
-import { Link } from '../components/Link.tsx';
+import { Actions, Button, Link } from '../components/Link.tsx';
 import { Notice } from '../components/Notice.tsx';
 import { Disclosure } from '../components/Panel.tsx';
 import { Roster } from '../components/Roster.tsx';
@@ -19,7 +20,9 @@ import {
   Ready,
   track,
   useApplication,
+  useGo,
   useResource,
+  useTask,
 } from './support.tsx';
 
 const text = {
@@ -30,6 +33,7 @@ const text = {
   down:
     'Home still works. Phones can send edits, but some calendars may not refresh until the link returns.',
   later: 'Altay will retry automatically.',
+  asking: 'Altay waits for your answer below.',
   trying: 'Altay is trying to reach the public server now.',
   notice: 'What might I notice?',
   noticeText:
@@ -95,6 +99,11 @@ const text = {
   paused: 'The restore is paused',
   pausedText: 'Something could not be opened. Altay needs your decision.',
   pausedLink: 'Decide',
+  unexpected: 'Did you restore Home?',
+  unexpectedText:
+    'The public server has changes that Home does not know. That is normal if you put back a backup or a snapshot of the whole machine. If you did not, somebody else may control the public server.',
+  didRestore: 'Yes, I did',
+  didNot: 'No',
 };
 
 type Words = {
@@ -106,7 +115,7 @@ type Words = {
 
 /** What each kind of attention says, and where it leads. */
 export function attentionWords(
-  attention: Attention,
+  attention: Exclude<Attention, { kind: 'unexpected-restore' }>,
   formats: Application['formats'],
 ): Words {
   switch (attention.kind) {
@@ -202,7 +211,12 @@ export function OverviewPage() {
           <Heading title={text.title}>
             <span class='dateline'>{app.formats.heading(data().now)}</span>
           </Heading>
-          <LinkStatus overview={data()} />
+          <LinkStatus
+            overview={data()}
+            isAsking={data().attention.some(({ kind }) =>
+              kind === 'unexpected-restore'
+            )}
+          />
           <Needs overview={data()} />
           <Section
             title={text.recent}
@@ -225,7 +239,11 @@ export function OverviewPage() {
   );
 }
 
-function LinkStatus(props: { overview: Overview }) {
+function LinkStatus(props: {
+  overview: Overview;
+  /** The link waits for the answer to a question. */
+  isAsking: boolean;
+}) {
   const status = useStatus();
   return (
     <>
@@ -248,13 +266,54 @@ function LinkStatus(props: { overview: Overview }) {
         }
         return (
           <>
-            <p>{text.down} {link.retrying ? text.trying : text.later}</p>
+            <p>
+              {text.down} {props.isAsking
+                ? text.asking
+                : link.retrying
+                ? text.trying
+                : text.later}
+            </p>
             <Disclosure title={text.notice}>
               <p>{text.noticeText}</p>
             </Disclosure>
           </>
         );
       }}
+    </>
+  );
+}
+
+/** Until it is answered the link waits. "No" leads to the removal of the public server, which can still be cancelled. */
+function RestoreQuestion() {
+  const app = useApplication();
+  const go = useGo();
+  const task = useTask();
+  return (
+    <>
+      <Notice
+        tone='warn'
+        title={text.unexpected}
+        text={text.unexpectedText}
+        action={
+          <Actions>
+            <Button
+              busy={task.state().busy}
+              onPress={() =>
+                void task.run(async () => {
+                  await app.call('POST /recovery/confirm');
+                  go(address('recovery'));
+                })}
+            >
+              {text.didRestore}
+            </Button>
+            <Link to={address('unpairExposed')}>{text.didNot}</Link>
+          </Actions>
+        }
+      />
+      <Outcome
+        done={null}
+        problem={task.state().problem?.message ?? null}
+      />
     </>
   );
 }
@@ -279,6 +338,9 @@ function Needs(props: { overview: Overview }) {
     >
       <For each={props.overview.attention}>
         {(attention) => {
+          if (attention.kind === 'unexpected-restore') {
+            return <RestoreQuestion />;
+          }
           const words = attentionWords(attention, formats);
           return (
             <Notice

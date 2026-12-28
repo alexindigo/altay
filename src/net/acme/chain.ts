@@ -92,3 +92,28 @@ export function checkChain(
     own.checkHost(name) === undefined || !linked || now < from || now >= to
   ) throw new AcmeProblem('invalidChain');
 }
+
+/**
+ * Does somebody whom this system knows vouch for a chain that `checkChain` accepts? `roots` are PEM certificates.
+ * `checkChain` does not ask that: whoever has the key can sign a certificate for any name.
+ */
+export function leadsTo(
+  chain: string,
+  roots: readonly string[],
+  now: number,
+): boolean {
+  const known = roots.flatMap((pem) => {
+    try {
+      const root = new X509Certificate(pem);
+      return Date.parse(root.validTo) > now ? [root] : [];
+    } catch {
+      return []; // One that cannot be read vouches for nobody. The others still do.
+    }
+  });
+  return readChain(chain).some((one) =>
+    known.some((root) =>
+      one.fingerprint256 === root.fingerprint256 ||
+      root.ca && one.checkIssued(root) && one.verify(root.publicKey)
+    )
+  );
+}
