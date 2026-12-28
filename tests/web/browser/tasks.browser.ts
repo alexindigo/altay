@@ -511,6 +511,12 @@ Deno.test('tasks', async (t) => {
       await page.sees('Altay shows 5:00 PM because Home recorded');
       await page.sees('The server clocks differ by 2 minutes');
       await page.click('Restore 4:00 PM');
+      await page.title('Conflict settled');
+      assertEquals(await page.focused(), 'Conflict settled');
+      assertEquals(
+        await page.evaluate('document.title'),
+        'Conflict settled / Altay',
+      );
       await page.sees('This conflict is settled');
       await page.sees('Everyone gets 4:00 PM on their next sync.');
       await page.click('View history');

@@ -124,6 +124,7 @@ const text = {
     `${version.recordedBy === 'home' ? 'Home' : 'Away'} / ${when}`,
   chosen: (what: string) => `Everyone gets ${what} on their next sync.`,
   saved: 'Saved.',
+  settledPage: 'Conflict settled',
   settled: 'This conflict is settled',
   settledText:
     'One version is shown to everyone. The others are in the history.',
@@ -456,9 +457,23 @@ export function ConflictPage(props: { id: string }) {
         }
         return (
           <>
-            <Heading title={text.one} back={back()}>
-              <Link to={address('history', props.id)}>{text.viewHistory}</Link>
-            </Heading>
+            {/* Two headings, so that the new one gets the focus and names the window. */}
+            <Show
+              when={versions().length}
+              fallback={
+                <Heading title={text.settledPage} back={back()}>
+                  <Link to={address('history', props.id)}>
+                    {text.viewHistory}
+                  </Link>
+                </Heading>
+              }
+            >
+              <Heading title={text.one} back={back()}>
+                <Link to={address('history', props.id)}>
+                  {text.viewHistory}
+                </Link>
+              </Heading>
+            </Show>
             <ItemHead item={data()} date={itemDate(data(), app)} />
             <Show
               when={versions().length}

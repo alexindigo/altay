@@ -278,6 +278,7 @@ export const screens: Screen[] = [
     '#/history/titles',
     'alike',
   ),
+  extra('x-settled', 'Settled conflict', '#/conflicts/concert', 'everyday'),
   extra('x-mixed-calendars', 'Several kinds: list', '#/calendars', 'mixed'),
   extra(
     'x-mixed-calendar',
