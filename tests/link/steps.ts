@@ -61,6 +61,13 @@ const CLEARS: Weighted = [
   ['clear', 10],
   ['clash', 10],
   ['exchange', 4],
+  ['forge', 4],
+];
+
+/** Somebody controls the Facade and says that Home was rolled back. The admin answers late, wrongly or never. */
+const LIES: Weighted = [
+  ['lie', 6],
+  ['answer', 6],
 ];
 
 /** mulberry32. */
@@ -92,7 +99,7 @@ export function makeSteps(seed: number, count: number, stress = false): Step[] {
     const names = STRESS.map(([op]) => op);
     ops = [...ops.filter(([op]) => !names.includes(op)), ...STRESS];
   }
-  ops.push(...CLEARS);
+  ops.push(...CLEARS, ...LIES);
   const total = ops.reduce((sum, [, weight]) => sum + weight, 0);
   return Array.from({ length: count }, () => {
     let at = next() % total;

@@ -2,15 +2,23 @@
 // code does.
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { fromFileUrl } from '@std/path';
+import metadata from '../../deno.json' with { type: 'json' };
 
-const PERMISSIONS = [
-  '--allow-read',
-  '--allow-write',
-  '--allow-env',
-  '--allow-net=127.0.0.1',
-];
+/** Those of the program, except that it reaches only this machine. */
+const PERMISSIONS = Object.entries({
+  ...metadata.permissions.program,
+  net: ['127.0.0.1'],
+}).map(([name, value]) =>
+  Array.isArray(value) ? `--allow-${name}=${value}` : `--allow-${name}`
+);
 const MAIN = fromFileUrl(new URL('../../main.ts', import.meta.url));
 const SERVE = fromFileUrl(new URL('./serve-process.ts', import.meta.url));
+
+/** The one that `deploy/build-binary.sh` has built, instead of the sources. Its permissions are its own. */
+let executable: string | null = null;
+export function useExecutable(path: string): void {
+  executable = path;
+}
 
 type Environment = Record<string, string>;
 type Ports = { https: number; http: number; link: number };
@@ -27,8 +35,9 @@ function command(
     const value = Deno.env.get(name);
     return value === undefined ? [] : [[name, value]];
   });
-  return new Deno.Command(Deno.execPath(), {
-    args: ['run', '--quiet', ...PERMISSIONS, script, ...args],
+  const isBuilt = executable !== null && script === MAIN;
+  return new Deno.Command(isBuilt ? executable! : Deno.execPath(), {
+    args: isBuilt ? args : ['run', '--quiet', ...PERMISSIONS, script, ...args],
     clearEnv: true,
     env: { ...Object.fromEntries(own), ...environment },
     stdin,
@@ -103,6 +112,11 @@ export class Program implements AsyncDisposable {
   ): Promise<Program> {
     const args = [directory, root];
     return this.#start(command(SERVE, args, environment, 'inherit'));
+  }
+
+  /** As an operator starts it. It would ask the real authority as soon as it is paired, so nobody may pair it. */
+  static run(environment: Environment): Promise<Program> {
+    return this.#start(command(MAIN, [], environment, 'inherit'));
   }
 
   static async #start(made: Deno.Command): Promise<Program> {

@@ -15,7 +15,7 @@ import {
   type LinkTransport,
 } from '#altay/link/home.ts';
 import { enroll, LinkClient } from '#altay/net/link-client.ts';
-import { LinkError } from '#altay/net/link-error.ts';
+import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import type { PairingCode } from '#altay/net/pairing-code.ts';
 import { type Database, row, rows, run } from '#altay/store/database.ts';
 import { ownedCollections } from '#altay/store/admin/household.ts';
@@ -25,6 +25,7 @@ import {
   pairedPeer,
   type Peer,
 } from '#altay/store/link/keep.ts';
+import { readExchange } from '#altay/store/link/exchange.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { readNode } from '#altay/store/log.ts';
 import type { Store } from '#altay/store/store.ts';
@@ -44,6 +45,8 @@ const SHOWN: Record<LinkProblem, Shown | null> = {
   'home-full': null,
   // The pages show it as a paused restore.
   'unrecoverable': null,
+  // The overview asks, also while Home cannot reach the Facade.
+  'unexpected-rollback': null,
 };
 
 export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
@@ -128,6 +131,7 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
     return {
       waiting: status !== undefined && status.lastExchange === null,
       unrecoverable: status?.unrecoverable ?? [],
+      asked: readExchange(db).asked,
       lostDevices: row<{ n: number }>(
         db,
         'SELECT count(*) AS n FROM lost_devices',
@@ -142,6 +146,10 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
 
   async acceptLoss(collections: Id[]): Promise<void> {
     await this.#links.giveUp(collections);
+    this.#running?.retry();
+  }
+
+  retry(): void {
     this.#running?.retry();
   }
 
@@ -274,8 +282,11 @@ class Running {
       if (this.status.up) {
         try {
           pause = await this.#certificate.ask(this.#link);
-        } catch {
+        } catch (error) {
           // The link itself reports what is wrong with it, and wakes this when it is up again.
+          const isLink = error instanceof LinkError ||
+            error instanceof LinkFailure || this.#stop.signal.aborted;
+          if (!isLink) this.#log.error('certificate-failed', kindOf(error));
         }
       }
       await this.#rest(pause);

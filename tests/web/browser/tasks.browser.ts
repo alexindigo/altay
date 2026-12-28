@@ -776,6 +776,24 @@ Deno.test('tasks', async (t) => {
       await page.sees('Your web password was changed.');
     });
 
+    await task('a restore that Home does not know: yes', {
+      scenario: 'asked',
+    }, async (page) => {
+      await page.sees('Did you restore Home?');
+      await page.click('Yes, I did');
+      await page.title('Check devices and access');
+      await page.sees('Home was put back to an earlier state');
+    });
+
+    await task('a restore that Home does not know: no', {
+      scenario: 'asked',
+    }, async (page) => {
+      await page.click('No');
+      await page.title('Remove the public server?');
+      // Already chosen, so it says what that means.
+      await page.sees('Altay then replaces its keys');
+    });
+
     await task('review after a restore', {
       scenario: 'restored',
     }, async (page) => {

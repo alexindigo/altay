@@ -1,6 +1,7 @@
 // Positions, runs and the log of this node. See the Home-Facade API, sections 3 and 8.3.
 import type { Cut, Id, Position } from '#altay/contract/ids.ts';
 import type { Entry } from '#altay/contract/revision.ts';
+import { randomBytes } from '#altay/crypto/bytes.ts';
 import { formatPosition, parsePosition } from '#altay/crypto/ids.ts';
 import { type Database, row, run as change } from './database.ts';
 
@@ -48,8 +49,29 @@ export function currentRun(db: Database): Id | null {
 }
 
 /**
- * Moves `seq` on. Without a peer the entries themselves are not kept. The revisions must be stored
- * in the same transaction.
+ * The first position after `last` that may be used, and without a hit simply the next one. After a hit it goes on by a
+ * random distance, and the longest one doubles each time. So with a million positions in a row in its way it looks at
+ * about twenty, and nobody can know which ones.
+ */
+export async function nextFree(
+  last: number,
+  isFree: (seq: number) => Promise<boolean>,
+): Promise<number> {
+  let seq = last + 1;
+  for (let longest = 1; !await isFree(seq); longest *= 2) {
+    seq += 1 + randomBelow(longest);
+  }
+  return seq;
+}
+
+function randomBelow(limit: number): number {
+  const number = randomBytes(6).reduce((all, byte) => all * 256 + byte, 0);
+  return number % limit;
+}
+
+/**
+ * Moves `seq` on. There can be gaps, where positions were skipped. Without a peer the entries themselves are not kept.
+ * The revisions must be stored in the same transaction.
  */
 export function appendEntries(
   db: Database,
@@ -59,9 +81,11 @@ export function appendEntries(
   const node = readNode(db);
   let { seq } = node;
   for (const entry of entries) {
-    if (entry.at !== formatPosition(run, ++seq)) {
-      throw new Error('a gap in the log');
+    const at = parsePosition(entry.at);
+    if (at === null || at.run !== run || at.seq <= seq) {
+      throw new Error('a position that is not the next one');
     }
+    seq = at.seq;
     if (isLogged(node, entry)) insertEntry(db, run, seq, entry);
   }
   change(db, 'UPDATE node SET seq = ?', seq);
@@ -99,6 +123,33 @@ export function contains(db: Database, cut: Cut): boolean {
         at.run,
         at.seq,
       ) !== undefined;
+}
+
+/** Is this a position in any run of this node, also one that its log has not reached? */
+export function isOwn(db: Database, cut: Cut): boolean {
+  const at = cut === null ? null : parsePosition(cut);
+  return at !== null &&
+    row(db, 'SELECT 1 FROM runs WHERE run = ?', at.run) !== undefined;
+}
+
+/** A position that this process will use itself. Nobody can have it yet, except after `goesOnTwice`. */
+export function isAhead(db: Database, run: Id, cut: Cut): boolean {
+  const at = cut === null ? null : parsePosition(cut);
+  return at !== null && at.run === run && at.seq > readNode(db).seq;
+}
+
+/** Is something stored at a position that this process will use itself? */
+export function hasAhead(db: Database, run: Id): boolean {
+  const { seq } = readNode(db);
+  return ['revisions', 'refused'].some((table) =>
+    row(
+      db,
+      `SELECT 1 FROM ${table} WHERE rev > ?1 || '.' AND rev < ?1 || '/'
+         AND CAST(substr(rev, 28) AS INTEGER) > ?2 LIMIT 1`,
+      run,
+      seq,
+    ) !== undefined
+  );
 }
 
 /** Has this node processed the peer's log up to here? */

@@ -1,7 +1,7 @@
 // Enumerated sequences: every message of an exchange, every way to break it
 // there, something in between, every message of the next exchange, and every way
 // to break that one.
-// deno run model/enumerate.ts <start> [mutation]       start: 0 to 13
+// deno run model/enumerate.ts <start> [mutation]       start: 0 to 14
 
 import { World } from './world.ts';
 
@@ -284,11 +284,26 @@ const STARTS: readonly Do[] = [
     w.setLink(false);
     w.exchange();
   },
+  // 14: a forged version over a good event is cleared at Home only.
+  (w) => {
+    put(w, 0, 'good');
+    put(w, 0, 'good');
+    w.calm();
+    readAll(w);
+    w.backup();
+    w.forge(w.phones[1], P, 1); // of `x`
+    w.calm();
+    w.backup();
+    w.setLink(false);
+    w.clear(0);
+    w.jump(100);
+    w.backup();
+  },
 ];
 
 const start = Number(Deno.args[0]);
 const mutation = Number(Deno.args[1] ?? 0);
-if (!STARTS[start]) throw new Error('give a start from 0 to 13');
+if (!STARTS[start]) throw new Error('give a start from 0 to 14');
 const clears = start >= FIRST_CLEARING;
 const between = clears ? BETWEEN_CLEARING : BETWEEN;
 

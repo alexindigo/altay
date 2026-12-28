@@ -28,6 +28,8 @@ export type Found = {
   waiting: boolean;
   /** Collections whose roots nobody has. The exchange stands still until the admin agrees to lose them. */
   unrecoverable: Id[];
+  /** The Facade says that Home was rolled back, and Home knows of no restore: is it true (amendment 25)? */
+  asked: boolean;
   /** Devices that only the Facade knew, and that were removed. */
   lostDevices: number;
   differences: {
@@ -45,6 +47,8 @@ export interface Exchange {
    * the write that removes them.
    */
   acceptLoss(collections: Id[]): Promise<void>;
+  /** The link tries again now: the admin has decided something. */
+  retry(): void;
   /** Part of a transaction. The admin has seen everything. */
   forget(db: Database): void;
 }

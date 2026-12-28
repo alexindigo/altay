@@ -2,24 +2,47 @@
 // the nodes the world remembers what really happened, so that the checks can judge what apps are shown.
 import { idle, seedRandom } from './idle.ts';
 import type { Id, Mark, Position } from '#altay/contract/ids.ts';
-import type { ClearedMark } from '#altay/contract/revision.ts';
+import type {
+  ClearedMark,
+  RefusedEntry,
+  Revision,
+  State,
+} from '#altay/contract/revision.ts';
 import type {
   Collection,
   NewItem,
   Result,
   Session,
 } from '#altay/contract/vault.ts';
+import type {
+  AllPage,
+  ChangesResponse,
+  HelloResponse,
+} from '#altay/net/link-calls.ts';
 import { clean } from '#altay/store/clean.ts';
 import { clearConflictsBefore } from '#altay/store/cleared.ts';
 import { rows } from '#altay/store/database.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
-import { readExchange } from '#altay/store/link/exchange.ts';
-import type { Role } from '#altay/store/log.ts';
+import {
+  type Exchange,
+  type Greeting,
+  readExchange,
+} from '#altay/store/link/exchange.ts';
+import type { FalseRemovals } from '#altay/store/link/take-over.ts';
+import { confirmRestore } from '#altay/store/admin/restores.ts';
+import { readNode, type Role } from '#altay/store/log.ts';
 import { AccessLostError } from '#altay/store/place.ts';
 import { splitMarks } from '#altay/store/revisions.ts';
 import { NotFilledError } from '#altay/store/vault.ts';
 import { OpenError } from '#altay/crypto/errors.ts';
-import { event, newPhone, type Phone as Secret, USER } from '../store/setup.ts';
+import { markOf, newId } from '#altay/crypto/ids.ts';
+import {
+  event,
+  forge,
+  newPhone,
+  type Phone as Secret,
+  USER,
+} from '../store/setup.ts';
 import * as admin from './admin.ts';
 import {
   checkRemovedDevices,
@@ -32,6 +55,7 @@ import {
   checkClearing,
   checkConflictsCleared,
   checkNothingLeft,
+  checkNotTooEarly,
   seenByApps,
 } from './cleared.ts';
 import { describe, SimNetwork, SimTime } from './network.ts';
@@ -54,6 +78,14 @@ export type Config = {
   plain?: boolean;
 };
 
+/** What a Facade answers that somebody has broken into. It is correctly paired. */
+export type Attack = {
+  hello?: (answer: HelloResponse) => HelloResponse;
+  /** The first page. */
+  all?: (page: AllPage) => void;
+  changes?: (page: ChangesResponse) => void;
+};
+
 export type Failure = { code: string; detail: string };
 
 /** What really happened to one revision, kept outside the nodes. */
@@ -74,6 +106,8 @@ export type Truth = {
   atHome: boolean;
   /** The present Facade has had it. */
   atFacade: boolean;
+  /** World clock: since when both nodes have had it. */
+  met: number | null;
   /** An allowed exception. */
   lost: string | null;
   /** Clock of the last restored backup that lacked it. */
@@ -173,6 +207,18 @@ const START = Date.UTC(2026, 11, 26);
 
 export const revOf = (etag: string) => etag.slice(1, etag.indexOf('~'));
 
+const refusedAt = (revision: Revision): RefusedEntry => ({
+  type: 'refused',
+  device: newId(),
+  revision,
+});
+
+/** The last entry of a page of the log. */
+export function addAhead(page: ChangesResponse, revision: Revision): void {
+  page.entries.push({ at: revision.rev, type: 'revision', revision });
+  page.through = page.head = revision.rev;
+}
+
 export class World implements Names {
   readonly time = new SimTime(START);
   readonly network: SimNetwork;
@@ -195,6 +241,8 @@ export class World implements Names {
   readonly refused = new Map<Position, Refused>();
   readonly trace: string[] = [];
   readonly root = Deno.makeTempDirSync();
+  /** What somebody who controls the Facade does, for the tests that say it exactly. */
+  attack: Attack | null = null;
   readonly #config: Config;
   readonly #secrets = new Map<Id, Secret>();
   /** Which grants a device record, named by its sealed keyring, stands for. */
@@ -211,14 +259,29 @@ export class World implements Names {
   };
   /** False marks that were ever sent. */
   readonly #forged = new Set<Position>();
-  /** After a rollback Home believes every mark, so there are no false ones then. */
-  #homeIsBack = false;
-  /** A full exchange has begun without a reason. */
-  #wasForced = false;
+  /** The present Facade ran out of space, and its history became shorter. */
+  #wasShortened = false;
+  /** After an expected restore Home believes everything, so there are no lies then. */
+  #believes = false;
+  /** A full exchange has begun without a reason, and has not ended yet. */
+  #isNeedless = false;
+  /** Files of Home were put back by hand, and no exchange has followed. */
+  #isPutBack = false;
+  /** How often the Facade still says that Home was rolled back when it was not. */
+  #lies = 0;
+  /** How many more pages of the Facade have a version at a position that Home will use itself. */
+  #falsePositions = 0;
+  readonly #claimed = new Set<Position>();
+  readonly #lied = new WeakSet<State>();
+  /** The last question of Home comes from such a lie. */
+  #wasLiedTo = false;
+  /** What Home had removed at the last `hello`. */
+  #removedBefore: ReadonlySet<Id> = new Set();
+  /** Everything that was wrongly said to be removed, and devices that nobody has added. */
+  readonly #slandered = new Set<Id>();
   #devices: Map<Id, string> = new Map();
   #merged: string | null = null;
   #decided = 'null';
-  readonly #differences = new Set<string>();
   #writing: Writing | null = null;
   readonly #backups: Backup[] = [];
   readonly #usedPaths = new Set<string>();
@@ -240,7 +303,23 @@ export class World implements Names {
     this.network = new SimNetwork({
       isInvalid: (rev) =>
         (this.truth.get(rev) ?? this.refused.get(rev))?.invalid ?? false,
-      falseMarks: () => this.#falseMarks(),
+      lieInHello: (answer) =>
+        this.attack?.hello?.(answer) ?? this.#lieInHello(answer),
+      lieInAll: (page, isFirst) => {
+        if (!isFirst) return;
+        if (this.attack?.all) this.attack.all(page);
+        else if (!this.#believes) this.#lieInAll(page);
+        if (this.#takesFalsePosition()) {
+          page.revisions.push(this.revisionAhead(1));
+          if (this.clock % 2) {
+            page.refused.push(refusedAt(page.revisions.pop()!));
+          }
+        }
+      },
+      lieInChanges: (page) => {
+        this.attack?.changes?.(page);
+        if (this.#takesFalsePosition()) addAhead(page, this.revisionAhead(1));
+      },
       note: (text) => this.note(text),
     });
   }
@@ -289,6 +368,7 @@ export class World implements Names {
   }
 
   #newNode(role: Role): SimNode {
+    if (role === 'facade') this.#wasShortened = false;
     this.#present[role] = new Set();
     this.#marked[role] = new Set();
     return new SimNode({
@@ -392,14 +472,15 @@ export class World implements Names {
       else if (!old.has(one.rev)) this.#stored(role, one.rev);
     }
     const now = new Set(all.map(({ rev }) => rev));
+    if (role === 'home' || !this.#wasShortened) {
+      checkNotTooEarly(this, node, before);
+    }
     if (role === 'facade') {
-      const marks = [...node.picture.cleared.values()]
-        .flatMap((all) => [...all.values()].flat());
-      const named = new Set(marks);
       for (const rev of old) {
         const t = this.truth.get(rev);
-        // One that a mark names is not gone because of its age.
-        if (t === undefined || now.has(rev) || named.has(t.mark)) continue;
+        if (t === undefined || now.has(rev)) continue;
+        // A deleted conflict is not gone because of its age.
+        if (node.picture.cleared.get(t.id)?.has(rev)) continue;
         t.expired = true;
         // Each node has a clock of its own.
         t.cleaned = this.clock - t.written >= KEEP - 2 * DAY;
@@ -454,6 +535,7 @@ export class World implements Names {
       acked: false,
       atHome: role === 'home',
       atFacade: role === 'facade',
+      met: this.paired ? null : this.clock,
       lost: null,
       missing: null,
       wasLost: false,
@@ -478,6 +560,7 @@ export class World implements Names {
       t.atHome = true;
       t.missing = null;
     }
+    t.met ??= this.clock;
     t.lost = null;
     t.cleaned = false;
   }
@@ -534,7 +617,6 @@ export class World implements Names {
   #falseMarks(): ClearedMark[] {
     const { picture } = this.home;
     const marks: ClearedMark[] = [];
-    if (this.#homeIsBack) return marks;
     for (const id of picture.held.keys()) {
       const shown = [...this.home.view(id).visible.values()];
       if (shown.length === 0) continue;
@@ -551,35 +633,187 @@ export class World implements Names {
     return marks;
   }
 
+  get #removedAtHome(): Id[] {
+    const { removedDevices, removedCollections } = this.home.picture;
+    return [...removedDevices, ...removedCollections];
+  }
+
+  get #exchange(): Exchange {
+    return this.home.look(readExchange);
+  }
+
+  /**
+   * A false answer to `hello`: Home was rolled back. Not while Home expects a restore, because then it has to believe the
+   * Facade. The last kind names the position of a restore that Home has dealt with.
+   */
+  #lieInHello(answer: HelloResponse): HelloResponse {
+    const { expected, decided } = this.#exchange;
+    if (this.#lies === 0 || expected) return answer;
+    const kind = this.#lies-- % 3;
+    this.count('rollback claimed falsely');
+    const lie = { ...answer };
+    this.#lied.add(lie);
+    if (kind === 0) lie.processed = `${newId()}.7`;
+    else lie.confirmed = `${newId()}.${2 ** 40}`;
+    if (kind === 2 && decided !== null && !this.#isPutBack) {
+      this.#isNeedless = true;
+      lie.processed = decided.processed;
+    }
+    return lie;
+  }
+
+  /** False removals, marks and records on the first page of `all`. */
+  #lieInAll(page: AllPage): void {
+    page.removed.cleared.push(...this.#falseMarks());
+    const { devices, paths } = this.home.picture;
+    const [device] = devices.keys();
+    const [collection] = paths.values();
+    const stranger = newId();
+    page.removed.devices.push(...device === undefined ? [] : [device]);
+    page.removed.collections.push(
+      ...collection === undefined ? [] : [collection],
+    );
+    for (const id of [...page.removed.devices, ...page.removed.collections]) {
+      if (id === device || id === collection) this.#slandered.add(id);
+    }
+    this.#slandered.add(stranger);
+    // Newer than any of Home, and with nothing in it.
+    const nonsense = { version: 1e9, verifier: 'AAAA', keyring: 'AAAA' };
+    page.devices = [
+      ...page.devices.map((one) => ({ ...one, ...nonsense })),
+      { device: stranger, ...nonsense },
+    ];
+    this.count('false removals sent');
+  }
+
+  #takesFalsePosition(): boolean {
+    if (this.#falsePositions === 0) return false;
+    this.#falsePositions--;
+    this.count('false position sent');
+    return true;
+  }
+
+  /** A version, as somebody without any key can make it, at a position that Home uses soon. */
+  revisionAhead(by: number): Revision {
+    const { store, picture } = this.home;
+    const [collection] = picture.paths.values();
+    const { seq } = this.home.look(readNode);
+    const rev = `${store.run}.${seq + by}`;
+    this.#claimed.add(rev);
+    return {
+      collection: collection ?? newId(),
+      object: newId(),
+      rev,
+      key: newId(),
+      replaces: [],
+      kind: 'item',
+      time: this.clock,
+      uidTag: null,
+      sealed: 'AAAA',
+    };
+  }
+
+  tookPage(positions: readonly Position[], isRefused: boolean): void {
+    if (this.attack !== null) return;
+    if (isRefused) this.count('page with a false position refused');
+    const wrong = positions.filter((at) => this.#claimed.has(at));
+    if (isRefused && wrong.length === 0) {
+      this.fail('9-refuses', 'Home refuses an honest page');
+    }
+    const { quarantined } = this.home.picture;
+    if (wrong.some((at) => quarantined.has(at))) {
+      this.fail('9-position', 'Home has something at a position of its own');
+    }
+  }
+
+  asked(theirs: State): void {
+    this.#wasLiedTo = this.#lied.has(theirs) || this.attack !== null;
+    this.note('    Home asks whether it was restored');
+    if (this.#wasLiedTo) this.count('question after a lie');
+    else if (this.#isPutBack) {
+      this.count('question after files were put back');
+    } else if (this.#isNeedless) {
+      this.count('question after a needless exchange');
+    } else this.fail('9-asks', 'Home asks without a reason');
+  }
+
+  /** The admin answers, if there is a question. They know whether it is true. "No" leads to unpairing. */
+  async answer(isSure: boolean): Promise<void> {
+    if (!this.paired || !this.#exchange.asked) return;
+    if (this.#wasLiedTo || !isSure) {
+      this.count('admin says no');
+      return await this.unpair();
+    }
+    this.count('admin says yes');
+    this.note('admin: Home was restored');
+    this.network.abandon();
+    await confirmRestore(this.home.store, {
+      retry: () => this.home.home?.retry(),
+    });
+    await this.after();
+  }
+
   /**
    * When a full exchange that nothing asked for stops after `merged`, the next session goes on without `resume`. Home
    * takes the `merged` that arrives with the log for it, and itself for rolled back. It never begins one itself.
    */
-  greeted(says: boolean, told: boolean): void {
-    this.#homeIsBack = says;
-    if (!says || told) return;
-    if (this.#wasForced) this.count('needless exchange seen as a rollback');
-    else this.fail('0-rollback', 'Home was not rolled back');
+  greeted({ rollback, restored, full }: Greeting, told: boolean): void {
+    this.#believes = restored;
+    this.#removedBefore = new Set(this.#removedAtHome);
+    // Whatever was put back had everything that the Facade knows.
+    if (!told) this.#isPutBack = false;
+    if (this.#exchange.asked) this.fail('9-stays', 'the question stays');
+    // It is known until `merged`, and no longer than the first `hello` in order.
+    if (
+      restored !== this.#exchange.expected || rollback !== null && !restored
+    ) {
+      this.fail('9-believes', 'Home goes on without knowing of a restore');
+    }
+    if (restored && !told) {
+      if (this.#isNeedless) this.count('needless exchange seen as a rollback');
+      else this.fail('0-rollback', 'Home was not rolled back');
+    }
+    if (!full && this.#exchange.waiting === null) this.#isNeedless = false;
   }
 
   tookOver(
-    marks: readonly ClearedMark[],
-    falseMarks: readonly ClearedMark[],
-    rolledBack: boolean,
+    said: AllPage['removed'] & { records: Id[] },
+    wrong: FalseRemovals,
+    restored: boolean,
   ): void {
-    const { cleared, removedCollections } = this.home.picture;
-    const told = new Set(falseMarks.map(({ rev }) => rev));
+    if (this.attack !== null) return; // Its test knows what is false, and this does not.
+    if (restored) this.#isPutBack = false;
+    if (this.#exchange.expected) this.fail('9-stays', 'the restore is over');
+    for (const id of [...wrong.devices, ...wrong.collections]) {
+      this.count('false removal ignored and reported');
+      if (this.#slandered.has(id)) continue;
+      this.fail('9-ignored', `Home ignores ${id}, which is true`);
+    }
+    const { cleared, removedCollections, devices } = this.home.picture;
+    const strangers = said.records.filter((id) => !devices.has(id));
+    const all = [...said.devices, ...said.collections, ...strangers];
+    for (const id of restored ? [] : all) {
+      if (this.#removedAtHome.includes(id)) continue;
+      if ([...wrong.devices, ...wrong.collections].includes(id)) continue;
+      this.fail('9-silent', `nobody hears of the false removal of ${id}`);
+    }
+    for (const id of restored ? [] : this.#removedAtHome) {
+      if (this.#removedBefore.has(id)) continue;
+      if (this.removedDevices.has(id) || this.given.has(id)) continue;
+      this.fail('9-removed', `Home has removed ${id}, which is false`);
+    }
+    const told = new Set(wrong.cleared.map(({ rev }) => rev));
     for (const rev of told) {
       this.count('false mark ignored and reported');
       if (this.#forged.has(rev)) continue;
       this.fail('8-ignored', `Home ignores the mark of ${rev}, which is true`);
     }
-    for (const { rev, collection } of marks) {
+    for (const { rev, collection } of said.cleared) {
       const isKnown = cleared.get(collection)?.has(rev) ?? false;
-      if (rolledBack && !isKnown && !removedCollections.has(collection)) {
+      if (restored && !isKnown && !removedCollections.has(collection)) {
         this.fail('8-not-taken', `Home lacks ${rev} after a rollback`);
       }
-      if (rolledBack || isKnown || told.has(rev)) continue;
+      if (restored || isKnown || told.has(rev)) continue;
       if (removedCollections.has(collection)) continue;
       this.fail('8-silent', `nobody hears of the false mark of ${rev}`);
     }
@@ -626,9 +860,8 @@ export class World implements Names {
       rows<Row>(db, 'SELECT * FROM access_differences')
     );
     for (const { device, collection, result, time } of found) {
-      const one = `${device} ${collection} ${time}`;
-      if (result !== null || this.#differences.has(one)) continue;
-      this.#differences.add(one);
+      // Only what this exchange has listed: the time is the one of its transaction.
+      if (result !== null || time !== home.clock()) continue;
       this.note(`    listed: ${device} has no access to ${collection}`);
       for (const g of this.grants) {
         if (g.device === device && g.id === collection && g.gives) {
@@ -1234,7 +1467,9 @@ export class World implements Names {
       if (this.phase === 'stopped') {
         if (!await this.agree()) return false;
       } else if (this.isQuiet()) return true;
-      else if (this.network.isStuck()) await this.abandon();
+      else if (this.#exchange.asked && !this.#wasLiedTo) {
+        await this.answer(true);
+      } else if (this.network.isStuck()) await this.abandon();
       else await this.deliver();
     }
     return false;
@@ -1298,7 +1533,8 @@ export class World implements Names {
     this.note(`backup ${this.#backups.length - 1} of Home`);
   }
 
-  async restore(index = 0): Promise<void> {
+  /** `isMarked`: by `altay restore`, or by hand. */
+  async restore(index = 0, isMarked = true): Promise<void> {
     if (this.#backups.length === 0 || !this.paired) return;
     const b = this.#backups[index % this.#backups.length];
     // 10.2: a backup from before this Facade was paired has no link keys.
@@ -1306,7 +1542,8 @@ export class World implements Names {
     if (otherPairing) this.#loseFacade();
     this.#dropWaits('home');
     this.network.abandon();
-    await this.home.restart(b.files);
+    await this.home.restart(b.files, isMarked);
+    this.#isPutBack = !isMarked;
     this.#present.home = new Set(
       this.home.look((db) =>
         rows<{ rev: Position }>(db, 'SELECT rev FROM revisions')
@@ -1372,6 +1609,8 @@ export class World implements Names {
 
   async #newFacade(): Promise<void> {
     this.#pairing++;
+    // The days begin again: this Facade has confirmed nothing yet.
+    for (const t of this.truth.values()) if (!t.cleared) t.met = null;
     this.known.facade.clear();
     this.had.clear();
     this.network.abandon();
@@ -1393,7 +1632,8 @@ export class World implements Names {
     await this.home.home?.close();
     this.home.home = null;
     this.network.queue = [];
-    await this.home.link.unpair();
+    await this.home.link.unpair(); // everything counts as shared then
+    for (const t of this.truth.values()) if (t.atHome) t.met ??= this.clock;
     this.note('Facade unpaired and gone');
     await this.after();
   }
@@ -1579,6 +1819,7 @@ export class World implements Names {
     if (role === 'facade' && !this.paired) return;
     const node = this.node(role);
     const { store } = node;
+    if (early) this.#wasShortened = true;
     void clean(store, early ? { history: 0 } : {}).catch((error) => {
       if (error instanceof Struck || node.store !== store) return;
       if (node !== this.node(role)) return; // a Facade that is gone
@@ -1604,9 +1845,59 @@ export class World implements Names {
     await this.after();
   }
 
+  /**
+   * Somebody who took over the Facade writes a version of one event that claims to replace all others of that calendar,
+   * or only one, and loses at once. Sometimes it also names what Home will write next, which Home must skip. But only if
+   * it learns of that at once: what it has written before that is replaced.
+   */
+  async forge(phone: Phone, path: string, at: number, most = 1e9) {
+    const node = this.facade;
+    const id = node.accessOf(phone.device).get(path);
+    if (!this.paired || id === undefined) return;
+    const atOnce = this.network.up && at % 3 === 0 && await this.calm();
+    // Calm takes time, and the admin may have decided something.
+    if (!node.accessOf(phone.device).has(path)) return;
+    const { visible } = node.view(id);
+    const names = [...visible.keys()].sort();
+    const [name] = names.splice(at % Math.max(1, names.length), 1);
+    if (name === undefined) return;
+    const { home } = this;
+    const { seq } = home.look(readNode);
+    const next = await Promise.all(
+      Array.from(
+        { length: atOnce ? 1 + at % 16 : 0 },
+        (_, i) => markOf(`${home.store.run}.${seq + 1 + i}`),
+      ),
+    );
+    const over = names.slice(0, most).map((one) => visible.get(one)!);
+    const entry = node.keyringOf(phone.device)!.collections
+      .find((one) => one.id === id)!;
+    const marks = over.flatMap(({ mark, replaces }) => [mark, ...replaces]);
+    const item = event(`lie${++this.#serial}`, 'forged');
+    this.note(`forged at the Facade: ${path}/${name}`);
+    await this.#write(
+      node,
+      () => ({ name: () => name, base: () => over.map(({ rev }) => rev) }),
+      () =>
+        forge(
+          node,
+          { ...entry, seals: entry.seals.slice(0, 1) }, // every device has it
+          name,
+          item,
+          [...new Set([...next, ...marks])].slice(0, 100),
+        ),
+    );
+    this.count('forged version that replaces other events');
+    if (atOnce) {
+      await this.calm();
+      this.count('forged version that names what Home writes next');
+    }
+    await this.after();
+  }
+
   /** It must be harmless (8.5). */
   async exchangeAll(): Promise<void> {
-    this.network.forceFull = this.#wasForced = true;
+    this.network.forceFull = this.#isNeedless = true;
     this.note('the next exchange is a full one');
     await this.abandon();
   }
@@ -1744,7 +2035,7 @@ export class World implements Names {
         this.backup();
         break;
       case 'restore':
-        await this.restore(b);
+        await this.restore(b, c % 2 === 0);
         break;
       case 'replace':
         await this.replaceFacade();
@@ -1794,6 +2085,17 @@ export class World implements Names {
       case 'exchange':
         await this.exchangeAll();
         break;
+      case 'forge':
+        await this.forge(phone, path, b, c % 3 ? undefined : 1);
+        break;
+      case 'lie':
+        this.#lies = b % 4;
+        this.#falsePositions = c % 3;
+        await this.abandon();
+        break;
+      case 'answer':
+        await this.answer(b % 4 > 0);
+        break;
       case 'cleanup':
         await this.cleanUp(a % 2 ? 'home' : 'facade');
         break;
@@ -1842,7 +2144,7 @@ export class World implements Names {
     const how = (t >> 3) % 7;
     if (how === 0) await this.crash('home');
     else if (how === 1) await this.crash('facade');
-    else if (how <= 3) await this.restore(a >> 2);
+    else if (how <= 3) await this.restore(a >> 2, how === 2);
     else if (how === 4) this.network.take(0);
     else if (how === 5) await this.abandon();
     else await this.setLink(false);
@@ -1852,6 +2154,7 @@ export class World implements Names {
 
   async settle(): Promise<void> {
     this.note('--- settle');
+    this.#lies = this.#falsePositions = 0;
     if (!this.paired) {
       if (this.#config.seed % 2) await this.replaceFacade();
       else {

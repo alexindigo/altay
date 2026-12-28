@@ -136,7 +136,9 @@ function absenceExplained(
   for (const t of w.truth.values()) {
     // Deleted, or continued under another name (7.1 rename, 7.3).
     const ends = t.kind === 'deleted' || t.name !== name;
-    if (ends && !gone(t) && t.knew.has(s)) return true;
+    // A cleared one is not lost where its mark is.
+    const counts = !gone(t) || node.s.cleared.get(id)?.has(t.rev);
+    if (ends && counts && t.knew.has(s)) return true;
   }
   return false;
 }
@@ -615,9 +617,24 @@ function checkNothingLeft(w: World, node: Node): void {
         if (all.has(r.rev)) w.fail('8-held', `${r.rev} at ${node.role}`);
       }
     }
-    const left = node.leftOver(id).filter((p) => node.s.shared.has(p));
+    const left = node.leftOver(id);
     if (left.length > 0) w.fail('8-left', `${left} at ${node.role}`);
   }
+}
+
+/**
+ * The history is never shorter than 180 days (7.4, row 3): the clean-up removes
+ * a version only when both nodes have had it, and something newer, for that long.
+ * The newer one may be cleared by now. A deletion can go by itself (row 4).
+ */
+export function checkNotTooEarly(w: World, node: Node, rev: Position): void {
+  const t = w.truth.get(rev)!;
+  if (node.s.cleared.get(t.id)?.has(rev)) return;
+  const old = ({ met }: Truth) => met !== null && w.clock - met >= KEEP;
+  const newer = [...w.truth.values()]
+    .filter((s) => s.knew.has(rev) || s.marks.includes(rev)); // forged ones
+  if (old(t) && (t.kind === 'deleted' || newer.some(old))) return;
+  w.fail('10-early', `${rev} leaves the history of ${node.role} too early`);
 }
 
 /** Refused edits: what Home has confirmed is not kept at the Facade. */

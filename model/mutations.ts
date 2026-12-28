@@ -44,7 +44,7 @@ const RULES: Readonly<Record<number, string>> = {
   39: '`this rollback` read as the first one',
   // 7.5. The first two are the rules one would try first.
   50: 'only the losing version is removed, as `rejected` does',
-  51: 'what only it replaced goes too, but nothing is remembered',
+  51: 'what it had replaced goes too, but nothing is remembered',
   52: 'the ID is remembered, but not what it replaced',
   53: '`all` has no cleared conflicts',
   54: '`merge` has no cleared conflicts',
@@ -53,12 +53,20 @@ const RULES: Readonly<Record<number, string>> = {
   57: '11.2 does not know a cleared version',
   58: 'every token is refused after a clearing',
   59: 'the days count from the age of the version',
-  61: 'the marks of what goes with a cleared version are not kept',
+  61: 'the marks of what a cleared version had replaced are not kept',
   64: 'Home takes every mark in `all`',
   65: 'Home ignores the marks in `all` also after a rollback',
   66: 'Home takes the list of a mark that it has already',
   67: 'a `resume` that arrives again is applied again',
   68: 'tokens of Home still name the log of a replaced Facade',
+  69: 'what a cleared version had replaced goes at once',
+  70: 'what a cleared version had replaced never goes',
+  71: 'every token is refused when the last of it goes',
+  72: 'the 180 days count from the time that a cleared version states',
+  73: 'an object with an old deletion goes, though its event was just replaced',
+  74: 'the days of the history count only from what replaces a version',
+  75: 'what a mark names later counts from the cleared version too',
+  76: 'a new version gets a position that a forged one names',
 };
 
 const LIMIT = 60_000;
@@ -229,25 +237,6 @@ function oldEventLosesToday(mutation: Mutation): World {
   return w;
 }
 
-/** A row of edits that is longer than `replaces` can be loses as a whole. */
-function longRowLoses(mutation: Mutation): World {
-  const w = begin(mutation, true);
-  const [h, f] = w.phones;
-  w.setLink(false);
-  for (let i = 0; i < 130; i++) {
-    w.edit(h, 'p0', 'z');
-    w.sync(h, 'p0', { read: false });
-  }
-  w.clock += 1000;
-  w.edit(f, 'p0', 'z');
-  w.sync(f, 'p0', { read: false });
-  w.setLink(true);
-  w.calm();
-  w.clear(0);
-  w.settle();
-  return w;
-}
-
 /**
  * An event that only Home has is hidden and cleared there. Its phone goes to the
  * Facade, which never had that name and cannot say that it is gone.
@@ -330,6 +319,114 @@ function oldEtagOfCleared(mutation: Mutation): World {
   return w;
 }
 
+/**
+ * A row of edits that is longer than `replaces` can be loses. When all of it has
+ * expired, a backup with only its beginning is put back.
+ */
+function longRowAndOldBackup(mutation: Mutation): World {
+  const w = begin(mutation, true);
+  const [h, f] = w.phones;
+  const edit = (phone: typeof h, times: number) => {
+    for (let i = 0; i < times; i++) {
+      w.clock += 1000;
+      w.edit(phone, 'p0', 'z');
+      w.sync(phone, 'p0', { read: false });
+    }
+  };
+  edit(f, 20);
+  w.calm();
+  w.backup();
+  w.setLink(false);
+  edit(f, 230);
+  w.restore(0); // so the winner names nothing of the row
+  edit(h, 1);
+  w.setLink(true);
+  w.calm();
+  w.clear(0);
+  w.calm();
+  w.jump(181);
+  w.calm();
+  for (const role of ['home', 'facade'] as const) w.cleanUp(role);
+  w.setLink(false);
+  w.restore(1);
+  w.setLink(true);
+  w.calm();
+  const id = w.home.s.paths.get('p0')!;
+  if (w.home.choice(id, 'z').conflicts.length > 0) {
+    w.fail('8-old-row', 'an older version of a cleared one is a conflict');
+  }
+  w.settle();
+  return w;
+}
+
+/** By a Facade that somebody took over, at a position that is named already. */
+function editUnseen(w: World, device: string, name: string): string {
+  w.facade.skips = false;
+  const id = w.home.s.paths.get('p0')!;
+  const uid = w.facade.view(id).visible.get(name)!.uidTag;
+  return w.facade.put(device, 'p0', name, { uid, body: 1 }, {}).rev!;
+}
+
+/**
+ * A forged version of `y` names the next positions of its own Facade, and is
+ * cleared. Half a year later the Facade gets there, and does not skip them:
+ * nobody sees that edit, but it is in the history.
+ */
+function namedBeforeWritten(mutation: Mutation): World {
+  const w = begin(mutation, true);
+  const [h, f] = w.phones;
+  for (const name of ['y', 'z']) {
+    w.edit(h, 'p0', name);
+    w.sync(h, 'p0');
+  }
+  w.calm();
+  const { run, s } = w.facade;
+  const next = Array.from({ length: 9 }, (_, i) => `${run}.${s.seq + 2 + i}`);
+  w.facade.forge(f.device, 'p0', 'y', [], next);
+  w.calm();
+  w.clear(0);
+  w.jump(181);
+  w.calm();
+  const id = w.home.s.paths.get('p0')!;
+  const old = w.home.view(id).visible.get('z')!;
+  const rev = editUnseen(w, f.device, 'z');
+  w.calm();
+  w.cleanUp('home');
+  const left = w.home.revisions(id, 'z').map((r) => r.rev);
+  for (const p of [old.rev, rev]) {
+    if (!left.includes(p)) w.fail('10-named', `${p} is gone at once`);
+  }
+  return w; // not settled: the forged one took the event away from the phones
+}
+
+/** The last version under a name goes, long after the cleared one above it. */
+function lastOfHidden(mutation: Mutation): World {
+  const w = begin(mutation, true);
+  const [h, f] = w.phones;
+  w.setLink(false);
+  const write = (phone: typeof h, name: string) => {
+    w.clock += 1000;
+    w.edit(phone, 'p0', name, 'same');
+    w.sync(phone, 'p0', { read: false });
+  };
+  write(f, 'two');
+  write(f, 'two');
+  write(h, 'one');
+  w.setLink(true);
+  w.calm();
+  for (const phone of w.phones) w.sync(phone, 'p0');
+  w.clear(0);
+  w.jump(181);
+  w.calm();
+  const lists = () => w.phones.map((p) => p.fullLists).join();
+  const before = lists();
+  for (const role of ['home', 'facade'] as const) w.cleanUp(role);
+  for (const phone of w.phones) w.sync(phone, 'p0');
+  if (lists() !== before) w.fail('8-token', 'a phone lists everything again');
+  w.settle();
+  return w;
+}
+
 /** Fixed sequences for what random steps hardly ever hit. */
 const FIXED: Readonly<Record<number, (mutation: Mutation) => World>> = {
   18: backupDuringImport,
@@ -340,8 +437,11 @@ const FIXED: Readonly<Record<number, (mutation: Mutation) => World>> = {
   56: clearedUnshared,
   57: oldEtagOfCleared,
   59: oldEventLosesToday,
-  61: longRowLoses,
+  61: longRowAndOldBackup,
   67: resumeTwice,
+  71: lastOfHidden,
+  74: namedBeforeWritten,
+  75: namedBeforeWritten,
 };
 
 for (const [key, rule] of Object.entries(RULES)) {

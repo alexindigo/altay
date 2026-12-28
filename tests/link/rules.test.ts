@@ -26,6 +26,7 @@ import {
 } from '#altay/store/link/decide.ts';
 import { Budget } from '#altay/store/link/limits.ts';
 import { requireOrder } from '#altay/store/link/link-store.ts';
+import { UnexpectedRollback } from '#altay/store/link/exchange.ts';
 import { StorageFullError } from '#altay/store/store.ts';
 import { newEntry } from '../store/setup.ts';
 import { replay } from './simulate.ts';
@@ -201,6 +202,10 @@ Deno.test('each failure leads to what the table of 8.4 says', () => {
     [new LinkFailure('unreachable'), { problem: null, pause: 1000 }],
     [new LinkFailure('bad_answer'), { problem: 'failed', pause: 1000 }],
     [new StartAgain(), { problem: null, pause: 0 }],
+    [new UnexpectedRollback(), {
+      problem: 'unexpected-rollback',
+      pause: 1000,
+    }],
     [new Error('a defect'), { problem: 'failed', pause: 1000 }],
   ];
   for (const [error, reaction] of cases) {

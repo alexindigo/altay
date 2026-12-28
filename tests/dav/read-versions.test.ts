@@ -144,3 +144,64 @@ Deno.test('the memory has a limit, and what was not used for long goes first', (
   });
   assertEquals(refused, [false, true, true]);
 });
+
+Deno.test('the ETag from before a move stands for the one after it', () => {
+  const reads = new ReadVersions();
+  reads.note('kde', HERE, '"1"');
+  reads.moved('kde', HERE, THERE, '"1"', '"2"');
+  assertEquals(reads.sinceMove('kde', THERE, ['"1"', '"x"']), ['"2"', '"x"']);
+  assertEquals(reads.sinceMove('mac', THERE, ['"1"']), ['"1"']);
+  assertEquals(reads.sinceMove('kde', HERE, ['"1"']), ['"1"']);
+  // Also when the version is from before the start, so that nobody knows who has read it.
+  const later = new ReadVersions();
+  later.moved('kde', HERE, THERE, '"1"', '"2"');
+  assertEquals(later.sinceMove('kde', THERE, ['"1"']), ['"2"']);
+});
+
+Deno.test('it does not when the device had not read what it moved', () => {
+  const reads = new ReadVersions();
+  reads.note('kde', HERE, '"1"');
+  reads.moved('kde', HERE, THERE, '"2"', '"3"');
+  const written = new ReadVersions();
+  written.wrote('mac', HERE, '"2"');
+  written.moved('kde', HERE, THERE, '"2"', '"3"');
+  for (const known of [reads, written]) {
+    for (const tag of ['"1"', '"2"']) {
+      assertEquals(known.sinceMove('kde', THERE, [tag]), [tag]);
+    }
+  }
+});
+
+Deno.test('it goes along with the next move, unless somebody changed the item', () => {
+  for (const [shown, expected] of [['"2"', '"9"'], ['"5"', '"1"']]) {
+    const reads = new ReadVersions();
+    reads.moved('kde', HERE, THERE, '"1"', '"2"');
+    reads.moved('kde', THERE, HERE, shown, '"9"');
+    assertEquals(reads.sinceMove('kde', HERE, ['"1"']), [expected]);
+    assertEquals(reads.sinceMove('kde', THERE, ['"1"']), ['"1"']);
+  }
+});
+
+Deno.test('what is known about moves has a limit too', () => {
+  const reads = new ReadVersions(100, 2);
+  const names = ['a', 'b', 'c'].map((name) => ({ path: 'work', name }));
+  for (const place of names) {
+    reads.moved('kde', place, { ...place, path: 'club' }, '"1"', '"2"');
+  }
+  assertEquals(
+    names.map((place) =>
+      reads.sinceMove('kde', { ...place, path: 'club' }, ['"1"'])[0]
+    ),
+    ['"1"', '"2"', '"2"'],
+  );
+  // Back and forth, without ever asking for the ETag.
+  const often = new ReadVersions();
+  for (let at = 0; at < 100; at++) {
+    const [from, to] = at % 2 === 0 ? [HERE, THERE] : [THERE, HERE];
+    often.moved('kde', from, to, `"${at}"`, `"${at + 1}"`);
+  }
+  assertEquals(often.sinceMove('kde', HERE, ['"99"', '"0"']), [
+    '"100"',
+    '"0"',
+  ]);
+});

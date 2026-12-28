@@ -1,5 +1,6 @@
 // Deleting a conflict for good, on both nodes. See the Home-Facade API, section 7.5. Home decides, and both keep a mark
-// without content: whatever it names stays replaced, so nothing of a deleted conflict comes back.
+// without content: whatever it names stays replaced, so nothing of a deleted conflict comes back. What the conflict had
+// replaced is ordinary history (7.4, row 3), so that a forged version cannot take good ones with it.
 import type { Id, Mark, Position } from '#altay/contract/ids.ts';
 import type { ClearedMark } from '#altay/contract/revision.ts';
 import { isId, isMark, markOf, parsePosition } from '#altay/crypto/ids.ts';
@@ -45,16 +46,14 @@ export function clearConflict(
 ): boolean {
   if (store.role !== 'home') throw new Error('only Home deletes conflicts');
   if (clearState(db, rev) !== 'ready') return false;
-  const { collection, mark, replaces } = row<
-    { collection: Id; mark: Mark; replaces: string }
-  >(
+  const { collection, mark } = row<{ collection: Id; mark: Mark }>(
     db,
-    'SELECT collection, mark, replaces FROM revisions WHERE rev = ?',
+    'SELECT collection, mark FROM revisions WHERE rev = ?',
     rev,
   )!;
-  addMark(db, { collection, rev, replaces: splitMarks(replaces) }, mark);
-  sweepCleared(store, db, collection);
-  // Read again: what was deleted with it is in there now.
+  addMark(db, { collection, rev, replaces: [] }, mark, store.clock());
+  deleteCleared(store, db, collection);
+  // Read again: with everything that it had replaced.
   const draft = new Draft(store.run, db);
   draft.add({ type: 'cleared', ...clearedMark(db, rev)! });
   appendEntries(db, store.run, draft.entries);
@@ -116,17 +115,17 @@ export function applyCleared(
 
 /**
  * Part of a transaction, Home only: the marks in `all`. Only Home makes marks. So it takes nothing from them, also not
- * for a mark that it has, unless it was rolled back itself (8.4, at the `hello` of this exchange): then it takes them
- * all. Returns the false ones, which it has never made. The admin must be told of them.
+ * for a mark that it has, unless it was restored itself (amendment 25, at the `hello` of this exchange): then it takes
+ * them all. Returns the false ones, which it has never made. The admin must be told of them.
  */
 export function takeCleared(
   store: Store,
   db: Database,
   prepared: readonly PreparedCleared[],
-  { rolledBack, now }: { rolledBack: boolean; now: number },
+  { restored, now }: { restored: boolean; now: number },
 ): ClearedMark[] {
   if (store.role !== 'home') throw new Error('only Home asks for `all`');
-  if (rolledBack) {
+  if (restored) {
     mergeCleared(store, db, prepared, now);
     return [];
   }
@@ -146,17 +145,16 @@ function mergeCleared(
   );
   const byCollection = Map.groupBy(wanted, (one) => one.cleared.collection);
   for (const [collection, all] of byCollection) {
-    for (const { cleared, mark } of all) addMark(db, cleared, mark);
+    for (const { cleared, mark } of all) addMark(db, cleared, mark, now);
     const marks = all.flatMap((
       { cleared, mark },
     ) => [mark, ...cleared.replaces]);
-    // Also for a version that is replaced now, but has to wait until it is shared.
     const affected = { objects: new Set<string>(), marks: new Set(marks) };
     if (isHeld(db, collection)) {
       const touched = updateShown(db, collection, new Set(), affected);
       noteConflicts(store, db, collection, touched, now);
     }
-    sweepCleared(store, db, collection);
+    deleteCleared(store, db, collection);
   }
 }
 
@@ -211,11 +209,15 @@ export function forgetCleared(db: Database, collection: Id): void {
   run(db, 'DELETE FROM cleared WHERE collection = ?', collection);
 }
 
-/** Adds to what the mark names already. */
+/**
+ * Adds to what the mark names already. The history of what the version itself had replaced counts from when it was shared
+ * here, and of everything else from `now`: a node takes nobody's word for that.
+ */
 function addMark(
   db: Database,
   { collection, rev, replaces }: ClearedMark,
   mark: Mark,
+  now: number,
 ): void {
   run(
     db,
@@ -224,56 +226,81 @@ function addMark(
     collection,
     mark,
   );
-  addNames(db, collection, rev, [mark, ...replaces]);
+  const own = row<{ replaces: string; shared: number | null }>(
+    db,
+    "SELECT replaces, shared FROM revisions WHERE rev = ? AND place = 'held'",
+    rev,
+  );
+  const since = own?.shared ?? now;
+  addNames(db, collection, rev, [mark, ...splitMarks(own?.replaces ?? '')], {
+    since,
+    now,
+  });
+  addNames(db, collection, rev, replaces, { since: now, now });
 }
 
+/**
+ * The mark names these from now on, and also what every one of them had replaced that is here and shared. So nothing
+ * becomes a candidate when they leave the history, in whatever order.
+ */
 function addNames(
   db: Database,
   collection: Id,
   rev: Position,
-  marks: Iterable<Mark>,
+  marks: readonly Mark[],
+  { since, now }: { since: number; now: number },
 ): void {
-  for (const mark of marks) {
-    const add = 'INSERT OR IGNORE INTO cleared_marks VALUES (?, ?, ?)';
-    run(db, add, collection, mark, rev);
+  const add = 'INSERT OR IGNORE INTO cleared_marks VALUES (?, ?, ?, ?)';
+  const added = marks.filter((mark) =>
+    run(db, add, collection, mark, rev, since) > 0
+  );
+  for (const mark of added) { // also those that are added meanwhile
+    const older = row<{ replaces: string }>(
+      db,
+      `SELECT replaces FROM revisions r
+       WHERE collection = ? AND mark = ? AND ${KNOWN_TO_PEER}`,
+      collection,
+      mark,
+    );
+    for (const one of splitMarks(older?.replaces ?? '')) {
+      if (run(db, add, collection, one, rev, now) > 0) added.push(one);
+    }
   }
 }
 
-/**
- * Part of a transaction: deletes the revisions that a mark names as its `rev`, and every shared one that only marks
- * replace. What these had replaced goes into the mark, so that none of it becomes a candidate.
- */
-export function sweepCleared(
-  store: Store,
-  db: Database,
-  collection: Id,
-): void {
-  while (true) {
-    const gone = rows<Going & { over: Position }>(
-      db,
-      `SELECT r.rev, r.object, r.replaces,
-         EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev) AS logged,
-         coalesce((SELECT c.rev FROM cleared c WHERE c.rev = r.rev),
-           min(m.rev)) AS over
-       FROM cleared_marks m JOIN revisions r
-         ON r.collection = m.collection AND r.mark = m.mark
-       WHERE m.collection = ? AND r.place = 'held'
-         AND (EXISTS (SELECT 1 FROM cleared c WHERE c.rev = r.rev)
-           OR r.shared IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev)
-             AND NOT EXISTS (SELECT 1 FROM replaces x
-               WHERE x.collection = r.collection AND x.mark = r.mark
-                 AND x.rev <> r.rev
-                 AND NOT EXISTS (SELECT 1 FROM cleared c WHERE c.rev = x.rev)))
-       GROUP BY r.rev ORDER BY r.id`,
-      collection,
-    );
-    if (gone.length === 0) return;
-    for (const { over, replaces } of gone) {
-      addNames(db, collection, over, splitMarks(replaces));
-    }
-    removeRevisions(store, db, collection, gone, 'cleared');
+/** For a revision `r`: held, and nobody has to learn of it any more. */
+const KNOWN_TO_PEER = `r.place = 'held' AND r.shared IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev)`;
+
+/** Part of a transaction: a revision that marks name can have arrived, or be shared, only after them. */
+export function extendMarks(db: Database, collection: Id, now: number): void {
+  const missing = rows<{ over: Position; mark: Mark }>(
+    db,
+    `SELECT m.rev AS over, x.mark FROM cleared_marks m
+     JOIN revisions r ON r.collection = m.collection AND r.mark = m.mark
+     JOIN replaces x ON x.rev = r.rev
+     WHERE m.collection = ? AND ${KNOWN_TO_PEER}
+       AND NOT EXISTS (SELECT 1 FROM cleared_marks known
+         WHERE known.collection = m.collection AND known.mark = x.mark
+           AND known.rev = m.rev)`,
+    collection,
+  );
+  for (const { over, mark } of missing) {
+    addNames(db, collection, over, [mark], { since: now, now });
   }
+}
+
+/** Part of a transaction: deletes the revisions that a mark names as its `rev`, and nothing else. */
+function deleteCleared(store: Store, db: Database, collection: Id): void {
+  const gone = rows<Going>(
+    db,
+    `SELECT r.rev, r.object, r.replaces,
+       EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev) AS logged
+     FROM cleared c JOIN revisions r ON r.rev = c.rev
+     WHERE c.collection = ? AND r.place = 'held' ORDER BY r.id`,
+    collection,
+  );
+  removeRevisions(store, db, collection, gone, 'cleared');
 }
 
 /** Part of a transaction: the texts that only the log still needed, once it has let them go. */

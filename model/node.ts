@@ -192,6 +192,8 @@ export class Store {
   refused: Refused[] = []; // Home: not yet reported in an answered call
   /** Per collection: conflicts that were deleted, forever. */
   cleared = new Map<string, ReadonlyMap<Position, readonly Position[]>>();
+  /** Per collection: since when a cleared one replaces what it names (7.4). */
+  named = new Map<string, ReadonlyMap<Position, number>>();
   /** Home: since when a revision loses (the days of the setting). */
   losing = new Map<Position, number>();
   /** Refused edits with the time they came; on the Facade until confirmed. */
@@ -224,6 +226,7 @@ export class Store {
     s.quarantine = new Map(this.quarantine);
     s.refused = [...this.refused];
     s.cleared = new Map(this.cleared);
+    s.named = new Map(this.named);
     s.losing = new Map(this.losing);
     s.refusedEdits = new Map(this.refusedEdits);
     s.peerRunsSeen = new Set(this.peerRunsSeen);
@@ -263,6 +266,8 @@ export class Node {
   private split: (() => void) | null = null; // mutation 6 only
   private touched = new Map<string, Set<string>>(); // id -> names concerned
   private sealFor: readonly string[] = []; // keys of the current request
+  /** Not a Facade that somebody took over: it can write at any position. */
+  skips = true;
   private marks = new Map<string, Set<Position>>(); // cache per collection
   private news: Position[] = []; // cleared ones that this transaction brought
 
@@ -344,6 +349,19 @@ export class Node {
     s.runs[s.runs.length - 1] = { ...run, last: s.seq };
     s.head = `${this.run}.${s.seq}`;
     return s.head;
+  }
+
+  /**
+   * 7.1: a new revision gets no position that something in its collection names
+   * already, or it would count as replaced. A forged one can name those that a
+   * node will use later. The steps become longer, as it can name very many.
+   */
+  private skipNamed(id: string): void {
+    if (!this.skips || this.mutation === 76) return;
+    const marks = this.marksIn(id);
+    for (let step = 1; marks.has(`${this.run}.${this.s.seq + 1}`); step *= 2) {
+      this.s.seq += step;
+    }
   }
 
   private nextPos(): number {
@@ -696,6 +714,41 @@ export class Node {
     return { status: 200, rev };
   }
 
+  /**
+   * What somebody who took over the Facade can write: a version that claims to
+   * replace all that is shown under these other names, and `more`, and loses.
+   */
+  forge(
+    device: string,
+    path: string,
+    name: string,
+    others: readonly string[],
+    more: readonly Position[] = [], // also those that do not exist yet
+  ): Position | null {
+    const to = this.open(device, path);
+    if ('status' in to) return null;
+    const { visible } = this.view(to.id);
+    const over = others.map((n) => visible.get(n)!);
+    const { uidTag } = visible.get(name)!;
+    const rev = this.create(
+      {
+        collection: to.id,
+        name,
+        kind: 'item',
+        uidTag,
+        body: 0,
+        invalid: false,
+      },
+      {
+        replaces: [...marksFor(over), ...more].slice(0, MAX_MARKS),
+        base: over.map((r) => r.rev),
+      },
+      0,
+    );
+    this.refresh();
+    return rev;
+  }
+
   /** The Restore button, for a conflict or a version in history (7.4). */
   restoreRevision(r: Revision, freshName: string): Position {
     const id = r.collection;
@@ -767,17 +820,19 @@ export class Node {
       'collection' | 'name' | 'kind' | 'uidTag' | 'body' | 'invalid'
     >,
     how: Basis,
+    time = this.clock(),
   ): Position {
     const s = this.s;
     const { collection, name } = what;
     const list = this.revisions(collection, name);
+    this.skipNamed(collection);
     const rev = this.allocate();
     const r: Revision = {
       ...what,
       rev,
       key: this.sealingKey(),
       replaces: how.replaces,
-      time: this.clock(),
+      time,
     };
     if (s.paired) {
       s.log.push({ at: rev, type: 'revision', revision: r });
@@ -932,6 +987,7 @@ export class Node {
     }
     s.held.delete(id);
     s.cleared.delete(id);
+    s.named.delete(id);
     this.marks.delete(id);
     s.views.delete(id);
     this.touched.delete(id);
@@ -980,8 +1036,26 @@ export class Node {
     if (!old?.has(rev)) this.news.push(rev);
     const all = new Set([...old?.get(rev) ?? [], ...replaces]);
     s.cleared.set(collection, new Map(old).set(rev, [...all]));
+    const own = [...s.held.get(collection)?.values() ?? []].flat()
+      .find((r) => r.rev === rev);
+    const now = this.clock();
+    const shared = this.mutation === 72 ? own?.time : s.shared.get(rev);
+    this.name(collection, own?.replaces ?? [], shared ?? now);
+    this.name(collection, all, now);
     this.marks.delete(collection);
     this.recheck(collection);
+  }
+
+  /**
+   * The history of these counts from `since`, unless it did before. A node trusts
+   * only what it had itself: the cleared version, and when that was shared.
+   */
+  private name(id: string, marks: Iterable<Position>, since: number): void {
+    const named = new Map(this.s.named.get(id));
+    for (const p of marks) {
+      named.set(p, Math.min(since, named.get(p) ?? since));
+    }
+    this.s.named.set(id, named);
   }
 
   private store(r: Revision): void {
@@ -1573,7 +1647,7 @@ export class Node {
           const [r] = this.conflictsToClear(id, name, days * DAY);
           if (!r) break;
           // With 0 days a broken rule would clear at once what it brings back.
-          if ([50, 61].includes(this.mutation) && !first.includes(r)) break;
+          if (this.mutation === 50 && !first.includes(r)) break;
           const winner = this.winnerOver(id, r);
           this.hooks.conflictCleared(r, winner);
           const { rev } = r;
@@ -1623,48 +1697,66 @@ export class Node {
   }
 
   /**
-   * 7.5: removes cleared revisions, and shared ones that only cleared
-   * ones replace. Their marks are kept, so nothing else becomes a candidate.
+   * 7.5: removes cleared revisions. What they had replaced stays, as history
+   * (7.4, row 3). Its own marks are added to theirs, so that nothing becomes a
+   * candidate when it goes, in whatever order and on whichever node.
    */
   private sweep(id: string): void {
     const cleared = this.s.cleared.get(id);
     const names = this.s.held.get(id);
     if (!cleared || !names) return;
-    for (;;) {
-      const held = [...names.values()].flat();
-      const live = new Set(
-        held.filter((r) => !cleared.has(r.rev)).flatMap((r) => r.replaces),
+    const held = [...names.values()].flat();
+    const all = new Map<Position, readonly Position[]>();
+    for (const [rev, replaces] of cleared) {
+      const more = this.mutation === 61 ? replaces : this.older(held, replaces);
+      all.set(rev, more);
+      const late = this.mutation === 75 // as if the cleared one had named them
+        ? Math.min(...replaces.map((p) => this.s.named.get(id)!.get(p)!))
+        : this.clock();
+      this.name(id, more, late);
+    }
+    this.s.cleared.set(id, all);
+    const gone = held.filter((r) => cleared.has(r.rev));
+    if (this.mutation === 51 || this.mutation === 69) {
+      const marks = new Set([...all.values()].flat());
+      gone.push(
+        ...held.filter((r) =>
+          marks.has(r.rev) && !cleared.has(r.rev) && this.s.shared.has(r.rev)
+        ),
       );
-      const covered = new Map<Position, Position>(); // by which cleared one
-      for (const [rev, replaces] of this.s.cleared.get(id)!) {
-        for (const p of replaces) covered.set(p, rev);
-      }
-      const gone = held.filter((r) =>
-        cleared.has(r.rev) ||
-        this.mutation !== 50 && covered.has(r.rev) && !live.has(r.rev) &&
-          (this.s.shared.has(r.rev))
-      );
-      if (gone.length === 0) break;
-      const all = new Map(this.s.cleared.get(id)!);
-      for (const r of gone) {
-        if (this.mutation === 61) break;
-        const over = cleared.has(r.rev) ? r.rev : covered.get(r.rev)!;
-        all.set(over, [...new Set([...all.get(over)!, ...r.replaces])]);
-      }
-      this.s.cleared.set(id, all);
+    }
+    if (gone.length > 0) {
       this.take(id, new Set(gone.map((r) => r.rev)), true);
     }
     // Nothing is remembered.
-    if (this.mutation === 50 || this.mutation === 51) this.s.cleared.delete(id);
+    if (this.mutation === 50 || this.mutation === 51) {
+      this.s.cleared.delete(id);
+      this.s.named.delete(id);
+    }
   }
 
-  /** For the checks: held, but only because of a cleared one not a candidate. */
+  /** These marks, and those of every shared revision that one of them names. */
+  private older(
+    held: readonly Revision[],
+    marks: readonly Position[],
+  ): readonly Position[] {
+    const byRev = new Map(held.map((r) => [r.rev, r]));
+    const all = new Set(marks);
+    for (const p of all) { // also those that are added meanwhile
+      if (!this.s.shared.has(p)) continue;
+      for (const q of byRev.get(p)?.replaces ?? []) all.add(q);
+    }
+    return [...all];
+  }
+
+  /** For the checks: held, although a cleared one replaced it long ago. */
   leftOver(id: string): Position[] {
-    const marks = this.clearedMarks(id);
     const held = [...this.s.held.get(id)?.values() ?? []].flat();
-    const live = new Set(held.flatMap((r) => r.replaces));
-    return held.filter((r) => marks.has(r.rev) && !live.has(r.rev))
-      .map((r) => r.rev);
+    const named = this.s.named.get(id);
+    return held.filter((r) =>
+      this.sharedFor(r, KEEP) &&
+      this.clock() - (named?.get(r.rev) ?? Infinity) >= KEEP
+    ).map((r) => r.rev);
   }
 
   private sharedFor(r: Revision, time: number): boolean {
@@ -1733,6 +1825,21 @@ export class Node {
     this.s.floors.set(id, this.nextPos());
   }
 
+  /** 7.4: since when something shared, or cleared, replaces it; the earliest. */
+  private replacedSince(id: string): Map<Position, number> {
+    const out = new Map(this.mutation === 70 ? [] : this.s.named.get(id));
+    for (const list of this.s.held.get(id)!.values()) {
+      for (const r of list) {
+        const since = this.s.shared.get(r.rev);
+        if (since === undefined) continue;
+        for (const p of r.replaces) {
+          out.set(p, Math.min(since, out.get(p) ?? since));
+        }
+      }
+    }
+    return out;
+  }
+
   /** Row 4: a deleted object as a whole, with everything it replaces. */
   private removeDeleted(id: string): void {
     for (const [name, list] of [...this.s.held.get(id)!]) {
@@ -1748,8 +1855,8 @@ export class Node {
         if (other === name || this.mutation === 28) continue;
         all.push(...revs.filter((r) => marks.has(r.rev)));
       }
-      if (!all.every((r) => this.sharedFor(r, KEEP))) continue;
-      const last = Math.max(...all.map((r) => this.s.shared.get(r.rev)!));
+      const last = this.lastChange(id, all);
+      if (last === null || this.clock() - last < KEEP) continue;
       if (
         this.s.paired && this.s.caughtUpAt <= last && this.mutation !== 35
       ) {
@@ -1760,32 +1867,55 @@ export class Node {
     }
   }
 
-  /** Row 3: the history. */
+  /**
+   * When the last of these was shared, and replaced unless it is a candidate:
+   * one can be shown for years before something under another name replaces it.
+   * `null`: not yet.
+   */
+  private lastChange(id: string, all: readonly Revision[]): number | null {
+    const marks = this.marksIn(id);
+    const replaced = this.replacedSince(id);
+    let last = -Infinity;
+    for (const { rev } of all) {
+      const shared = this.s.shared.get(rev);
+      if (shared === undefined) return null;
+      last = Math.max(last, shared);
+      if (!marks.has(rev) || this.mutation === 73) continue;
+      const since = replaced.get(rev);
+      if (since === undefined) return null;
+      last = Math.max(last, since);
+    }
+    return last;
+  }
+
+  /**
+   * Row 3: the history. The days also count from when it was shared itself: a
+   * forged version can name one that is written long after it.
+   */
   private removeHistory(id: string, time: number): void {
     const s = this.s;
     const marks = this.marksIn(id);
-    const byShared = new Map<Position, number>(); // since when, the earliest
-    const lists = [...s.held.get(id)!.values()];
-    for (const list of lists) {
-      for (const r of list) {
-        const since = s.shared.get(r.rev);
-        if (since === undefined) continue;
-        for (const p of r.replaces) {
-          byShared.set(p, Math.min(since, byShared.get(p) ?? since));
-        }
-      }
-    }
+    const replaced = this.replacedSince(id);
     const gone = new Set<Position>();
-    for (const list of lists) {
+    for (const list of s.held.get(id)!.values()) {
       for (const r of list) {
-        const since = byShared.get(r.rev);
+        const since = replaced.get(r.rev);
         if (!marks.has(r.rev) || since === undefined) continue;
-        if (s.shared.has(r.rev) && this.clock() - since >= time) {
+        const own = this.mutation === 74 ? 0 : time;
+        if (this.sharedFor(r, own) && this.clock() - since >= time) {
           gone.add(r.rev);
         }
       }
     }
+    // Apps notice nothing when the last one of an object goes that was not shown
+    // because of a cleared one (11.1). These last, as an object can have both.
+    const named = this.s.named.get(id);
+    const quiet = [...gone].filter((p) =>
+      named?.has(p) && this.mutation !== 71
+    );
+    for (const p of quiet) gone.delete(p);
     if (gone.size > 0) this.take(id, gone);
+    if (quiet.length > 0) this.take(id, new Set(quiet), true);
   }
 }
 

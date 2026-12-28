@@ -98,6 +98,7 @@ async function attentionOf(
   if (isFull) all.push(() => ({ kind: 'home-full' }));
   const exposed = countExposed(db);
   if (exposed > 0) all.push(() => ({ kind: 'keys', collections: exposed }));
+  if (found.asked) all.push(() => ({ kind: 'unexpected-restore' }));
   const recovery = recoveryState(db, found);
   if (recovery !== 'none') {
     all.push(() => ({ kind: 'recovery', state: recovery }));

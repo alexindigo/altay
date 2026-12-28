@@ -151,6 +151,15 @@ export const screens: Screen[] = [
     '#/server',
     'expired-files',
   ),
+  extra('x-unusable', 'Certificate not used', '#/', 'unusable-certificate'),
+  extra(
+    'x-untrusted',
+    'Certificate not trusted',
+    '#/',
+    'untrusted-certificate',
+  ),
+  extra('x-asked', 'Did you restore Home?', '#/', 'asked'),
+  extra('x-asked-no', 'Did not restore', '#/server/remove/exposed', 'asked'),
   extra('x-restored', 'Restore waits for a review', '#/', 'restored'),
   extra('x-many', 'Many conflicts', '#/', 'many'),
   extra(

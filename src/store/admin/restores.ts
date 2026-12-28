@@ -10,6 +10,7 @@ import type {
 } from '#altay/admin/types.ts';
 import { OpenError } from '#altay/crypto/errors.ts';
 import { KEEP_MS } from '../clean.ts';
+import { expectRollback, readExchange } from '../link/exchange.ts';
 import { type Database, row, run } from '../database.ts';
 import { readNode } from '../log.ts';
 import type { Store } from '../store.ts';
@@ -22,6 +23,7 @@ import { readGrants } from './household.ts';
  * Everyone signs in again: a session that was ended since then must not come back.
  */
 export function markRestored(db: Database, backup: number | null): void {
+  expectRollback(db);
   run(db, 'INSERT OR REPLACE INTO restores VALUES (1, ?)', backup);
   run(db, 'DELETE FROM sessions');
 }
@@ -35,6 +37,26 @@ export async function beginReview(
     store.commit(() => markRestored(db, backup));
     return Promise.resolve();
   });
+}
+
+/**
+ * The admin says that Home was restored, and the exchange may go on (amendment 25). Nothing happens when nobody asks any
+ * more. As after every restore, the devices have to be looked at (10.2).
+ */
+export async function confirmRestore(
+  store: Store,
+  exchange: Pick<Exchange, 'retry'>,
+): Promise<void> {
+  await store.write((db) => {
+    if (readExchange(db).asked) {
+      store.commit(() => {
+        expectRollback(db);
+        run(db, 'INSERT OR IGNORE INTO restores VALUES (1, NULL)');
+      });
+    }
+    return Promise.resolve();
+  });
+  exchange.retry();
 }
 
 function restoredAt(db: Database): { backup: number | null } | undefined {

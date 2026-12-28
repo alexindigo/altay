@@ -1,4 +1,4 @@
-import { assertEquals } from '@std/assert';
+import { assertEquals, assertNotEquals } from '@std/assert';
 import { listRefused } from '#altay/store/refused.ts';
 import { addPerson, newCollection } from './people.ts';
 import { Phone, twoPhones } from './phones.ts';
@@ -119,6 +119,90 @@ Deno.test('an event that an iPhone moves keeps the change of another device', as
       });
     }
   }
+});
+
+Deno.test('KDE sees that Altay was restarted, and may change what it moved until then', async () => {
+  await using folder = new HomeFolder();
+  const work = newCollection('calendar', 'Work', ['VEVENT']);
+  const garden = newCollection('calendar', 'Garden', ['VEVENT']);
+  const [kde, other] = await folder.prepare((store) =>
+    addPerson(store, 'anna', [work, garden], 2)
+  );
+  const [from, to] = [work, garden].map(({ path }) =>
+    `/dav/calendars/anna/${path}/`
+  );
+  const agent = { 'user-agent': 'KDE DAV groupware client' };
+  /** Saves the event, moves it, and gives its ETag from before the move. */
+  const saveAndMove = async (home: Home, name: string) => {
+    const uid = name.replace('.ics', '');
+    const saved = await home.send('PUT', from + name, {
+      person: kde,
+      headers: { ...ICS, ...agent },
+      body: event(uid, 'Here'),
+    });
+    assertEquals(saved.status, 201);
+    const moved = await home.send('MOVE', from + name, {
+      person: kde,
+      headers: {
+        ...agent,
+        destination: `https://127.0.0.1:${home.ports.https}${to}${name}`,
+      },
+    });
+    assertEquals(moved.status, 201);
+    return saved.headers.get('etag')!;
+  };
+  const change = async (home: Home, name: string, etag: string) => {
+    const { status } = await home.send('PUT', to + name, {
+      person: kde,
+      headers: { ...ICS, ...agent, 'if-match': etag },
+      body: event(name.replace('.ics', ''), 'There'),
+    });
+    return status;
+  };
+  const remove = async (home: Home, name: string, etag: string) => {
+    const headers = { ...agent, 'if-match': etag };
+    const call = { person: kde, headers };
+    return (await home.send('DELETE', to + name, call)).status;
+  };
+  /** KDE lists again when this is another one. */
+  const tagOf = async (home: Home) => {
+    const answer = await home.send('PROPFIND', to, {
+      person: kde,
+      headers: { ...agent, depth: '0', 'content-type': 'text/xml' },
+      body: '<propfind xmlns="DAV:"><prop>' +
+        '<getctag xmlns="http://calendarserver.org/ns/"/><sync-token/>' +
+        '</prop></propfind>',
+    });
+    const text = await answer.text();
+    assertEquals(answer.status, 207);
+    assertEquals(text.includes('<d:sync-token>'), false);
+    const tag = /<cs:getctag>([^<]+)</.exec(text)?.[1];
+    if (tag === undefined) throw new Error('no getctag');
+    return tag;
+  };
+  let tag = '';
+  let late = '';
+  await folder.run(async (home) => {
+    const first = await saveAndMove(home, 'a.ics');
+    assertEquals(await change(home, 'a.ics', first), 204);
+    assertEquals(await change(home, 'a.ics', first), 412);
+    const second = await saveAndMove(home, 'b.ics');
+    assertEquals(await remove(home, 'b.ics', second), 204);
+    const third = await saveAndMove(home, 'c.ics');
+    const theirs = new Phone(other, to);
+    await theirs.refresh(home);
+    const saved = theirs.save(home, 'c.ics', event('c', 'Theirs'));
+    assertEquals(await saved, 204);
+    assertEquals(await change(home, 'c.ics', third), 412);
+    assertEquals(await remove(home, 'c.ics', third), 412);
+    late = await saveAndMove(home, 'd.ics');
+    tag = await tagOf(home);
+    assertEquals(await tagOf(home), tag);
+  });
+  await folder.run(async (home) => {
+    assertEquals(await change(home, 'd.ics', late), 412);
+    assertNotEquals(await tagOf(home), tag);
+  });
 });
 
 Deno.test('an edit that a phone loses is kept by Home, once', async () => {

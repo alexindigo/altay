@@ -1,10 +1,11 @@
-import { assertEquals, assertRejects } from '@std/assert';
+import { assertEquals, assertRejects, assertStringIncludes } from '@std/assert';
+import { decodePairingCode } from '#altay/net/pairing-code.ts';
 import { CertificateAtHome } from '#altay/program/certificate-at-home.ts';
 import { LinkAtHome } from '#altay/program/link-at-home.ts';
 import { createLog } from '#altay/program/log.ts';
 import { StoredHomeCertificate } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
-import { until } from './household.ts';
+import { Household, until } from './household.ts';
 import { TestNode } from '../store/setup.ts';
 
 const ID = 'a'.repeat(26);
@@ -47,4 +48,24 @@ Deno.test('an unpairing that fails leaves the pairing as it was', async () => {
   await node.sql('DROP TRIGGER no');
   await link.unpair(false);
   assertEquals(link.link(), null);
+});
+
+Deno.test('a certificate that fails in Home itself is told, and the link goes on', async () => {
+  await using house = new Household();
+  await using node = new TestNode();
+  await house.startFacade();
+  const stored = new StoredHomeCertificate(node.store);
+  const certificate = new CertificateAtHome({ stored, files: null, name: '' });
+  certificate.ask = () => Promise.reject(new Deno.errors.NotCapable('ca'));
+  const lines: string[] = [];
+  await using link = new LinkAtHome(
+    node.store,
+    certificate,
+    createLog('error', (line) => lines.push(line)),
+  );
+  await link.pair(decodePairingCode(house.pairingCode())!);
+  await until(() => Promise.resolve(lines.length > 0), 'the log');
+  assertStringIncludes(lines[0], 'error certificate-failed error=NotCapable');
+  await until(() => Promise.resolve(link.link()?.inSync), 'the exchange');
+  assertEquals([link.link()?.state, lines.length], ['up', 1]);
 });

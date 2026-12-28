@@ -23,6 +23,8 @@ not have happened.
 8. A conflict that is deleted after its days stays deleted on both nodes, apps
    notice nothing of it, and false marks from a Facade that was taken over are
    ignored.
+9. Nothing leaves the history before its 180 days are over, also when a Facade
+   that was taken over forges a version that claims to replace good ones.
 
 A listed reason is, for example, a Facade that was lost before it delivered a
 change. Each is proved for the change concerned, from its own history, and
@@ -66,7 +68,7 @@ and build it when the model finds nothing.
 | `deno task model`               | 2,000 random runs, a few seconds                                   |
 | `deno test --allow-read model/` | The fixed cases. They are also part of `deno task test`            |
 | `deno task model:rules`         | Breaks one rule at a time and expects to notice it, 1 to 3 minutes |
-| `deno run model/enumerate.ts 8` | All sequences from one of 14 starting points, several minutes      |
+| `deno run model/enumerate.ts 8` | All sequences from one of 15 starting points, several minutes      |
 
 For a longer search, use another first seed and more runs:
 

@@ -16,8 +16,8 @@ esac
 
 binary=altay-linux-$arch
 mkdir -p dist
-deno compile --frozen --no-prompt --target "$target" \
-  --allow-net --allow-read --allow-write --allow-env \
+# The permissions of the program are in deno.json. The tests run with the same ones.
+deno compile --frozen --no-prompt --target "$target" -P=program \
   --include layers --include defaults --include web/dist \
   --output "dist/$binary" main.ts
 cd dist

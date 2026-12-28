@@ -1,4 +1,4 @@
-// MOVE of one item, as Apple apps do when an event goes to another calendar.
+// MOVE of one item, as Apple apps and KDE do when an event goes to another calendar.
 import type { Collection, Item, Result } from '#altay/contract/vault.ts';
 import type { Dav } from './handler.ts';
 import { bothConditions, destinationOf, overwriteOf } from './headers.ts';

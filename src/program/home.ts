@@ -71,6 +71,8 @@ export async function startHome(
     stored,
     files,
     name,
+    ...roots && { roots: () => roots },
+    report: (error) => log.error('authorities-unknown', kindOf(error)),
     onReplaced: () => keys.wake(),
   });
   if (certificate.credential === null) log.warning('no-certificate');

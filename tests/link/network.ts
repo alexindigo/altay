@@ -1,7 +1,7 @@
 // The way between Home and Facade, with the session rule of `src/net/link-server.ts`. Requests and answers can
 // come late, twice, in another order or never. An answer only counts for a call that Home still waits for.
 import type { Position } from '#altay/contract/ids.ts';
-import type { ClearedMark, Revision, State } from '#altay/contract/revision.ts';
+import type { Revision, State } from '#altay/contract/revision.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import type { LinkTransport } from '#altay/link/home.ts';
 import type { FacadeHandlers } from '#altay/link/facade.ts';
@@ -64,8 +64,10 @@ type Pending = {
 export type Watch = {
   /** Home cannot verify this revision (9). Changing it on the way has the same effect. */
   isInvalid(rev: Position): boolean;
-  /** What somebody who controls the Facade says that Home has deleted (7.5, limit 8). */
-  falseMarks(): ClearedMark[];
+  /** What somebody who controls the Facade makes of its answer to `hello`, and of the pages of `all`. */
+  lieInHello(answer: HelloResponse): HelloResponse;
+  lieInAll(page: AllPage, isFirst: boolean): void;
+  lieInChanges(page: ChangesResponse): void;
   note(text: string): void;
 };
 
@@ -231,19 +233,18 @@ export class SimNetwork {
       const answer = value as HelloResponse;
       const filled = answer.filled && !this.forceFull;
       this.forceFull = false;
-      return { ...answer, filled, session: own.id };
+      return this.#watch.lieInHello({ ...answer, filled, session: own.id });
     }
     if (name === 'changes') {
       for (const entry of (value as ChangesResponse).entries) {
         if ('revision' in entry) this.#spoil(entry.revision);
       }
+      this.#watch.lieInChanges(value as ChangesResponse);
     }
     if (name === 'all') {
-      const { revisions, refused, removed } = value as AllPage;
+      const { revisions, refused } = value as AllPage;
       const { cursor } = request as { cursor: string | null };
-      if (cursor === null) {
-        removed.cleared.push(...this.#watch.falseMarks());
-      }
+      this.#watch.lieInAll(value as AllPage, cursor === null);
       for (const one of revisions) this.#spoil(one);
       for (const { revision } of refused) this.#spoil(revision);
     }

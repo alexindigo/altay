@@ -77,6 +77,7 @@ export class FakeExchange implements Exchange {
   result: Found = {
     waiting: false,
     unrecoverable: [],
+    asked: false,
     lostDevices: 0,
     differences: [],
   };
@@ -88,6 +89,11 @@ export class FakeExchange implements Exchange {
   acceptLoss(): Promise<void> {
     this.result = { ...this.result, unrecoverable: [] };
     return Promise.resolve();
+  }
+
+  retries = 0;
+  retry(): void {
+    this.retries++;
   }
 
   forget(): void {
