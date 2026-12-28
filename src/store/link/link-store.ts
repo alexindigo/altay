@@ -31,7 +31,6 @@ import { processedUpTo, rolledBack, seqOf } from './cuts.ts';
 import {
   forgetExchange,
   type Greeting,
-  readExchange,
   receiveHello,
   resumed,
   UnexpectedRollback,
@@ -92,6 +91,9 @@ export class LinkStore {
   readonly #limits: PageLimits;
   /** Home: the view of the moment when `merged` was logged. */
   #merging: { db: Database; close: () => void; home: Position } | null = null;
+
+  /** Home: the run that began because of a question that is still open. */
+  #begun: Id | null = null;
 
   constructor(store: Store, limits: PageLimits = PAGE_LIMITS) {
     this.#store = store;
@@ -275,15 +277,23 @@ export class LinkStore {
     this.#endMerge();
     const store = this.#store;
     const greeting = await store.write((db) => {
-      const wasAsked = readExchange(db).asked;
+      guard();
       const isTwice = this.#goesOnTwice(db, theirs);
+      const isNew = isTwice && store.run !== this.#begun;
+      // Before the question is stored, because Home goes on saving until the answer. If this fails, the next answer to
+      // `hello` tries it again. If the Facade names the new run too, that is no snapshot, and once is enough.
+      if (isNew) {
+        store.beginRun();
+        this.#begun = store.run;
+      }
       const found = store.commit(() => {
-        guard();
         dropAside(db);
         return receiveHello(db, theirs, filled, store.clock());
       }, { urgent: true });
-      // At the first question already, because Home goes on saving until the answer. Not each time it is asked again.
-      if (isTwice && (found !== null || !wasAsked)) store.beginRun();
+      if (found !== null) {
+        if (isTwice && !isNew) store.beginRun();
+        this.#begun = null;
+      }
       return Promise.resolve(found);
     });
     if (greeting === null) throw new UnexpectedRollback();

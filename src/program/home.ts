@@ -71,6 +71,7 @@ export async function startHome(
     stored,
     files,
     name,
+    roots,
     onReplaced: () => keys.wake(),
   });
   if (certificate.credential === null) log.warning('no-certificate');

@@ -27,6 +27,8 @@ class World {
     exposed: [],
   };
   now = Date.now();
+  /** The authorities that this system knows. */
+  roots: string[] | undefined = [authority.root];
   status: Partial<TlsStatus> = { state: 'pending' };
   readonly puts: PutTlsRequest[] = [];
   readonly served: Credential[] = [];
@@ -49,6 +51,7 @@ class World {
       stored,
       files,
       name,
+      roots: this.roots,
       onReplaced: () => this.steps.push('replaced'),
       now: () => this.now,
     });
@@ -248,6 +251,113 @@ Deno.test('a useless certificate with the right key never takes the place of a g
   await world.ask(certificate);
   assertEquals(certificate.credential, renewed);
   assertEquals(certificate.view(true).state, 'ready');
+});
+
+/** A certificate for this key, as a Facade makes it that somebody controls. It has the key, and signs it itself. */
+async function forge({ key }: Credential, now: number): Promise<Credential> {
+  const cert = await issue({
+    subject: NAME,
+    issuer: NAME,
+    issuerKey: key,
+    spki: spkiOf(readPrivateKey(key)!),
+    dns: NAME,
+    from: now - DAY,
+    to: now + 900 * DAY,
+  });
+  return { cert, key };
+}
+
+Deno.test('a good certificate is never replaced by one that anybody signed', async () => {
+  const world = new World();
+  const certificate = world.certificate();
+  const good = await authority.server({ dns: NAME });
+  world.state.wanted = { name: NAME, key: good.key, mode: 'production' };
+  world.deliver(good);
+  await world.ask(certificate);
+  const forged = await forge(good, world.now);
+  // Its own authority beside it changes nothing.
+  const other = await createAuthority(world.now);
+  const signed = await issue({
+    subject: 'server',
+    issuer: 'fake root',
+    issuerKey: other.key,
+    spki: spkiOf(readPrivateKey(good.key)!),
+    dns: NAME,
+    from: world.now - DAY,
+    to: world.now + DAY,
+  });
+  const chains = [forged.cert, signed, signed + other.root];
+  for (const cert of chains) {
+    world.deliver({ cert, key: good.key });
+    assert(await world.ask(certificate) <= 60_000);
+    assertEquals([certificate.credential, world.served], [good, [good]]);
+    assertEquals(certificate.view(true), {
+      state: 'failed',
+      source: 'server',
+      reason: 'untrusted',
+      validUntil: lifetime(good.cert).to,
+    });
+  }
+  // Also with a new key, as after a new pairing: the old one is not given up for it, and not revoked.
+  const mine = await authority.server({ dns: NAME });
+  world.state.wanted.key = mine.key;
+  world.deliver(await forge(mine, world.now));
+  await world.ask(certificate);
+  assertEquals([certificate.credential, world.state.revoke], [good, []]);
+  world.deliver(mine);
+  await world.ask(certificate);
+  assertEquals([certificate.credential, world.state.revoke], [mine, [good]]);
+  assertEquals(certificate.view(true).state, 'ready');
+});
+
+Deno.test('without a good certificate any usable one is taken', async () => {
+  const good = await authority.server({ dns: NAME });
+  const forged = await forge(good, Date.now());
+  const world = (served: Credential | null) => {
+    const made = new World();
+    made.state.wanted = { name: NAME, key: good.key, mode: 'production' };
+    made.state.served = served;
+    made.deliver(forged);
+    return made;
+  };
+  const span = { from: Date.now() - 2 * DAY, to: Date.now() - DAY };
+  const ended = await issue({
+    subject: 'server',
+    issuer: 'fake root',
+    issuerKey: authority.key,
+    spki: spkiOf(readPrivateKey(good.key)!),
+    dns: NAME,
+    ...span,
+  });
+  const elsewhere = await authority.server({ dns: 'other.example.org' });
+  const none = [null, { cert: ended, key: good.key }, elsewhere];
+  for (const served of none) {
+    const now = world(served);
+    const certificate = now.certificate();
+    await now.ask(certificate);
+    assertEquals(certificate.credential, forged);
+    assertEquals(certificate.view(true).state, 'ready');
+  }
+  // The list of this system is old, and does not know the authority of either.
+  const old = world(good);
+  old.roots = [(await createAuthority()).root];
+  const certificate = old.certificate();
+  await old.ask(certificate);
+  assertEquals(certificate.credential, forged);
+});
+
+Deno.test('by default the authorities are those of the system', async () => {
+  const world = new World();
+  world.roots = undefined;
+  const good = await authority.server({ dns: NAME });
+  const forged = await forge(good, world.now);
+  world.state.wanted = { name: NAME, key: good.key, mode: 'production' };
+  world.state.served = good;
+  world.deliver(forged);
+  const certificate = world.certificate();
+  await world.ask(certificate);
+  // The system does not know the authority of the tests, so nothing here is good.
+  assertEquals(certificate.credential, forged);
 });
 
 Deno.test('the first certificate has to be usable too', async () => {

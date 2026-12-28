@@ -6,7 +6,12 @@ import { homeHref, principalHref, principalsHref } from './paths.ts';
 import type { Resource } from './resources.ts';
 import { el, type Element, href, withAttrs } from './xml.ts';
 
-export type Viewer = { username: string; mayCreate: boolean };
+export type Viewer = {
+  username: string;
+  mayCreate: boolean;
+  /** Whether the app may hear of sync tokens. See `apps.ts`. */
+  usesTokens: boolean;
+};
 
 type Value = (Element | string)[] | null;
 
@@ -34,12 +39,13 @@ function ofCollection(
   type: CollectionType | null,
   value: (
     resource: Extract<Resource, { kind: 'collection' }>,
+    viewer: Viewer,
   ) => Value,
 ): Property['value'] {
-  return (resource) =>
+  return (resource, viewer) =>
     resource.kind === 'collection' &&
       (type === null || resource.collection.type === type)
-      ? value(resource)
+      ? value(resource, viewer)
       : null;
 }
 
@@ -115,12 +121,15 @@ const COMMON_REPORTS = [
   el(DAV, 'principal-search-property-set'),
 ];
 
-export function supportedReports(resource: Resource): Element[] {
-  const sync = el(DAV, 'sync-collection');
+export function supportedReports(
+  resource: Resource,
+  viewer: Viewer,
+): Element[] {
+  const sync = viewer.usesTokens ? [el(DAV, 'sync-collection')] : [];
   switch (resource.kind) {
     case 'home':
       // Apple's calendar app uses this report on calendars only if their home lists it.
-      return [...COMMON_REPORTS, sync];
+      return [...COMMON_REPORTS, ...sync];
     case 'collection':
     case 'item': {
       const own = resource.collection.type === 'calendar'
@@ -130,7 +139,7 @@ export function supportedReports(resource: Resource): Element[] {
           el(CARDDAV, 'addressbook-multiget'),
         ];
       return resource.kind === 'collection'
-        ? [...COMMON_REPORTS, ...own, sync]
+        ? [...COMMON_REPORTS, ...own, ...sync]
         : [el(DAV, 'expand-property'), ...own];
     }
     default:
@@ -218,8 +227,8 @@ const PROPERTIES: Property[] = [
   {
     ns: DAV,
     name: 'supported-report-set',
-    value: (resource) =>
-      supportedReports(resource).map((report) =>
+    value: (resource, viewer) =>
+      supportedReports(resource, viewer).map((report) =>
         el(DAV, 'supported-report', el(DAV, 'report', report))
       ),
   },
@@ -275,7 +284,10 @@ const PROPERTIES: Property[] = [
   {
     ns: DAV,
     name: 'sync-token',
-    value: ofCollection(null, (resource) => [resource.token]),
+    value: ofCollection(
+      null,
+      (resource, viewer) => viewer.usesTokens ? [resource.token] : null,
+    ),
   },
   {
     ns: CALSERVER,

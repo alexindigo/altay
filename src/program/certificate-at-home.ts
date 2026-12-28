@@ -1,8 +1,9 @@
 // The certificate that apps get at home. Home makes the key, the Facade gets the chain for it, and both serve the
 // same (Home-Facade API, 8.6). Certificate files of the operator come first.
+import { rootCertificates } from 'node:tls';
 import type { Certificate } from '#altay/admin/types.ts';
 import type { HomeLink } from '#altay/link/home.ts';
-import { checkChain, lifetime } from '#altay/net/acme/chain.ts';
+import { checkChain, leadsTo, lifetime } from '#altay/net/acme/chain.ts';
 import {
   createPrivateKeyPem,
   type Credential,
@@ -28,6 +29,8 @@ export type CertificateAtHomeOptions = {
   name: string;
   /** Told when another one has taken the place of the one of an earlier Facade. */
   onReplaced?: () => void;
+  /** The authorities that a good certificate comes from. PEM, for tests: otherwise those that the system knows. */
+  roots?: readonly string[];
   now?: () => number;
 };
 
@@ -36,8 +39,8 @@ export class CertificateAtHome {
   readonly #now: () => number;
   /** What the Facade said last. */
   #status: TlsStatus | null = null;
-  /** It says that one is ready, and Home cannot use that. */
-  #isUnusable = false;
+  /** Why Home does not take the one that is ready there. */
+  #problem: 'unusable' | 'untrusted' | null = null;
   #serve: (credential: Credential) => void = () => {};
 
   constructor(options: CertificateAtHomeOptions) {
@@ -69,8 +72,10 @@ export class CertificateAtHome {
     const { served } = stored.read();
     const end = served === null ? 0 : lifetime(served.cert).to;
     const until = end > this.#now() ? end : null;
-    if (isPaired && (this.#status?.state === 'failed' || this.#isUnusable)) {
-      const reason = this.#isUnusable ? 'unusable' : this.#status!.error;
+    if (
+      isPaired && (this.#status?.state === 'failed' || this.#problem !== null)
+    ) {
+      const reason = this.#problem ?? this.#status!.error;
       return { state: 'failed', source: 'server', reason, validUntil: until };
     }
     if (until !== null) {
@@ -88,13 +93,13 @@ export class CertificateAtHome {
     const status = await link.call('getTls', {});
     this.#status = status;
     this.#take(status, wanted);
-    return this.#isUnusable ? PAUSES.failed : PAUSES[status.state];
+    return this.#problem === null ? PAUSES[status.state] : PAUSES.failed;
   }
 
   /** The Facade is gone, and what it said too. Its last chain works until it ends. */
   forget(): void {
     this.#status = null;
-    this.#isUnusable = false;
+    this.#problem = null;
   }
 
   /** What a new Facade is asked for. Its key was never used before. */
@@ -122,16 +127,36 @@ export class CertificateAtHome {
     const { stored, files, onReplaced } = this.#options;
     const { served } = stored.read();
     const found = homeCredential(status, [wanted.key]);
-    const isGood = found !== null && isUsable(found, wanted.name, this.#now());
+    const problem = this.#problemWith(found, served, wanted.name);
     // While it gets a new one, the Facade can still have one for the name or the key before.
-    this.#isUnusable = status.state === 'ready' && !isGood;
+    this.#problem = status.state === 'ready' ? problem : null;
     // The one that is served stays, or none: phones must be able to use what takes its place.
-    if (!isGood || found.cert === served?.cert) return;
+    if (found === null || problem !== null) return;
+    if (found.cert === served?.cert) return;
     const isReplaced = served !== null && served.key !== found.key;
     // Nothing is revoked before this is served.
     if (files === null) this.#serve(found);
     stored.change((state) => withChain(state, found));
     if (isReplaced) onReplaced?.();
+  }
+
+  /**
+   * A Facade that somebody controls has the key, and can sign a certificate itself. So one that the system trusts gives
+   * way only to another such one (amendment 30). If there is none, for example because the list of the system is old, any
+   * usable one is better than nothing.
+   */
+  #problemWith(
+    found: Credential | null,
+    served: Credential | null,
+    name: string,
+  ): 'unusable' | 'untrusted' | null {
+    const now = this.#now();
+    const { roots = rootCertificates } = this.#options;
+    const isTrusted = ({ cert }: Credential) => leadsTo(cert, roots, now);
+    if (found === null || !isUsable(found, name, now)) return 'unusable';
+    if (served === null || found.cert === served.cert) return null;
+    const isGood = isUsable(served, name, now) && isTrusted(served);
+    return isGood && !isTrusted(found) ? 'untrusted' : null;
   }
 }
 

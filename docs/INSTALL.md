@@ -339,8 +339,10 @@ is back. With a Facade, Home gets back the calendars and contacts that crossed,
 but not edits that were listed as not applied after the backup.
 
 If you put back a copy of the database or a snapshot of the whole machine
-instead, Home asks **Did you restore Home?** on its overview, and exchanges
-nothing with the Facade until you answer.
+instead, and the Facade knows of later changes, Home asks **Did you restore
+Home?** on its overview, and exchanges nothing with the Facade until you answer.
+If the snapshot has the memory of the machine in it, restart Altay right after
+putting it back: until then, new edits may never reach the other server.
 
 ### Get back what was deleted
 

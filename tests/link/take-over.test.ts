@@ -1,6 +1,6 @@
 // A full exchange after Home was restored, step by step, for what the random runs do not have: read-only
 // access, a path that is taken, a record that does not open, and a collection that is lost.
-import { assert, assertEquals, assertThrows } from '@std/assert';
+import { assert, assertEquals, assertRejects, assertThrows } from '@std/assert';
 import type {
   ClearedMark,
   DeviceRecord,
@@ -13,7 +13,12 @@ import { allCleared, clearConflictsBefore } from '#altay/store/cleared.ts';
 import { rows, run } from '#altay/store/database.ts';
 import { readNode } from '#altay/store/log.ts';
 import { listRefused } from '#altay/store/refused.ts';
+import {
+  readExchange,
+  UnexpectedRollback,
+} from '#altay/store/link/exchange.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
+import { StorageFullError } from '#altay/store/store.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { type Cuts, readCuts } from '#altay/store/link/peer.ts';
 import type { FalseRemovals } from '#altay/store/link/take-over.ts';
@@ -830,6 +835,62 @@ for (const role of ['home', 'facade'] as const) {
     });
   });
 }
+
+Deno.test('a new run that could not begin with the question is tried again', async () => {
+  await withBoth(async (both) => {
+    const entry = newEntry('work');
+    const phone = await newPhone([entry]);
+    await addToHome(both.home, [entry], [phone]);
+    await exchange(both.home, both.facade);
+    const { store } = both.home;
+    const { run } = store;
+    const then = await both.home.read((db) =>
+      Promise.resolve({ ...readCuts(db), seq: readNode(db).seq })
+    );
+    await (await open(both.home, phone, 'work')).put('a', event('a'), {});
+    await exchange(both.home, both.facade);
+    await forget(both.home, then);
+    const [h, f] = [both.home, both.facade]
+      .map(({ store }) => new LinkStore(store, LIMITS));
+    const hello = async () => {
+      const theirs = await f.greet(h.state(), go);
+      await assertRejects(() => h.greeted(theirs, true, go));
+    };
+    const { beginRun } = store;
+    store.beginRun = () => {
+      throw new StorageFullError();
+    };
+    await hello();
+    assertEquals(store.run, run);
+    store.beginRun = beginRun;
+    await hello();
+    const next = store.run;
+    assert(next !== run);
+    assert(
+      await both.home.read((db) => Promise.resolve(readExchange(db).asked)),
+    );
+    // Asked again and again, it stays, also when somebody names the new run too.
+    await hello();
+    const theirs = await f.greet(h.state(), go);
+    const lie = { ...theirs, processed: `${next}.${2 ** 40}` };
+    await assertRejects(() => h.greeted(lie, true, go), UnexpectedRollback);
+    assertEquals(store.run, next);
+    // The snapshot can have an open question in it.
+    await beginReview(store, null);
+    await exchange(both.home, both.facade);
+  });
+});
+
+Deno.test('a snapshot with an open question in it also begins a new run', async () => {
+  await using home = new TestNode();
+  await new LinkStore(home.store).pair(PEER);
+  await home.sql('UPDATE exchange SET asked = 1');
+  const { run } = home.store;
+  const link = new LinkStore(home.store);
+  const state = { ...link.state(), processed: `${run}.1000` };
+  await assertRejects(() => link.greeted(state, true, go), UnexpectedRollback);
+  assert(home.store.run !== run);
+});
 
 Deno.test('pages can only be read after a take-over', async () => {
   await using home = new TestNode();

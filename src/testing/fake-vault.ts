@@ -28,8 +28,6 @@ type Shelf = {
   props: Props;
   seq: number;
   entries: Map<string, Entry>;
-  /** Every ETag this node ever gave out for the collection. */
-  known: Set<string>;
   /** An app showed a token from the future. Its next listing must not be older. */
   lagging: boolean;
   refused: { name: string; item: NewItem }[];
@@ -67,6 +65,8 @@ export class FakeVault implements Vault {
   readonly #users = new Map<string, User>();
   readonly #role: 'home' | 'facade';
   readonly #uidOf: (item: NewItem) => string | null;
+  /** Every ETag this node ever gave out, in any collection. */
+  readonly #known = new Set<string>();
   #nextId = 1;
   #clock = 0;
   #view = 1;
@@ -106,7 +106,6 @@ export class FakeVault implements Vault {
       props: { ...defaultProps(path, type), ...props },
       seq: 0,
       entries: new Map(),
-      known: new Set(),
       lagging: false,
       refused: [],
     };
@@ -213,7 +212,6 @@ export class FakeVault implements Vault {
       props: { ...props },
       seq: 0,
       entries: new Map(),
-      known: new Set(),
       lagging: false,
       refused: [],
     };
@@ -352,7 +350,7 @@ export class FakeVault implements Vault {
     if (when.match === '*' && shown === null) return false;
     if (Array.isArray(when.match)) {
       const fits = when.match.some((etag) =>
-        etag === shown?.etag || !shelf.known.has(etag)
+        etag === shown?.etag || !this.#known.has(etag)
       );
       if (!fits) return false;
     }
@@ -391,7 +389,7 @@ export class FakeVault implements Vault {
       return { kind: 'uid-changed' };
     }
     const etag = `"r.${++this.#clock}"`;
-    shelf.known.add(etag);
+    this.#known.add(etag);
     shelf.entries.set(name, {
       name,
       seq: ++shelf.seq,
