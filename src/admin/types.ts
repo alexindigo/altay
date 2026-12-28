@@ -414,7 +414,10 @@ export type Link =
     since: Timestamp;
     /** Only while it is `down`: Home is trying to connect just now. `false` between two tries. */
     retrying: boolean;
-    /** The last completed exchange, also while the link is down. */
+    /**
+     * The last completed exchange, also while the link is down. `null`: none since Home started. It does not remember
+     * whether there was one before.
+     */
     lastSync: Timestamp | null;
     /** As far as Home knows, nothing waits in either direction. */
     inSync: boolean;

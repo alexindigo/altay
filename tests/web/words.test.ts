@@ -202,7 +202,7 @@ Deno.test('the link in words', () => {
     NOW,
     formats,
   );
-  assertEquals(record?.lastSync, 'No sync yet');
+  assertEquals(record?.lastSync, 'No sync since Home started');
   assertEquals([record?.from, record?.to], ['10:13 AM', '10:42 AM']);
   assertEquals(record?.someUnknown, true);
 });

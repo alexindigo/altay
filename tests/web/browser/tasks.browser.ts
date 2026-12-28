@@ -704,7 +704,7 @@ Deno.test('tasks', async (t) => {
       await page.click('Pair server');
       await page.title('Public server');
       await page.sees('Waiting for the certificate');
-      await page.sees('No sync yet');
+      await page.sees('No sync since Home started');
       await page.click('Remove server');
       await page.click(
         'I understand that changes still waiting to reach Home will be lost.',
