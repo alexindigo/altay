@@ -21,8 +21,9 @@ import {
 } from '#altay/contract/vault.ts';
 import { OpenError } from '#altay/crypto/errors.ts';
 import { isItemName, nameObject } from '#altay/crypto/tags.ts';
+import { ahead } from './ahead.ts';
 import { RETRY_AFTER_SECONDS } from './catch-up.ts';
-import { type Database, rows } from './database.ts';
+import { type Database, row, rows } from './database.ts';
 import {
   changeProps,
   etagOf,
@@ -101,8 +102,9 @@ class StoredCollection implements Collection {
     return await this.#store.read(async (db) => {
       const place = await this.#place(db);
       const items: Listed[] = [];
-      for (const rev of visibleItems(db, place)) {
-        items.push(await listed(db, place, rev));
+      const revs = visibleItems(db, place);
+      for await (const { name, etag } of openItems(db, place, revs)) {
+        items.push({ name, etag });
       }
       const token = formatToken(tokenOf(this.#store, db, place.entry.id));
       return { kind: 'ok', token, items };
@@ -112,12 +114,12 @@ class StoredCollection implements Collection {
   get(names: string[]): Promise<(Item | null)[]> {
     return this.#store.read(async (db) => {
       const place = await this.#place(db);
-      const items: (Item | null)[] = [];
-      for (const name of names) {
-        const rev = await visibleName(db, place, name);
-        items.push(rev === null ? null : await openItem(db, place, rev));
-      }
-      return items;
+      const revs = await visibleNames(db, place, names);
+      const found = await Array.fromAsync(
+        openItems(db, place, revs.filter((rev) => rev !== null)),
+      );
+      let at = 0;
+      return revs.map((rev) => rev === null ? null : found[at++]);
     });
   }
 
@@ -129,9 +131,7 @@ class StoredCollection implements Collection {
     const { db, close } = this.#store.openSnapshot();
     try {
       const place = await this.#place(db);
-      for (const rev of visibleItems(db, place)) {
-        yield await openItem(db, place, rev);
-      }
+      yield* openItems(db, place, visibleItems(db, place));
     } finally {
       close();
     }
@@ -219,37 +219,51 @@ function visibleItems(db: Database, place: Open): Position[] {
   ).map(({ shown }) => shown);
 }
 
-async function visibleName(
+/** What apps see under each name, or `null`. */
+async function visibleNames(
   db: Database,
   { entry, keys }: Open,
-  name: string,
-): Promise<Position | null> {
-  if (!isItemName(name)) return null;
-  const object = await nameObject(keys.index, name);
-  return visibleRev(objectRow(db, entry.id, object));
-}
-
-async function openItem(
-  db: Database,
-  place: Open,
-  rev: Position,
-): Promise<Item> {
-  const { name, contentType, uid, body } = await openContent(
-    db,
-    place,
-    rev,
-    'item',
+  names: string[],
+): Promise<(Position | null)[]> {
+  const revs: (Position | null)[] = [];
+  const objects = ahead(
+    names,
+    () => 0,
+    async (name) =>
+      isItemName(name) ? await nameObject(keys.index, name) : null,
   );
-  return { name, etag: etagOf(db, rev), contentType, uid, body };
+  for await (const object of objects) {
+    revs.push(
+      object === null ? null : visibleRev(objectRow(db, entry.id, object)),
+    );
+  }
+  return revs;
 }
 
-async function listed(
+/** In the order of `revs`. */
+async function* openItems(
   db: Database,
   place: Open,
-  rev: Position,
-): Promise<Listed> {
-  const { name, etag } = await openItem(db, place, rev);
-  return { name, etag };
+  revs: Position[],
+): AsyncGenerator<Item> {
+  const plains = ahead(
+    revs,
+    (rev) => sealedSize(db, rev),
+    (rev) => openContent(db, place, rev, 'item'),
+  );
+  let at = 0;
+  for await (const { name, contentType, uid, body } of plains) {
+    yield { name, etag: etagOf(db, revs[at++]), contentType, uid, body };
+  }
+}
+
+/** In bytes. SQLite does not read the content for this. */
+function sealedSize(db: Database, rev: Position | null): number {
+  return row<{ size: number }>(
+    db,
+    'SELECT length(sealed) AS size FROM revisions WHERE rev = ?',
+    rev,
+  )?.size ?? 0;
 }
 
 type Changed = {
@@ -276,18 +290,37 @@ async function changesSince(
     token.pos,
     place.propsObject,
   );
-  for (const { shown, holder, visible } of since) {
-    if (visible === 1 && shown !== null) {
-      changed.push(await listed(db, place, shown));
-      continue;
-    }
-    const name = await nameIn(db, place, holder);
+  const names = ahead(
+    since,
+    ({ holder }) => sealedSize(db, holder),
+    (one) => nameNow(db, place, one),
+  );
+  let at = 0;
+  for await (const name of names) {
+    const shown = shownNow(since[at++]);
     // Only a full list can tell the app then.
     if (name === null) return { kind: 'invalid-token' };
-    removed.push(name);
+    if (shown === null) removed.push(name);
+    else changed.push({ name, etag: etagOf(db, shown) });
   }
   const next = formatToken(tokenOf(store, db, id));
   return { kind: 'ok', token: next, changed, removed };
+}
+
+function shownNow({ shown, visible }: Changed): Position | null {
+  return visible === 1 ? shown : null;
+}
+
+/** The name of what is shown, or that a deleted or hidden item had. */
+async function nameNow(
+  db: Database,
+  place: Open,
+  one: Changed,
+): Promise<string | null> {
+  const shown = shownNow(one);
+  return shown === null
+    ? await nameIn(db, place, one.holder)
+    : (await openContent(db, place, shown, 'item')).name;
 }
 
 /** `null` when no revision is left that has the name, as after a rejection (9), or it does not open. */
