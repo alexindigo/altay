@@ -1,6 +1,5 @@
 // `sync-collection` (RFC 6578).
 import type { Collection, Listed } from '#altay/contract/vault.ts';
-import { recoversFromRefusedToken } from './apps.ts';
 import type { Dav } from './handler.ts';
 import { DavError } from './http.ts';
 import {
@@ -19,29 +18,22 @@ import { child, el, type Element, textOf } from './xml.ts';
 
 type Difference = { token: string; changed: Listed[]; removed: string[] };
 
-async function everything(collection: Collection): Promise<Difference> {
-  const { token, items } = await listAll(collection);
-  return { token, changed: items, removed: [] };
-}
-
 /** An empty token asks for everything. */
 async function difference(
   dav: Dav,
   collection: Collection,
   token: string,
 ): Promise<Difference> {
-  if (token === '') return await everything(collection);
+  if (token === '') {
+    const { token, items } = await listAll(collection);
+    return { token, changed: items, removed: [] };
+  }
   const changes = await collection.changes(token);
   if (changes.kind === 'behind') throw behind(changes.retryAfter);
   if (changes.kind === 'invalid-token') {
     // Perhaps a token of the other node, where the device may have read newer versions. After a restart it looks the same.
     dav.reads.forget(dav.session.device, collection.path);
-    if (recoversFromRefusedToken(dav.request.headers)) {
-      throw new DavError(403, el(DAV, 'valid-sync-token'));
-    }
-    // It has the token from before it was kept from them. Only an answer with a new one gets it going again. What was
-    // deleted meanwhile is not named here. It goes with the next list, as soon as `getctag` is another one.
-    return await everything(collection);
+    throw new DavError(403, el(DAV, 'valid-sync-token'));
   }
   return changes;
 }

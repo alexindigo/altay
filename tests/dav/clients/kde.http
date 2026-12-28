@@ -43,9 +43,9 @@ Depth: 1
  </prop>
 </propfind>
 
-### kde-03 changes, with a token from before
+### kde-03 changes since a token
 # source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
-# expect: 207; after a 403 it sends the same token forever
+# expect: not sent any more, as KDE hears of no token; after a 403 it sent the same one forever
 REPORT /dav/calendars/anna/family-k3v9q2mt/ HTTP/1.1
 Host: {{host}}
 Authorization: Basic {{basic}}
@@ -108,7 +108,7 @@ Depth: 1
  </prop>
 </propfind>
 
-### kde-06 changes of contacts, with a token from before
+### kde-06 changes of contacts since a token
 # source: recorded, KDE PIM 26.12.0 with KDAV 6.33; names changed
 # expect: as kde-03
 REPORT /dav/contacts/anna/people-p7d2m4xw/ HTTP/1.1

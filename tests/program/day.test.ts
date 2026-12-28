@@ -1,8 +1,4 @@
-import {
-  assertEquals,
-  assertNotEquals,
-  assertStringIncludes,
-} from '@std/assert';
+import { assertEquals, assertNotEquals } from '@std/assert';
 import { listRefused } from '#altay/store/refused.ts';
 import { addPerson, newCollection } from './people.ts';
 import { Phone, twoPhones } from './phones.ts';
@@ -125,7 +121,7 @@ Deno.test('an event that an iPhone moves keeps the change of another device', as
   }
 });
 
-Deno.test('KDE goes on after a restart, and may change what it moved until then', async () => {
+Deno.test('KDE sees that Altay was restarted, and may change what it moved until then', async () => {
   await using folder = new HomeFolder();
   const work = newCollection('calendar', 'Work', ['VEVENT']);
   const garden = newCollection('calendar', 'Garden', ['VEVENT']);
@@ -168,18 +164,23 @@ Deno.test('KDE goes on after a restart, and may change what it moved until then'
     const call = { person: kde, headers };
     return (await home.send('DELETE', to + name, call)).status;
   };
-  const sync = async (home: Home, token: string) => {
-    const answer = await home.send('REPORT', to, {
+  /** KDE lists again when this is another one. */
+  const tagOf = async (home: Home) => {
+    const answer = await home.send('PROPFIND', to, {
       person: kde,
-      headers: { ...agent, 'content-type': 'text/xml' },
-      body: `<sync-collection xmlns="DAV:"><sync-token>${token}</sync-token>` +
-        '<sync-level>1</sync-level><prop><getetag/></prop></sync-collection>',
+      headers: { ...agent, depth: '0', 'content-type': 'text/xml' },
+      body: '<propfind xmlns="DAV:"><prop>' +
+        '<getctag xmlns="http://calendarserver.org/ns/"/><sync-token/>' +
+        '</prop></propfind>',
     });
     const text = await answer.text();
-    const next = /<d:sync-token>([^<]+)</.exec(text)?.[1] ?? '';
-    return { status: answer.status, text, next };
+    assertEquals(answer.status, 207);
+    assertEquals(text.includes('<d:sync-token>'), false);
+    const tag = /<cs:getctag>([^<]+)</.exec(text)?.[1];
+    if (tag === undefined) throw new Error('no getctag');
+    return tag;
   };
-  let token = '';
+  let tag = '';
   let late = '';
   await folder.run(async (home) => {
     const first = await saveAndMove(home, 'a.ics');
@@ -195,17 +196,12 @@ Deno.test('KDE goes on after a restart, and may change what it moved until then'
     assertEquals(await change(home, 'c.ics', third), 412);
     assertEquals(await remove(home, 'c.ics', third), 412);
     late = await saveAndMove(home, 'd.ics');
-    token = (await sync(home, '')).next;
+    tag = await tagOf(home);
+    assertEquals(await tagOf(home), tag);
   });
   await folder.run(async (home) => {
     assertEquals(await change(home, 'd.ics', late), 412);
-    const { status, text, next } = await sync(home, token);
-    assertEquals(status, 207);
-    for (const name of ['a.ics', 'c.ics', 'd.ics']) {
-      assertStringIncludes(text, `${to}${name}<`);
-    }
-    assertNotEquals(next, token);
-    assertEquals((await sync(home, next)).status, 207);
+    assertNotEquals(await tagOf(home), tag);
   });
 });
 

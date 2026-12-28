@@ -320,7 +320,7 @@ Deno.test('KDE sees after a restart that something may have changed', async () =
   });
 });
 
-Deno.test('KDE with a token from before a restart gets everything and a new token', async () => {
+Deno.test('KDE with a token that is no longer valid gets the answer of every app', async () => {
   await withClient('kde.http', async (send, world) => {
     for (
       const [id, item, body] of [
@@ -329,21 +329,12 @@ Deno.test('KDE with a token from before a restart gets everything and a new toke
       ]
     ) {
       const token = tokenOf(await send(id, { token: '' }));
-      const etag = await put(world, item, body);
+      await put(world, item, body);
       assertEquals(only(await send(id, { token })).href, item);
       world.vault.newView();
-      const answer = await send(id, { token });
-      assertEquals(answer.status, 207);
-      const part = only(answer);
-      assertEquals([part.href, valueOf(part, 'getetag')], [item, etag]);
-      assertNotEquals(tokenOf(answer), token);
-      const next = await send(id, { token: tokenOf(answer) });
-      assertEquals([next.status, partsOf(next)], [207, []]);
-      // Not when a newer state is known elsewhere: the list would be older than what KDE has.
-      world.vault.setBehind(60);
-      const newer = tokenOf(answer).replace(/\d+$/, '99');
-      assertEquals((await send(id, { token: newer })).status, 503);
-      world.vault.setBehind(null);
+      const refused = await send(id, { token });
+      assertEquals(refused.status, 403);
+      assertEquals(conditionOf(refused), 'valid-sync-token');
     }
   });
 });

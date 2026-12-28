@@ -212,10 +212,10 @@ Deno.test('KDE: set up and follow changes', async () => {
     const token = valueOf(before, 'getctag')!;
     assertNotEquals(valueOf(await calendar(), 'getctag'), token);
     assertEquals(only(await send('kde-04')).href, path);
-    // One from before it was kept from them, good or refused.
-    for (const old of [token, 'urn:altay:sync:1:old']) {
-      assertEquals(only(await send('kde-03', { token: old })).href, path);
-    }
+    assertEquals(only(await send('kde-03', { token })).href, path);
+    const refused = await send('kde-03', { token: 'urn:altay:sync:1:old' });
+    assertEquals(refused.status, 403);
+    assertEquals(conditionOf(refused), 'valid-sync-token');
   });
 });
 
