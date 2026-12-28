@@ -61,7 +61,10 @@ export class FacadeLink {
         if (page.through === page.head) this.#needs.settle(answers);
         return { processed: page.through };
       }),
-      all: this.#call(({ cursor }) => Promise.resolve(store.all(cursor))),
+      all: this.#call(({ cursor }, _call, guard) => {
+        guard();
+        return Promise.resolve(store.all(cursor));
+      }),
       merge: this.#call(async (page, _call, guard) => {
         await store.putAside(page, guard);
         return {};

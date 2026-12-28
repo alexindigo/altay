@@ -722,7 +722,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
           backupAt: null,
           old: false,
           paired: true,
-          waiting: true,
+          waiting: false, // Nothing is exchanged here.
           lostDevices: 0,
           unrecoverable: [],
           differences: [],

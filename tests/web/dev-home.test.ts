@@ -112,6 +112,7 @@ Deno.test('"Did you restore Home?" ends with either answer', () => {
     'review',
   );
   assertEquals(kinds(yes), ['recovery']);
+  assertEquals(yes.call('POST /recovery/finish'), { state: 'none' });
   const no = start('asked');
   no.call('DELETE /server', { exposed: true });
   assertEquals(kinds(no), []);
