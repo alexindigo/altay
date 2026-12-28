@@ -800,6 +800,27 @@ Deno.test('tasks', async (t) => {
       await page.sees('Your web password was changed.');
     });
 
+    await task('a restore that Home does not know is asked about first', {
+      scenario: 'asked',
+    }, async (page) => {
+      for (const phone of [false, true]) {
+        await page.show({ phone });
+        await page.sees('Did you restore Home?');
+        await page.sees('Altay waits for your answer above.');
+        const order = await page.evaluate<string[]>(
+          `[...document.querySelectorAll('h1, .notice, .status')].slice(0, 3).map((el) => el.className || el.tagName)`,
+        );
+        assertEquals(order, ['H1', 'notice warn', 'panel status']);
+        // Without scrolling, with both answers.
+        assert(
+          await page.evaluate(
+            `scrollY === 0 && document.querySelector('.notice').getBoundingClientRect().bottom <= innerHeight`,
+          ),
+        );
+        assertEquals(await page.has('Nothing needs attention'), false);
+      }
+    });
+
     await task('a restore that Home does not know: yes', {
       scenario: 'asked',
     }, async (page) => {
