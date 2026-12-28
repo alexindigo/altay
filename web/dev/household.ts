@@ -613,6 +613,14 @@ export const scenarios: Record<string, () => Partial<Household>> = {
       validUntil: Date.UTC(2027, 0, 4, 17),
     },
   }),
+  'untrusted-certificate': () => ({
+    certificate: {
+      state: 'failed',
+      source: 'server',
+      reason: 'untrusted',
+      validUntil: Date.UTC(2027, 0, 4, 17),
+    },
+  }),
   'local-no-certificate': () => ({
     ...localOnly(),
     certificate: expiredFiles,

@@ -455,7 +455,10 @@ export type Certificate =
     state: 'failed';
     /** `files`: the certificate files have expired. */
     source: 'server' | 'files';
-    /** What the certificate service said, if anything. `unusable`: Home itself cannot use what the public server has. */
+    /**
+     * What the certificate service said, if anything. Or why Home does not take what the public server has: it cannot be
+     * used (`unusable`), or no authority that the system knows has signed it, and Home has a better one (`untrusted`).
+     */
     reason: string | null;
     /** Until when an older certificate still works. `null`: there is none, or it has ended. */
     validUntil: Timestamp | null;
