@@ -6,11 +6,21 @@
   "exports": "./main.ts",
   "nodeModulesDir": "none",
   "lock": { "path": "./deno.lock", "frozen": true },
+  "permissions": {
+    "program": {
+      "read": true,
+      "write": true,
+      "net": true,
+      "env": true,
+      "sys": ["ca"]
+    }
+  },
   "tasks": {
     "check": "deno fmt --check && deno lint && deno check",
-    "test": "deno test --allow-read --allow-write --allow-net --allow-env",
+    "test": "deno test -P=program",
     "test:pages": "deno test -A tests/program/browser/pages.browser.ts",
     "test:whole": "deno test -A tests/program/browser/two-programs.browser.ts",
+    "test:binary": "deno test -A tests/program/executable.ts",
     "test:crash": "deno test --allow-read --allow-write --allow-env --allow-run tests/store/crash.test.ts",
     "model": "deno run model/run.ts --runs 2000 --steps 80 --seed 1 --clears",
     "model:rules": "deno test model/mutations.ts"

@@ -65,6 +65,7 @@ Deno.test('leadsTo wants the signature of a known authority, and not only its na
   const other = await createAuthority(NOW); // It has the same name.
   for (const one of [cert, chain]) {
     assertEquals(leadsTo(one, [other.root, authority.root], NOW), true);
+    assertEquals(leadsTo(one, ['unreadable', authority.root], NOW), true);
     assertEquals(leadsTo(one, [other.root], NOW), false);
     assertEquals(leadsTo(one, [], NOW), false);
   }

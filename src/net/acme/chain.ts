@@ -102,8 +102,14 @@ export function leadsTo(
   roots: readonly string[],
   now: number,
 ): boolean {
-  const known = roots.map((pem) => new X509Certificate(pem))
-    .filter(({ validTo }) => Date.parse(validTo) > now);
+  const known = roots.flatMap((pem) => {
+    try {
+      const root = new X509Certificate(pem);
+      return Date.parse(root.validTo) > now ? [root] : [];
+    } catch {
+      return []; // One that cannot be read vouches for nobody. The others still do.
+    }
+  });
   return readChain(chain).some((one) =>
     known.some((root) =>
       one.fingerprint256 === root.fingerprint256 ||
