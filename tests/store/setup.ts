@@ -1,8 +1,9 @@
 // Real stores in temporary folders, with a clock that tests move.
 import type { Content } from '#altay/contract/content.ts';
-import type { Position } from '#altay/contract/ids.ts';
+import type { Id, Mark, Position } from '#altay/contract/ids.ts';
 import type {
   Access,
+  CollectionRoots,
   CollectionType,
   KeyringEntry,
   Props,
@@ -19,7 +20,8 @@ import type {
 import { type Bytes, toBase64 } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { sealKeyring } from '#altay/crypto/keyring.ts';
-import { deviceKeys, newRoot } from '#altay/crypto/keys.ts';
+import { collectionKeys, deviceKeys, newRoot } from '#altay/crypto/keys.ts';
+import { sealRevision } from '#altay/crypto/revision.ts';
 import { formatPassword, newPassword } from '#altay/crypto/password.ts';
 import {
   type HomeDevice,
@@ -29,6 +31,7 @@ import {
 import type { CatchUp } from '#altay/store/catch-up.ts';
 import { choose, type Held } from '#altay/store/choose.ts';
 import { type Database, row, rows, run } from '#altay/store/database.ts';
+import { applyDraft, Draft } from '#altay/store/draft.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import type { Role } from '#altay/store/log.ts';
 import type { Reserve } from '#altay/store/reserve.ts';
@@ -361,6 +364,48 @@ export async function pair(): Promise<Pair> {
       await facade[Symbol.asyncDispose]();
     },
   };
+}
+
+/** A version as a Facade can make it that follows no rule about positions. Nothing stores it. */
+export async function sealAt(
+  rev: Position,
+  roots: CollectionRoots & { id: Id },
+  name: string,
+  item: NewItem,
+  { replaces, time }: { replaces: Mark[]; time: number },
+): Promise<Revision> {
+  return await sealRevision(
+    await collectionKeys(roots),
+    { collection: roots.id, rev, key: roots.seals.at(-1)!.key, replaces, time },
+    { kind: 'item', name, uid: uidIn(item), ...item },
+  );
+}
+
+const uidIn = ({ body }: NewItem): string | null =>
+  /^UID:(.*?)\r?$/m.exec(body)?.[1] ?? null;
+
+/**
+ * Somebody who took over the Facade writes a version that says that it replaces all these. It is so old that it loses.
+ * Returns its position.
+ */
+export async function forge(
+  { store }: { store: Store },
+  roots: CollectionRoots & { id: Id },
+  name: string,
+  item: NewItem,
+  replaces: Mark[],
+): Promise<Position> {
+  return await store.write(async (db) => {
+    const draft = new Draft(store.run, db);
+    const { key } = roots.seals.at(-1)!;
+    const { revision } = await draft.seal(
+      await collectionKeys(roots),
+      { collection: roots.id, key, replaces, time: 1 },
+      { kind: 'item', name, uid: uidIn(item), ...item },
+    );
+    store.commit(() => applyDraft(store, db, draft, store.clock()));
+    return revision.rev;
+  });
 }
 
 /** Everything `from` holds arrives at `to`, and `from` learns that. */

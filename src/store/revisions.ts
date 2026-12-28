@@ -332,6 +332,18 @@ export function joinBases(...bases: Basis[]): Mark[] {
   return [...all].slice(0, MAX_REPLACES);
 }
 
+/** Does a held revision of this collection, or the mark of a deleted conflict, say that it replaces this one? */
+export function isNamed(db: Database, collection: Id, mark: Mark): boolean {
+  return row(
+    db,
+    `SELECT 1 FROM replaces WHERE collection = ?1 AND mark = ?2
+     UNION ALL
+     SELECT 1 FROM cleared_marks WHERE collection = ?1 AND mark = ?2`,
+    collection,
+    mark,
+  ) !== undefined;
+}
+
 /** Row 2 of 11.2, for a version that is not the shown one: does this node know it is older? */
 export function isKnown(
   db: Database,
@@ -340,13 +352,5 @@ export function isKnown(
   mark: Mark,
 ): boolean {
   return row(db, 'SELECT 1 FROM revisions WHERE rev = ?', rev) !== undefined ||
-    row(
-        db,
-        `SELECT 1 FROM replaces WHERE collection = ?1 AND mark = ?2
-         UNION ALL
-         SELECT 1 FROM cleared_marks WHERE collection = ?1 AND mark = ?2`,
-        collection,
-        mark,
-      ) !== undefined ||
-    contains(db, rev) || hasProcessed(db, rev);
+    isNamed(db, collection, mark) || contains(db, rev) || hasProcessed(db, rev);
 }

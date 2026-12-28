@@ -529,8 +529,8 @@ export type RefusedEdit = {
 };
 
 /**
- * Items with more than one version that is `shown`, `competing` or `replaced`, the latest change first. What was
- * deleted with a conflict is not there any more.
+ * Items with a version that is not `shown`, the latest change first, also when nothing is shown any more. A version that
+ * was deleted as a conflict is not there.
  */
 export type HistoryPage = { items: ItemRef[]; next: string | null };
 
@@ -583,7 +583,7 @@ export type Version =
   );
 
 // `deletedAt` is when Home learned of the version plus the days in `Settings`. The next clean-up after that deletes it
-// for good, on both servers: it is then in no list and in no history.
+// for good, on both servers: it is then in no list and in no history. What it had replaced is ordinary history.
 
 export type ItemContent = {
   title: string | null;

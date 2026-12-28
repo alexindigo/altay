@@ -235,6 +235,8 @@ is 180 days unless you change it.
 
 - **Deleted means really deleted**, also from the history. The event itself
   stays as it is. An older backup still has the version.
+- Only the version that lost is deleted then. What it had replaced itself stays
+  in the [history](#history) like every older version.
 - The days count from when Home first received the conflict, not from the date
   of the event.
 - If you make the time shorter, older ones are deleted right away. The page asks

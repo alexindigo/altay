@@ -35,8 +35,14 @@ import { AccessLostError } from '#altay/store/place.ts';
 import { splitMarks } from '#altay/store/revisions.ts';
 import { NotFilledError } from '#altay/store/vault.ts';
 import { OpenError } from '#altay/crypto/errors.ts';
-import { newId } from '#altay/crypto/ids.ts';
-import { event, newPhone, type Phone as Secret, USER } from '../store/setup.ts';
+import { markOf, newId } from '#altay/crypto/ids.ts';
+import {
+  event,
+  forge,
+  newPhone,
+  type Phone as Secret,
+  USER,
+} from '../store/setup.ts';
 import * as admin from './admin.ts';
 import {
   checkRemovedDevices,
@@ -49,6 +55,7 @@ import {
   checkClearing,
   checkConflictsCleared,
   checkNothingLeft,
+  checkNotTooEarly,
   seenByApps,
 } from './cleared.ts';
 import { describe, SimNetwork, SimTime } from './network.ts';
@@ -99,6 +106,8 @@ export type Truth = {
   atHome: boolean;
   /** The present Facade has had it. */
   atFacade: boolean;
+  /** World clock: since when both nodes have had it. */
+  met: number | null;
   /** An allowed exception. */
   lost: string | null;
   /** Clock of the last restored backup that lacked it. */
@@ -250,6 +259,8 @@ export class World implements Names {
   };
   /** False marks that were ever sent. */
   readonly #forged = new Set<Position>();
+  /** The present Facade ran out of space, and its history became shorter. */
+  #wasShortened = false;
   /** After an expected restore Home believes everything, so there are no lies then. */
   #believes = false;
   /** A full exchange has begun without a reason, and has not ended yet. */
@@ -357,6 +368,7 @@ export class World implements Names {
   }
 
   #newNode(role: Role): SimNode {
+    if (role === 'facade') this.#wasShortened = false;
     this.#present[role] = new Set();
     this.#marked[role] = new Set();
     return new SimNode({
@@ -460,14 +472,15 @@ export class World implements Names {
       else if (!old.has(one.rev)) this.#stored(role, one.rev);
     }
     const now = new Set(all.map(({ rev }) => rev));
+    if (role === 'home' || !this.#wasShortened) {
+      checkNotTooEarly(this, node, before);
+    }
     if (role === 'facade') {
-      const marks = [...node.picture.cleared.values()]
-        .flatMap((all) => [...all.values()].flat());
-      const named = new Set(marks);
       for (const rev of old) {
         const t = this.truth.get(rev);
-        // One that a mark names is not gone because of its age.
-        if (t === undefined || now.has(rev) || named.has(t.mark)) continue;
+        if (t === undefined || now.has(rev)) continue;
+        // A deleted conflict is not gone because of its age.
+        if (node.picture.cleared.get(t.id)?.has(rev)) continue;
         t.expired = true;
         // Each node has a clock of its own.
         t.cleaned = this.clock - t.written >= KEEP - 2 * DAY;
@@ -522,6 +535,7 @@ export class World implements Names {
       acked: false,
       atHome: role === 'home',
       atFacade: role === 'facade',
+      met: this.paired ? null : this.clock,
       lost: null,
       missing: null,
       wasLost: false,
@@ -546,6 +560,7 @@ export class World implements Names {
       t.atHome = true;
       t.missing = null;
     }
+    t.met ??= this.clock;
     t.lost = null;
     t.cleaned = false;
   }
@@ -1594,6 +1609,8 @@ export class World implements Names {
 
   async #newFacade(): Promise<void> {
     this.#pairing++;
+    // The days begin again: this Facade has confirmed nothing yet.
+    for (const t of this.truth.values()) if (!t.cleared) t.met = null;
     this.known.facade.clear();
     this.had.clear();
     this.network.abandon();
@@ -1615,7 +1632,8 @@ export class World implements Names {
     await this.home.home?.close();
     this.home.home = null;
     this.network.queue = [];
-    await this.home.link.unpair();
+    await this.home.link.unpair(); // everything counts as shared then
+    for (const t of this.truth.values()) if (t.atHome) t.met ??= this.clock;
     this.note('Facade unpaired and gone');
     await this.after();
   }
@@ -1801,6 +1819,7 @@ export class World implements Names {
     if (role === 'facade' && !this.paired) return;
     const node = this.node(role);
     const { store } = node;
+    if (early) this.#wasShortened = true;
     void clean(store, early ? { history: 0 } : {}).catch((error) => {
       if (error instanceof Struck || node.store !== store) return;
       if (node !== this.node(role)) return; // a Facade that is gone
@@ -1823,6 +1842,56 @@ export class World implements Names {
     );
     this.note(`conflicts of more than ${days} days are deleted`);
     checkClearing(this, before);
+    await this.after();
+  }
+
+  /**
+   * Somebody who took over the Facade writes a version of one event that claims to replace all others of that calendar,
+   * or only one, and loses at once. Sometimes it also names what Home will write next, which Home must skip. But only if
+   * it learns of that at once: what it has written before that is replaced.
+   */
+  async forge(phone: Phone, path: string, at: number, most = 1e9) {
+    const node = this.facade;
+    const id = node.accessOf(phone.device).get(path);
+    if (!this.paired || id === undefined) return;
+    const atOnce = this.network.up && at % 3 === 0 && await this.calm();
+    // Calm takes time, and the admin may have decided something.
+    if (!node.accessOf(phone.device).has(path)) return;
+    const { visible } = node.view(id);
+    const names = [...visible.keys()].sort();
+    const [name] = names.splice(at % Math.max(1, names.length), 1);
+    if (name === undefined) return;
+    const { home } = this;
+    const { seq } = home.look(readNode);
+    const next = await Promise.all(
+      Array.from(
+        { length: atOnce ? 1 + at % 16 : 0 },
+        (_, i) => markOf(`${home.store.run}.${seq + 1 + i}`),
+      ),
+    );
+    const over = names.slice(0, most).map((one) => visible.get(one)!);
+    const entry = node.keyringOf(phone.device)!.collections
+      .find((one) => one.id === id)!;
+    const marks = over.flatMap(({ mark, replaces }) => [mark, ...replaces]);
+    const item = event(`lie${++this.#serial}`, 'forged');
+    this.note(`forged at the Facade: ${path}/${name}`);
+    await this.#write(
+      node,
+      () => ({ name: () => name, base: () => over.map(({ rev }) => rev) }),
+      () =>
+        forge(
+          node,
+          { ...entry, seals: entry.seals.slice(0, 1) }, // every device has it
+          name,
+          item,
+          [...new Set([...next, ...marks])].slice(0, 100),
+        ),
+    );
+    this.count('forged version that replaces other events');
+    if (atOnce) {
+      await this.calm();
+      this.count('forged version that names what Home writes next');
+    }
     await this.after();
   }
 
@@ -2015,6 +2084,9 @@ export class World implements Names {
         break;
       case 'exchange':
         await this.exchangeAll();
+        break;
+      case 'forge':
+        await this.forge(phone, path, b, c % 3 ? undefined : 1);
         break;
       case 'lie':
         this.#lies = b % 4;

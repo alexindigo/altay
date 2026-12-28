@@ -84,10 +84,25 @@ Deno.test('without a peer only positions are kept', async () => {
   });
 });
 
-Deno.test('a gap in the log is refused', async () => {
+Deno.test('positions can be skipped, but never go back', async () => {
   await withNode((db, run) => {
-    const wrong = { at: formatPosition(run, 3), type: 'merged' } as const;
-    assertThrows(() => appendEntries(db, run, [wrong]), Error, 'gap');
+    change(db, 'UPDATE node SET paired = 1');
+    const at = (seq: number, of = run) =>
+      ({ at: formatPosition(of, seq), type: 'merged' }) as const;
+    appendEntries(db, run, [at(3), at(9)]);
+    assertEquals(readNode(db).seq, 9);
+    assertEquals(rows(db, 'SELECT first, last FROM runs'), [
+      { first: 1, last: 9 },
+    ]);
+    assertEquals(rows(db, 'SELECT seq FROM log ORDER BY seq'), [
+      { seq: 3 },
+      { seq: 9 },
+    ]);
+    for (
+      const wrong of [[at(9)], [at(8)], [at(11), at(11)], [at(12, newId())]]
+    ) {
+      assertThrows(() => appendEntries(db, run, wrong), Error, 'next');
+    }
   });
 });
 

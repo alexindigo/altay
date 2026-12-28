@@ -4,8 +4,10 @@ import type { Id } from '#altay/contract/ids.ts';
 import type { Collection, NewItem } from '#altay/contract/vault.ts';
 import { Refusal } from '#altay/admin/refusal.ts';
 import type { ErrorCode, ItemView } from '#altay/admin/types.ts';
-import { newId } from '#altay/crypto/ids.ts';
+import { parseEtag } from '#altay/crypto/etag.ts';
+import { markOf, newId } from '#altay/crypto/ids.ts';
 import { deviceById, storeDevice } from '#altay/store/access.ts';
+import { storedCollection } from '#altay/store/admin/change.ts';
 import { removeCollection } from '#altay/store/admin/collections.ts';
 import {
   conflictGroups,
@@ -35,6 +37,7 @@ import {
   DAY,
   dump,
   etagOf,
+  forge,
   requireConsistent,
   send,
   shownIn,
@@ -120,6 +123,19 @@ async function refused(
   code: ErrorCode,
 ): Promise<void> {
   assertEquals((await assertRejects(work, Refusal)).code, code);
+}
+
+/** The public server learns from the log what Home has deleted. */
+async function tellAway({ node, away }: Pair): Promise<void> {
+  const { store } = away;
+  const marks = await prepareCleared(
+    await node.read((db) => [...allCleared(db)]),
+  );
+  await store.write((db) =>
+    Promise.resolve(
+      store.commit(() => applyCleared(store, db, marks, store.clock())),
+    )
+  );
 }
 
 /** One event, changed on both sides while the link is down. The one of Home is later. */
@@ -251,6 +267,131 @@ Deno.test('after its days a competing version is in no list, no history and no d
   for (const calendar of [await both.here(), await both.there()]) {
     assertEquals(await shownIn(calendar), apps);
   }
+});
+
+Deno.test('a forged version over good events does not shorten their history', async () => {
+  await using both = await pair();
+  const { node, away, shared } = both;
+  const { clock, store } = node;
+  const calendar = await both.here();
+  const good = ['b', 'c', 'd'];
+  for (const name of ['a', ...good, 'deleted']) {
+    await calendar.put(name, event(name, `Good ${name}`), {});
+  }
+  // An event with two versions, and one that has never been changed: that one had no history until now.
+  clock.tick();
+  await calendar.put('b', event('b', 'Better b'), {});
+  await calendar.remove('deleted', {});
+  await both.meet();
+  const before = await shownIn(calendar);
+  const revs = [
+    ...good.map((name) => parseEtag(before[name])!.rev),
+    ...await node.read((db) =>
+      rows<{ rev: string }>(
+        db,
+        "SELECT rev FROM revisions WHERE kind = 'deleted'",
+      ).map(({ rev }) => rev)
+    ),
+  ];
+  const replaces = await Promise.all(revs.map(markOf));
+  clock.tick();
+  const roots = await node.read((db) => storedCollection(db, shared));
+  const lie = event('a', 'Forged');
+  const forged = await forge(
+    away,
+    { ...roots, id: shared },
+    'a',
+    lie,
+    replaces,
+  );
+  await both.meet();
+  const learned = clock.time;
+  assertEquals(await shownIn(calendar), { a: before.a });
+
+  // Home deletes it after a week. The good ones are ordinary replaced versions, on both servers.
+  await changeSettings(store, { conflictDays: 7 });
+  clock.tick(7 * DAY + 1);
+  await clean(store);
+  await tellAway(both);
+  await clean(away.store);
+  assertEquals((await conflictsOf(both)).conflicts, []);
+  const has = async (rev: string) =>
+    await Promise.all(
+      [node, away].map((one) =>
+        one.read((db) =>
+          rows(db, 'SELECT 1 FROM revisions WHERE rev = ?', rev).length > 0
+        )
+      ),
+    );
+  assertEquals(await has(forged), [false, false]);
+  for (const rev of revs) assertEquals(await has(rev), [true, true]);
+
+  // The page of the history has each of them, and restores one.
+  const titles = async () =>
+    (await historyOf(both)).map(({ title }) => title).sort();
+  const all = ['Better b', 'Good c', 'Good d', 'Good deleted'];
+  assertEquals(await titles(), all);
+  const item = (await historyOf(both)).find((one) => one.title === 'Good c')!;
+  const now = await view(both, item.id);
+  assertEquals(short(now), ['replaced home Good c']);
+  const restored = await restoreVersion(store, item.id, {
+    version: now.versions[0].id,
+    seen: seenIn(now),
+  });
+  assertEquals(restored, item.id);
+  assertEquals(Object.keys(await shownIn(calendar)), ['a', 'c']);
+  await both.meet();
+  assertEquals(await shownIn(await both.there()), await shownIn(calendar));
+
+  // Until their own 180 days are over.
+  const { token } = await both.here();
+  for (const [time, left] of [[-1, true], [0, false]] as const) {
+    clock.time = learned + 180 * DAY + time;
+    for (const one of [node, away]) await clean(one.store);
+    for (const rev of revs) assertEquals(await has(rev), [left, left]);
+  }
+  assertEquals(await historyOf(both), []);
+  // No phone has to read everything because of that.
+  assertEquals((await calendar.changes(token)).kind, 'ok');
+  for (const one of [node, away]) await requireConsistent(one);
+});
+
+Deno.test('what a deleted duplicate had replaced is in the history of the event that is shown', async () => {
+  await using both = await pair();
+  const { node } = both;
+  const { clock, store } = node;
+  await (await both.there()).put('b.ics', event('u', 'First away'), {});
+  clock.tick();
+  await (await both.there()).put('b.ics', event('u', 'Away'), {});
+  clock.tick();
+  await (await both.here()).put('a.ics', event('u', 'Home'), {});
+  await both.meet();
+  const [{ id }] = (await conflictsOf(both)).conflicts;
+  await changeSettings(store, { conflictDays: 7 });
+  clock.tick(7 * DAY + 1);
+  await clean(store);
+  assertEquals((await historyOf(both)).map((one) => one.id), [id]);
+  const now = await view(both, id);
+  const lines = ['shown home Home', 'replaced away First away'];
+  assertEquals(short(now), lines);
+  // Also when its old name is asked for.
+  const { collection } = parseItem(id)!;
+  const [{ object }] = await node.read((db) =>
+    rows<{ object: string }>(
+      db,
+      'SELECT object FROM objects WHERE shown IS NULL',
+    )
+  );
+  assertEquals(await view(both, `${collection}-${object}`), now);
+  // It comes back under the name that is shown.
+  const restored = await restoreVersion(store, id, {
+    version: now.versions[1].id,
+    seen: seenIn(now),
+  });
+  assertEquals(restored, id);
+  assertEquals(Object.keys(await shownIn(await both.here())), ['a.ics']);
+  assertEquals((await view(both, id)).title, 'First away');
+  await requireConsistent(node);
 });
 
 Deno.test('a shorter time deletes at the next clean-up, a longer one waits', async () => {

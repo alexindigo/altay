@@ -6,16 +6,16 @@ import type {
   Plain,
   Revision,
 } from '#altay/contract/revision.ts';
-import { formatPosition } from '#altay/crypto/ids.ts';
+import { formatPosition, markOf } from '#altay/crypto/ids.ts';
 import type { CollectionKeys } from '#altay/crypto/keys.ts';
 import { type Edit, sealRevision } from '#altay/crypto/revision.ts';
 import { noteConflicts } from './conflicts.ts';
 import type { Database } from './database.ts';
-import { appendEntries, readNode, setLatest } from './log.ts';
+import { appendEntries, nextFree, readNode, setLatest } from './log.ts';
 import type { Device } from './place.ts';
 import { endedBy } from './refuse.ts';
 import { deleteRefused, insertRefused } from './refused.ts';
-import { holdRevisions, type Marked, withMark } from './revisions.ts';
+import { holdRevisions, isNamed, type Marked, withMark } from './revisions.ts';
 import type { Store } from './store.ts';
 
 export class Draft {
@@ -43,13 +43,25 @@ export class Draft {
     this.entries.push({ at: this.next(), ...entry });
   }
 
+  /**
+   * For a revision: not one that something in this collection names already, or the revision would count as replaced from
+   * the first moment. A forged version can do that (amendment 27).
+   */
+  async #nextFree(collection: Id): Promise<Position> {
+    this.#seq = await nextFree(this.#seq, async (seq) => {
+      const mark = await markOf(formatPosition(this.#run, seq));
+      return !isNamed(this.#db, collection, mark);
+    });
+    return formatPosition(this.#run, this.#seq);
+  }
+
   /** Returns the ETag content of the new revision. */
   async seal(
     keys: CollectionKeys,
     edit: Omit<Edit, 'rev'>,
     plain: Plain,
   ): Promise<Marked> {
-    const at = this.next();
+    const at = await this.#nextFree(edit.collection);
     const marked = await withMark(
       await sealRevision(keys, { ...edit, rev: at }, plain),
     );

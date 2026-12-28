@@ -66,11 +66,57 @@ function mainObject(
   object: string,
 ): ObjectRow | undefined {
   const found = objectRow(db, collection, object);
+  if (found?.shown === null) {
+    return visibleOverLoose(db, collection, object) ?? found;
+  }
   const isHidden = found?.visible === 0 && found.uid_tag !== null;
   if (!isHidden) return found;
   const main = visibleWith(db, collection, found.uid_tag);
   if (main === undefined) throw new Error('nothing is shown for this UID');
   return main;
+}
+
+/**
+ * Names that show nothing, because a deleted conflict had replaced what is there (7.5), each with its latest versions.
+ * No held version replaces these, so only here they can be found. `tag` is of the UID, for a deletion of the version
+ * before it.
+ */
+const LOOSE = `SELECT o.collection, o.object, r.time, coalesce(r.uid_tag,
+    (SELECT i.uid_tag FROM revisions i WHERE i.collection = r.collection
+       AND i.object = r.object AND i.place = 'held' AND i.kind = 'item'
+     ORDER BY i.time DESC, i.id DESC LIMIT 1)) AS tag
+  FROM objects o
+  JOIN revisions r ON r.collection = o.collection AND r.object = o.object
+  WHERE o.shown IS NULL AND r.place = 'held' AND r.kind <> 'props'
+    AND NOT EXISTS (SELECT 1 FROM replaces x
+      WHERE x.collection = r.collection AND x.mark = r.mark AND x.rev <> r.rev)`;
+
+/** The visible item that such a name belongs to by its UID, if any. */
+function visibleOverLoose(
+  db: Database,
+  collection: Id,
+  object: string,
+): ObjectRow | undefined {
+  return row<ObjectRow>(
+    db,
+    `SELECT v.* FROM (${LOOSE} AND o.collection = ? AND o.object = ?) l
+     JOIN objects v ON v.collection = l.collection AND v.uid_tag = l.tag
+       AND v.visible = 1
+     ORDER BY l.time DESC, v.object LIMIT 1`,
+    collection,
+    object,
+  );
+}
+
+/** Such names that belong to this visible item. */
+function looseWith(db: Database, collection: Id, tag: string | null): string[] {
+  return rows<{ object: string }>(
+    db,
+    `SELECT DISTINCT object FROM (${LOOSE} AND o.collection = ?)
+     WHERE tag = ? ORDER BY object`,
+    collection,
+    tag,
+  ).map(({ object }) => object);
 }
 
 /** The item that a refused edit belongs to now: the one with its UID, or else with its name. */
@@ -105,9 +151,11 @@ export function groupOf(
   if (isRemoved(db, collection)) return removedGroup(db, key);
   const main = mainObject(db, collection, key.object);
   if (main === undefined) return refusedGroup(key, byItem);
+  const tag = visibleRev(main) && main.uid_tag;
   const objects = [
     main.object,
-    ...hiddenWith(db, collection, visibleRev(main) && main.uid_tag),
+    ...hiddenWith(db, collection, tag),
+    ...looseWith(db, collection, tag),
   ];
   const own = objects.flatMap((object) =>
     rows<VersionRow>(
@@ -233,7 +281,7 @@ export function refusedGroups(db: Database): RefusedOfItem[] {
 
 export type Place = { changed: number } & ItemKey;
 
-/** Items with more than one kept version, the latest change first, after `after`. */
+/** Items with a kept version that is not shown, the latest change first, after `after`. */
 export function historyGroups(
   db: Database,
   after: Place | null,
@@ -247,13 +295,20 @@ export function historyGroups(
     for (const place of found) {
       last = place;
       const group = groupOf(db, place, byItem);
-      if (group === null || group.versions.length < 2) continue;
+      if (group === null || !hasHistory(group)) continue;
       if (livesElsewhere(db, group)) continue;
       groups.push(group);
       if (groups.length === most) return { groups, next: place };
     }
     if (found.length < most) return { groups, next: null };
   }
+}
+
+/** Alone, only a version with content that nobody sees is worth a line. */
+function hasHistory({ removed, versions }: Group): boolean {
+  if (versions.length !== 1) return versions.length > 1;
+  const [{ state, kind }] = versions;
+  return !removed && state === 'replaced' && kind === 'item';
 }
 
 /** The versions and the time of an item are the ones that `groupOf` finds, or the pages would be out of order. */
@@ -266,7 +321,7 @@ function historyRows(
     { changed: Number.MAX_SAFE_INTEGER, collection: '', object: '' };
   return rows(
     db,
-    `WITH members AS (
+    `WITH loose AS (${LOOSE}), members AS (
        SELECT collection, object, object AS member FROM objects
        WHERE shown IS NOT NULL AND (visible = 1 OR uid_tag IS NULL)
        UNION ALL
@@ -274,6 +329,10 @@ function historyRows(
        JOIN objects v ON v.collection = h.collection
          AND v.uid_tag = h.uid_tag AND v.visible = 1
        WHERE h.visible = 0 AND h.uid_tag IS NOT NULL
+       UNION
+       SELECT l.collection, coalesce(v.object, l.object), l.object FROM loose l
+       LEFT JOIN objects v ON v.collection = l.collection
+         AND v.uid_tag = l.tag AND v.visible = 1
      ), own AS (
        SELECT m.collection, m.object, r.rev, r.time
        FROM members m JOIN revisions r
@@ -290,7 +349,9 @@ function historyRows(
        SELECT collection, object, rev, time FROM revisions
        WHERE place = 'removed' AND kind <> 'props'
      ), items AS (
-       SELECT collection, object, max(time) AS changed, count(*) > 1 AS several
+       SELECT collection, object, max(time) AS changed, count(*) > 1
+         OR (collection, object) IN (SELECT collection, object FROM loose)
+         AS several
        FROM versions GROUP BY collection, object
      )
      SELECT collection, object, changed FROM items

@@ -1,11 +1,11 @@
-// What may be removed, and when. See the Home-Facade API, section 7.4 and amendment 6.
+// What may be removed, and when. See the Home-Facade API, section 7.4.
 import type { Id, Mark } from '#altay/contract/ids.ts';
 import { deleteOldConflicts } from './admin/settings.ts';
-import { dropSetAside, sweepCleared } from './cleared.ts';
+import { dropSetAside, extendMarks } from './cleared.ts';
 import { type Database, row, rows } from './database.ts';
 import { readNode } from './log.ts';
 import { type Going, removeRevisions } from './removal.ts';
-import { splitMarks } from './revisions.ts';
+import { REPLACED, splitMarks } from './revisions.ts';
 import type { Store } from './store.ts';
 
 export const KEEP_MS = 180 * 24 * 60 * 60 * 1000;
@@ -15,7 +15,14 @@ export type CleanOptions = {
   history?: number;
 };
 
-type Old = Going & { shared: number | null };
+type Old = Going & {
+  shared: number | null;
+  /** Does something replace it, or the mark of a deleted conflict? Since when that is shared, the earliest one. */
+  replaced: 0 | 1;
+  since: number | null;
+  /** By such a mark. */
+  marked: 0 | 1;
+};
 
 export async function clean(
   store: Store,
@@ -39,15 +46,14 @@ function cleanOnce(store: Store, history: number): Promise<boolean> {
       if (store.role === 'home') deleteOldConflicts(store, db, now);
       dropSetAside(db);
       for (const { id } of rows<{ id: Id }>(db, 'SELECT id FROM collections')) {
-        sweepCleared(store, db, id);
+        extendMarks(db, id, now);
         if (removeDeleted(store, db, id, now, caughtUp)) waiting = true;
-        removeRevisions(
-          store,
-          db,
-          id,
-          oldHistory(db, id, now - history),
-          'clean-up',
-        );
+        const old = oldHistory(db, id, now - history);
+        const marked = old.filter(({ marked }) => marked === 1);
+        const others = old.filter(({ marked }) => marked === 0);
+        removeRevisions(store, db, id, others, 'clean-up');
+        // Apps saw nothing under its name before. Last, because an object can have both.
+        removeRevisions(store, db, id, marked, 'cleared');
       }
       return waiting;
     };
@@ -72,7 +78,7 @@ function removeDeleted(
     const still = `${deleted} AND o.object = ?`;
     if (row(db, still, collection, object) === undefined) continue;
     const all = wholeObject(db, collection, object);
-    const last = lastShared(all);
+    const last = lastChange(all);
     if (last === null || now - last < KEEP_MS) continue;
     if (caughtUp > last) {
       removeRevisions(store, db, collection, all, 'clean-up');
@@ -81,8 +87,19 @@ function removeDeleted(
   return waiting;
 }
 
-const OLD = `SELECT r.rev, r.object, r.replaces, r.shared,
-  EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev) AS logged FROM revisions r`;
+const OLD = `SELECT *, min(coalesce(marked_since, replaced_since),
+    coalesce(replaced_since, marked_since)) AS since
+  FROM (SELECT r.rev, r.object, r.replaces, r.shared, r.collection, r.mark,
+    r.place, r.id, ${REPLACED} AS replaced,
+    EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev) AS logged,
+    EXISTS (SELECT 1 FROM cleared_marks m
+      WHERE m.collection = r.collection AND m.mark = r.mark) AS marked,
+    (SELECT min(m.since) FROM cleared_marks m
+      WHERE m.collection = r.collection AND m.mark = r.mark) AS marked_since,
+    (SELECT min(y.shared) FROM replaces x JOIN revisions y ON y.rev = x.rev
+      WHERE x.collection = r.collection AND x.mark = r.mark
+        AND x.rev <> r.rev) AS replaced_since
+    FROM revisions r) r`;
 
 function wholeObject(db: Database, collection: Id, object: string): Old[] {
   const own = rows<Old>(
@@ -108,30 +125,32 @@ function marksOf(revisions: readonly Old[]): Set<Mark> {
   return new Set(revisions.flatMap(({ replaces }) => splitMarks(replaces)));
 }
 
-/** `null` while one of them is not shared, or still waits in the log for the peer to confirm it. */
-function lastShared(revisions: readonly Old[]): number | null {
+/**
+ * The last moment at which one of them became shared, or was replaced: an event can be shown for years above an old
+ * deletion, until something under another name replaces it. `null` while one is not shared, still waits in the log for
+ * the peer to confirm it, or is replaced only by something that is not shared.
+ */
+function lastChange(revisions: readonly Old[]): number | null {
   let last = -Infinity;
-  for (const { shared, logged } of revisions) {
+  for (const { shared, logged, replaced, since } of revisions) {
     if (shared === null || logged === 1) return null;
-    last = Math.max(last, shared);
+    if (replaced === 1 && since === null) return null;
+    last = Math.max(last, shared, since ?? shared);
   }
   return last;
 }
 
 /**
- * Row 3 (amendment 6): a held revision that replaces it is shared since `limit` or longer. So a version
- * stays for its time after it was replaced, however old it was then.
+ * Row 3: it is shared since `limit` or longer, and so is a held revision that replaces it, or was a deleted conflict that
+ * had replaced it. So a version stays for its time after it was replaced, however old it was then.
  */
 function oldHistory(db: Database, collection: Id, limit: number): Old[] {
   return rows<Old>(
     db,
-    `${OLD} WHERE r.collection = ? AND r.place = 'held'
-       AND r.shared IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev)
-       AND EXISTS (SELECT 1 FROM replaces x JOIN revisions y ON y.rev = x.rev
-         WHERE x.collection = r.collection AND x.mark = r.mark
-           AND x.rev <> r.rev AND y.shared <= ?)`,
+    `${OLD} WHERE r.collection = ? AND r.place = 'held' AND r.logged = 0
+       AND r.shared <= ? AND since <= ?`,
     collection,
+    limit,
     limit,
   );
 }

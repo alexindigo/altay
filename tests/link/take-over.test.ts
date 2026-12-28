@@ -727,7 +727,7 @@ Deno.test('a new Facade gets every mark, and Home believes none that it did not 
       id,
     );
     await both.facade.sql(
-      'INSERT INTO cleared_marks SELECT collection, mark, ? FROM revisions WHERE rev = ?',
+      'INSERT INTO cleared_marks SELECT collection, mark, ?, 0 FROM revisions WHERE rev = ?',
       marks[0].rev,
       victim,
     );

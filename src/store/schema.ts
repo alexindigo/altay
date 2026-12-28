@@ -318,4 +318,12 @@ ALTER TABLE exchange ADD COLUMN expected INTEGER NOT NULL DEFAULT 0 CHECK (expec
 -- 1: the Facade says that Home was rolled back, and the admin is asked whether that is true.
 ALTER TABLE exchange ADD COLUMN asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1));
 `,
+}, {
+  id: 7,
+  name: 'history of deleted conflicts',
+  sql: `
+-- What a deleted conflict had replaced stays in the history for its time (7.4, row 3), which counts from here, by the
+-- clock of this node. 0: before there was this column, when it was deleted at once.
+ALTER TABLE cleared_marks ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+`,
 }];
