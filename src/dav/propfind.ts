@@ -1,4 +1,5 @@
 // PROPFIND (RFC 4918, section 9.1).
+import { recoversFromRefusedToken } from './apps.ts';
 import type { Dav } from './handler.ts';
 import { depthOf } from './headers.ts';
 import { DavError, readXml } from './http.ts';
@@ -8,6 +9,7 @@ import {
   resourceResponses,
 } from './multistatus.ts';
 import { DAV } from './names.ts';
+import type { Viewer } from './properties.ts';
 import { hrefOf, resolve, type Resource, withMembers } from './resources.ts';
 import { el, isNamed } from './xml.ts';
 
@@ -40,6 +42,10 @@ function hasMembers(resource: Resource): boolean {
   return !['item', 'principal', 'discovery'].includes(resource.kind);
 }
 
-export function viewerOf(dav: Dav): { username: string; mayCreate: boolean } {
-  return { username: dav.session.username, mayCreate: dav.mayCreate };
+export function viewerOf(dav: Dav): Viewer {
+  return {
+    username: dav.session.username,
+    mayCreate: dav.mayCreate,
+    usesTokens: recoversFromRefusedToken(dav.request.headers),
+  };
 }

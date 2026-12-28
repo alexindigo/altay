@@ -1,5 +1,9 @@
 // The requests of real apps, in the order in which the apps send them.
-import { assertEquals, assertStringIncludes } from '@std/assert';
+import {
+  assertEquals,
+  assertNotEquals,
+  assertStringIncludes,
+} from '@std/assert';
 import { type Client, clientOf, parseRequests } from './client-requests.ts';
 import {
   type Answer,
@@ -11,7 +15,7 @@ import {
   withServer,
   type World,
 } from './harness.ts';
-import { event, family } from './samples.ts';
+import { card, event, family } from './samples.ts';
 
 const HOME = '/dav/calendars/anna/';
 const FAMILY = `${HOME}family-k3v9q2mt/`;
@@ -288,17 +292,66 @@ Deno.test('KDE', async () => {
       PRINCIPAL,
     );
     const calendar = at(await send('kde-02'), FAMILY);
-    assertEquals([...calendar.other.keys()], ['calendar-color']);
-    const token = valueOf(calendar, 'sync-token')!;
-    await put(world, `${FAMILY}a.ics`, event('a'));
-    for (
-      const answer of [await send('kde-03', { token }), await send('kde-04')]
-    ) {
-      const part = only(answer);
-      assertEquals(part.href, `${FAMILY}a.ics`);
-      assertEquals([...part.found.keys()], ['getetag', 'resourcetype']);
+    assertEquals([...calendar.other.keys()], [
+      'calendar-color',
+      'sync-token',
+      'transports',
+      'topic',
+      'supported-triggers',
+    ]);
+    const book = at(await send('kde-05'), PEOPLE);
+    assertEquals([...book.other.keys()], ['sync-token']);
+    await put(world, `${FAMILY}a.ics`, event('a', '20261227T100000Z'));
+    const part = only(await send('kde-04'));
+    assertEquals(part.href, `${FAMILY}a.ics`);
+    assertEquals([...part.found.keys()], ['getetag', 'resourcetype']);
+  });
+});
+
+Deno.test('KDE sees after a restart that something may have changed', async () => {
+  await withClient('kde.http', async (send, world) => {
+    for (const [id, path] of [['kde-02', FAMILY], ['kde-05', PEOPLE]]) {
+      const tag = async () => valueOf(at(await send(id), path), 'getctag');
+      const before = await tag();
+      assertEquals(await tag(), before);
+      world.vault.newView();
+      assertNotEquals(await tag(), before);
     }
   });
+});
+
+Deno.test('KDE with a token that is no longer valid gets the answer of every app', async () => {
+  await withClient('kde.http', async (send, world) => {
+    for (
+      const [id, item, body] of [
+        ['kde-03', `${FAMILY}a.ics`, event('a')],
+        ['kde-06', `${PEOPLE}p.vcf`, card('p', 'Paula Example')],
+      ]
+    ) {
+      const token = tokenOf(await send(id, { token: '' }));
+      await put(world, item, body);
+      assertEquals(only(await send(id, { token })).href, item);
+      world.vault.newView();
+      const refused = await send(id, { token });
+      assertEquals(refused.status, 403);
+      assertEquals(conditionOf(refused), 'valid-sync-token');
+    }
+  });
+});
+
+Deno.test('KDE changes or deletes an event that it has just moved', async () => {
+  for (const id of ['kde-08', 'kde-09']) {
+    await withClient('kde.http', async (send, world) => {
+      const name = '1798324908.R202.ics';
+      const etag = await put(world, `${FAMILY}${name}`, event('k-new'));
+      assertEquals((await send('kde-07')).status, 201);
+      assertEquals((await send(id, { etag })).status, 204);
+      const now = await world.send('GET', `${HOME}school-m2c7x5qa/${name}`);
+      assertEquals(now.status, id === 'kde-08' ? 200 : 404);
+      if (id === 'kde-08') assertStringIncludes(now.text, 'After the move');
+      assertEquals(world.vault.refused, []);
+    });
+  }
 });
 
 Deno.test('GNOME', async () => {

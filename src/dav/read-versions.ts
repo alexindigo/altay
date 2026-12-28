@@ -4,6 +4,9 @@
 //
 // In memory only. What is not known here, such as a version from before the start or from the other node, is
 // accepted, and the version that it replaces stays in the history.
+//
+// KDE does the opposite: it goes on with the ETag from before its own move, and drops the edit when that is refused.
+// So this also remembers what a device has moved. See amendment 29.
 import { createHash } from 'node:crypto';
 
 export type Place = { path: string; name: string };
@@ -18,21 +21,40 @@ type Known = {
   isStale: boolean;
 };
 
+/** What a device moved after it had read it, or perhaps had. */
+type Moved = {
+  /** At the new place. */
+  etag: string;
+  /** Its ETags from before, as digests, the latest one last. */
+  before: string[];
+};
+
 /** Who wrote a version here since the start. */
 type Written = { device: string; version: string };
 
 /** For a family with ten devices and five thousand items. About 25 MB with who wrote them. */
 export const MAX_KNOWN = 50_000;
 
+/** Moves are rare, and only matter until the next refresh of the app. */
+export const MAX_MOVED = 5_000;
+
+/** Of one item that a device moves again and again before it refreshes. */
+const MAX_BEFORE = 10;
+
 export class ReadVersions {
   /** By device and place. The one that was not used for the longest time comes first. */
   readonly #known = new Map<string, Known>();
   /** By place, in the same order. All devices that have a collection see it at the same path. */
   readonly #written = new Map<string, Written>();
+  /** By device and new place, in the same order. */
+  readonly #moved = new Map<string, Moved>();
   /** Something about them was dropped. That nothing is known then no longer shows that they read nothing. */
   readonly #incomplete = new Set<string>();
 
-  constructor(private readonly limit: number = MAX_KNOWN) {}
+  constructor(
+    private readonly limit: number = MAX_KNOWN,
+    private readonly movedLimit: number = MAX_MOVED,
+  ) {}
 
   /** The device now has the content of this version. */
   note(device: string, place: Place, etag: string): void {
@@ -55,20 +77,42 @@ export class ReadVersions {
   ): void {
     const known = this.#known.get(keyOf(from, device));
     const writer = this.#writerOf(from, shown);
+    const earlier = this.#moved.get(keyOf(from, device));
     this.#known.delete(keyOf(from, device));
     this.#known.delete(keyOf(to, device));
+    this.#moved.delete(keyOf(from, device));
+    this.#moved.delete(keyOf(to, device));
     this.#written.delete(keyOf(from));
     this.#written.delete(keyOf(to));
     if (writer !== null && etag !== null) {
       this.#write(to, { device: writer, version: digest(etag) });
     }
-    if (known === undefined) {
-      if (this.#cannotHaveRead(device, writer)) {
-        this.#know(device, to, { version: null, isStale: true });
-      }
-    } else if (known.version !== digest(shown)) {
-      this.#know(device, to, { version: known.version, isStale: true });
-    } else if (etag !== null) this.note(device, to, etag);
+    const isUnread = known === undefined
+      ? this.#cannotHaveRead(device, writer)
+      : known.version !== digest(shown);
+    if (isUnread) {
+      const version = known?.version ?? null;
+      this.#know(device, to, { version, isStale: true });
+    } else if (etag !== null) {
+      if (known !== undefined) this.note(device, to, etag);
+      const before = earlier?.etag === shown ? earlier.before : [];
+      putLast(this.#moved, keyOf(to, device), {
+        etag,
+        before: [...before, digest(shown)].slice(-MAX_BEFORE),
+      }, this.movedLimit);
+    }
+  }
+
+  /**
+   * The ETags that a device names in a condition. One from before its own move is replaced by the one that the item got
+   * with the move. The store then refuses it like any other, if somebody has changed the item since.
+   */
+  sinceMove(device: string, place: Place, etags: string[]): string[] {
+    const moved = this.#moved.get(keyOf(place, device));
+    if (moved === undefined) return etags;
+    return etags.map((etag) =>
+      moved.before.includes(digest(etag)) ? moved.etag : etag
+    );
   }
 
   /** Whether the next write there would undo something. True once: the device may insist. */

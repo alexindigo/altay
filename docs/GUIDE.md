@@ -124,8 +124,14 @@ in DAVx5. Older events are still in Altay.
    username and the address, and then the password.
 2. In the address book, add a **CardDAV** address book with the same details.
 
-Thunderbird saves a contact without checking whether somebody else has changed
-it. The last one who saves wins. The version before is in the history.
+- For an address book, a wrong password only gives "Failed to connect". Click
+  again, and it asks for the password again.
+- "An error has occurred" when you save can mean that Altay could not be
+  reached. Thunderbird keeps the change and sends it later.
+- A calendar that was removed at Home stays in the list, with its events and a
+  warning sign. Remove it there by hand.
+- Thunderbird saves a contact without checking whether somebody else has changed
+  it. The last one who saves wins. The version before is in the history.
 
 ### Other apps
 
@@ -133,11 +139,34 @@ Add the device as **Thunderbird** and give it a name of your own. The choice
 only decides which steps the page shows. Then enter the address, the username
 and the device password in the app.
 
-- **GNOME** (Calendar, Contacts, Evolution): the name of the server is enough.
-- **KDE** (Merkuro, KOrganizer, KAddressBook): enter the address with `/dav/` at
-  the end, such as `https://sync.example.com/dav/`. From the code of KDE PIM
-  26.12 it looks as if a calendar can stop updating after a restart of Altay,
-  until the account is added again. We have not tried it.
+#### GNOME (Calendar, Contacts, Evolution)
+
+Add the account in **Settings**, **Online Accounts**. The name of the server is
+enough.
+
+- **GNOME saves and deletes without checking whether somebody else has changed
+  the event or contact.** The last one who saves wins, and nobody is told. The
+  version before is in the history, not under **Conflicts**.
+- **If Altay cannot be reached when you save in GNOME Calendar, the change is
+  gone**, without a message. Evolution shows an error and keeps its window open.
+
+#### KDE (Merkuro, KOrganizer, KAddressBook)
+
+Enter `https://` and the name, such as `https://sync.example.com`. Add the
+account twice: once as **CalDAV** for calendars, once as **CardDAV** for
+contacts.
+
+- If you typed a wrong password first, KDE can go on using it after you entered
+  the right one. Sign out of the computer and in again.
+- Leave the computer on until everything is there. If the first download was
+  interrupted, events can be missing for good. Then remove the account and add
+  it again.
+- KDE loads only events from the last 3 months on. **Limit retrieval time
+  range** in the settings of the account changes that. Older events are still in
+  Altay.
+- KDE lets you change an address book that you may only view, or a calendar that
+  you may no longer change. Altay refuses it, but KDE goes on showing the change
+  on this computer.
 
 ## Calendars and address books
 
@@ -181,8 +210,12 @@ Altay refuses the change of Jun, as the standard says. Apps react in different
 ways:
 
 - An iPhone drops the change, shows the version of Mara, and says nothing.
-- DAVx5 also drops it.
-- Thunderbird asks which version to keep.
+- DAVx5 and KDE also drop it. KDE says nothing either.
+- Thunderbird asks. **Discard my changes and reload** takes the version of Mara,
+  **Submit my changes anyway** overwrites it. It asks the same when Mara has
+  deleted the event. Then "Submit" creates it again.
+- **GNOME does not ask Altay to check.** The change of Jun replaces the one of
+  Mara, and nothing is listed here. Her version is in the [history](#history).
 
 Altay keeps what was refused and says whose device it came from. **Restore**
 saves it again for everybody.
@@ -379,7 +412,7 @@ deleted since then can come back.
 | - | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1 | An event that you just saved changes back                                | Somebody else had changed it before your phone refreshed. Your version is under **Conflicts**                                                                                       |
 | 2 | An event that you deleted is still there                                 | Somebody changed it at the same time on the other server. A change wins over a deletion there                                                                                       |
-| 3 | An event is gone although somebody had just changed it                   | An iPhone deletes without asking whether there is a newer version. Both versions are in the history                                                                                 |
+| 3 | An event is gone although somebody had just changed it                   | An iPhone and GNOME delete without asking whether there is a newer version. Both versions are in the history                                                                        |
 | 4 | An invitation appears twice for a moment                                 | Two phones accepted it, one at home and one away. Then one is left, and the other is listed as a conflict                                                                           |
 | 5 | You changed and moved an event in one go, and only the move is there     | Somebody else had changed the event, and your phone had not seen that. Your change is under **Conflicts**. This can also happen once on a phone that has just come home             |
 | 6 | You moved an event on an iPhone, and a change by somebody else is undone | The iPhone writes its own older copy after a move. Altay usually notices, but not if the change came before its last restart or from the other server. The change is in the history |
@@ -391,7 +424,7 @@ deleted since then can come back.
 | -- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
 | 8  | You saved an event at home, left, and it disappears    | The phone had not refreshed before you left, and the public server does not know the event yet. It comes back when the connection does |
 | 9  | A calendar does not refresh                            | The phone has seen something newer on the other server. Altay lets it wait instead of showing it an older state                        |
-| 10 | On Android, events disappear and come back             | With its normal settings DAVx5 does not tell Altay what it has already seen, so Altay cannot let it wait                               |
+| 10 | On Android or with KDE, events disappear and come back | KDE, and DAVx5 with its normal settings, do not tell Altay what they have already seen, so Altay cannot let them wait                  |
 | 11 | A new calendar is missing away from home               | The public server does not know it yet                                                                                                 |
 | 12 | An event changes once more when the connection is back | It was changed on both sides, and the later change is shown everywhere now                                                             |
 
@@ -406,16 +439,20 @@ deleted since then can come back.
 
 ## What has been tried
 
-Nothing has been tried on a real phone or with a real family yet.
+Nothing has been tried on a real phone or with a real family yet. The apps for
+Linux ran in a virtual machine, with an invented family.
 
-| # | What                              | How it was tried                                                                                                                                                                                                                                                        |
-| - | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | iPhone                            | Calendar, Contacts and Reminders of iOS 27.2 in the simulator of Apple, with accounts that were entered by hand. The simulator leaves out the switch for calendars, so a script set it. Also changing between Home and the public server, and an interrupted connection |
-| 2 | The profile for iPhone            | Safari in the simulator loads it, and it appears in Settings. The simulator makes no accounts from a profile, so **whether it sets up the accounts is not known**                                                                                                       |
-| 3 | Mac                               | Only with requests that were recorded from Apple apps and published by others, some of them years old. The profile was not tried on a Mac                                                                                                                               |
-| 4 | DAVx5, Thunderbird, GNOME and KDE | Only with requests as the source code of these apps makes them. The apps themselves were not started. What this guide says about their behavior is also from their code                                                                                                 |
-| 5 | Home and public server together   | As two programs on one machine, with interruptions, a restore and a new pairing. Not yet on a rented server and over the internet                                                                                                                                       |
-| 6 | The certificate                   | Getting and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                       |
+| # | What                            | How it was tried                                                                                                                                                                                                                                                                                                                        |
+| - | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | iPhone                          | Calendar, Contacts and Reminders of iOS 27.2 in the simulator of Apple, with accounts that were entered by hand. The simulator leaves out the switch for calendars, so a script set it. Also changing between Home and the public server, and an interrupted connection                                                                 |
+| 2 | The profile for iPhone          | Safari in the simulator loads it, and it appears in Settings. The simulator makes no accounts from a profile, so **whether it sets up the accounts is not known**                                                                                                                                                                       |
+| 3 | Mac                             | Only with requests that were recorded from Apple apps and published by others, some of them years old. The profile was not tried on a Mac                                                                                                                                                                                               |
+| 4 | DAVx5                           | Only with requests as its source code makes them. The app itself was not started. What this guide says about its behavior is also from its code                                                                                                                                                                                         |
+| 5 | Thunderbird                     | Version 153.9 on Debian 13: setting up, events, tasks and contacts, sharing, conflicts, interruptions, a restart of Altay                                                                                                                                                                                                               |
+| 6 | GNOME                           | The same, with Calendar 48.1 and Evolution 3.56 on Debian 13. The Contacts app was not opened; the part of GNOME that syncs for it was tried                                                                                                                                                                                            |
+| 7 | KDE                             | The same, with KDE PIM 26.12 on Arch Linux. The account was set up in the windows of KDE, and events were then changed by a small program, not in Merkuro or KOrganizer. KDE stopped updating after each restart of Altay. Altay now avoids that, but this has not been tried again with KDE itself. The KDE of Debian 13 was not tried |
+| 8 | Home and public server together | As two programs on one machine, with interruptions, a restore and a new pairing. Not yet on a rented server and over the internet                                                                                                                                                                                                       |
+| 9 | The certificate                 | Getting and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                                                       |
 
 If you try one of these, a report in the
 [issues](https://github.com/alexindigo/altay/issues) helps, also when it works.
