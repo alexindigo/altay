@@ -29,14 +29,17 @@ export type CertificateAtHomeOptions = {
   name: string;
   /** Told when another one has taken the place of the one of an earlier Facade. */
   onReplaced?: () => void;
-  /** The authorities that a good certificate comes from. PEM, for tests: otherwise those that the system knows. */
-  roots?: readonly string[];
+  /** The authorities that a good certificate comes from, as PEM. Otherwise those that the system knows. */
+  roots?: () => readonly string[];
+  /** Told when nobody can say which authorities there are. Then no certificate counts as a good one. */
+  report?: (error: unknown) => void;
   now?: () => number;
 };
 
 export class CertificateAtHome {
   readonly #options: CertificateAtHomeOptions;
   readonly #now: () => number;
+  readonly #roots: readonly string[];
   /** What the Facade said last. */
   #status: TlsStatus | null = null;
   /** Why Home does not take the one that is ready there. */
@@ -46,6 +49,7 @@ export class CertificateAtHome {
   constructor(options: CertificateAtHomeOptions) {
     this.#options = options;
     this.#now = options.now ?? Date.now;
+    this.#roots = readRoots(options);
   }
 
   /** What to serve now. */
@@ -151,12 +155,23 @@ export class CertificateAtHome {
     name: string,
   ): 'unusable' | 'untrusted' | null {
     const now = this.#now();
-    const { roots = rootCertificates } = this.#options;
-    const isTrusted = ({ cert }: Credential) => leadsTo(cert, roots, now);
+    const isTrusted = ({ cert }: Credential) => leadsTo(cert, this.#roots, now);
     if (found === null || !isUsable(found, name, now)) return 'unusable';
     if (served === null || found.cert === served.cert) return null;
     const isGood = isUsable(served, name, now) && isTrusted(served);
     return isGood && !isTrusted(found) ? 'untrusted' : null;
+  }
+}
+
+/** At the start, so that something wrong with it is known then, and not when the first certificate is renewed. */
+function readRoots(
+  { roots = () => rootCertificates, report }: CertificateAtHomeOptions,
+): readonly string[] {
+  try {
+    return [...roots()];
+  } catch (error) {
+    report?.(error);
+    return [];
   }
 }
 

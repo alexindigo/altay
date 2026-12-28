@@ -15,7 +15,7 @@ import {
   type LinkTransport,
 } from '#altay/link/home.ts';
 import { enroll, LinkClient } from '#altay/net/link-client.ts';
-import { LinkError } from '#altay/net/link-error.ts';
+import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import type { PairingCode } from '#altay/net/pairing-code.ts';
 import { type Database, row, rows, run } from '#altay/store/database.ts';
 import { ownedCollections } from '#altay/store/admin/household.ts';
@@ -282,8 +282,11 @@ class Running {
       if (this.status.up) {
         try {
           pause = await this.#certificate.ask(this.#link);
-        } catch {
+        } catch (error) {
           // The link itself reports what is wrong with it, and wakes this when it is up again.
+          const isLink = error instanceof LinkError ||
+            error instanceof LinkFailure || this.#stop.signal.aborted;
+          if (!isLink) this.#log.error('certificate-failed', kindOf(error));
         }
       }
       await this.#rest(pause);

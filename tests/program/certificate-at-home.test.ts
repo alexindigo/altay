@@ -28,7 +28,8 @@ class World {
   };
   now = Date.now();
   /** The authorities that this system knows. */
-  roots: string[] | undefined = [authority.root];
+  roots: (() => string[]) | undefined = () => [authority.root];
+  readonly reports: unknown[] = [];
   status: Partial<TlsStatus> = { state: 'pending' };
   readonly puts: PutTlsRequest[] = [];
   readonly served: Credential[] = [];
@@ -52,6 +53,7 @@ class World {
       files,
       name,
       roots: this.roots,
+      report: (error) => this.reports.push(error),
       onReplaced: () => this.steps.push('replaced'),
       now: () => this.now,
     });
@@ -340,7 +342,8 @@ Deno.test('without a good certificate any usable one is taken', async () => {
   }
   // The list of this system is old, and does not know the authority of either.
   const old = world(good);
-  old.roots = [(await createAuthority()).root];
+  const { root } = await createAuthority();
+  old.roots = () => [root];
   const certificate = old.certificate();
   await old.ask(certificate);
   assertEquals(certificate.credential, forged);
@@ -358,6 +361,27 @@ Deno.test('by default the authorities are those of the system', async () => {
   await world.ask(certificate);
   // The system does not know the authority of the tests, so nothing here is good.
   assertEquals(certificate.credential, forged);
+  assertEquals(world.reports, []);
+});
+
+Deno.test('when nobody can say which authorities there are, Home still gets its certificates', async () => {
+  const world = new World();
+  world.roots = () => {
+    throw new Deno.errors.NotCapable('ca');
+  };
+  const one = await authority.server({ dns: NAME });
+  const next = await authority.server({ dns: NAME });
+  const certificate = world.certificate();
+  // Known at the start, and not when the first one is renewed.
+  assertEquals(world.reports.length, 1);
+  for (const wanted of [one, next]) {
+    world.state.wanted = { name: NAME, key: wanted.key, mode: 'production' };
+    world.deliver(wanted);
+    await world.ask(certificate);
+    assertEquals(certificate.credential, wanted);
+    assertEquals(certificate.view(true).state, 'ready');
+  }
+  assertEquals(world.reports.length, 1);
 });
 
 Deno.test('the first certificate has to be usable too', async () => {
