@@ -80,3 +80,5 @@ jobs:
         run: deno task test:pages
       - name: Try Home and a public server as two programs, with the pages
         run: deno task test:whole
+      - name: Build the executable, and run each command with its own permissions
+        run: sh deploy/build-binary.sh && deno task test:binary
