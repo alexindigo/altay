@@ -6,9 +6,9 @@ Thunderbird, and other apps that speak CalDAV and CardDAV.
 
 **Status:** the first version is being prepared. It is not released, and there
 is nothing to download yet. You can build it from the source. So far it has been
-tried with an iPhone simulator, with apps on Linux and with the requests of
-other apps, not on real phones. The [guide](docs/GUIDE.md#what-has-been-tried)
-says exactly what.
+tried with an iPhone simulator, an Android emulator, Thunderbird, GNOME and KDE,
+not on real phones. The [guide](docs/GUIDE.md#what-has-been-tried) says exactly
+what.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
