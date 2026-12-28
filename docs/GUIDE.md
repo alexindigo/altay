@@ -128,8 +128,11 @@ in DAVx5. Older events are still in Altay.
   again, and it asks for the password again.
 - "An error has occurred" when you save can mean that Altay could not be
   reached. Thunderbird keeps the change and sends it later.
-- A calendar that was removed at Home stays in the list, with its events and a
-  warning sign. Remove it there by hand.
+- A calendar that was removed at Home stays in the list with its events, also
+  after Thunderbird was started again. Remove it there by hand.
+- **If you may no longer change a calendar, your next change there is gone**,
+  without a message, and it is not under **Conflicts**. Thunderbird learns only
+  later that the calendar is locked.
 - Thunderbird saves a contact without checking whether somebody else has changed
   it. The last one who saves wins. The version before is in the history.
 
@@ -156,8 +159,10 @@ Enter `https://` and the name, such as `https://sync.example.com`. Add the
 account twice: once as **CalDAV** for calendars, once as **CardDAV** for
 contacts.
 
-- If you typed a wrong password first, KDE can go on using it after you entered
-  the right one. Sign out of the computer and in again.
+- If you typed a wrong password first, KDE goes on using it after you entered
+  the right one, and no calendars appear. Signing out of the computer and in
+  again should help. We only tried to start that part of KDE again, and that
+  did.
 - Leave the computer on until everything is there. If the first download was
   interrupted, events can be missing for good. Then remove the account and add
   it again.
@@ -442,17 +447,17 @@ deleted since then can come back.
 Nothing has been tried on a real phone or with a real family yet. The apps for
 Linux ran in a virtual machine, with an invented family.
 
-| # | What                            | How it was tried                                                                                                                                                                                                                                                                                                                        |
-| - | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | iPhone                          | Calendar, Contacts and Reminders of iOS 27.2 in the simulator of Apple, with accounts that were entered by hand. The simulator leaves out the switch for calendars, so a script set it. Also changing between Home and the public server, and an interrupted connection                                                                 |
-| 2 | The profile for iPhone          | Safari in the simulator loads it, and it appears in Settings. The simulator makes no accounts from a profile, so **whether it sets up the accounts is not known**                                                                                                                                                                       |
-| 3 | Mac                             | Only with requests that were recorded from Apple apps and published by others, some of them years old. The profile was not tried on a Mac                                                                                                                                                                                               |
-| 4 | DAVx5                           | Only with requests as its source code makes them. The app itself was not started. What this guide says about its behavior is also from its code                                                                                                                                                                                         |
-| 5 | Thunderbird                     | Version 153.9 on Debian 13: setting up, events, tasks and contacts, sharing, conflicts, interruptions, a restart of Altay                                                                                                                                                                                                               |
-| 6 | GNOME                           | The same, with Calendar 48.1 and Evolution 3.56 on Debian 13. The Contacts app was not opened; the part of GNOME that syncs for it was tried                                                                                                                                                                                            |
-| 7 | KDE                             | The same, with KDE PIM 26.12 on Arch Linux. The account was set up in the windows of KDE, and events were then changed by a small program, not in Merkuro or KOrganizer. KDE stopped updating after each restart of Altay. Altay now avoids that, but this has not been tried again with KDE itself. The KDE of Debian 13 was not tried |
-| 8 | Home and public server together | As two programs on one machine, with interruptions, a restore and a new pairing. Not yet on a rented server and over the internet                                                                                                                                                                                                       |
-| 9 | The certificate                 | Getting and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                                                       |
+| # | What                            | How it was tried                                                                                                                                                                                                                                                                                                                           |
+| - | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1 | iPhone                          | Calendar, Contacts and Reminders of iOS 27.2 in the simulator of Apple, with accounts that were entered by hand. The simulator leaves out the switch for calendars, so a script set it. Also changing between Home and the public server, and an interrupted connection                                                                    |
+| 2 | The profile for iPhone          | Safari in the simulator loads it, and it appears in Settings. The simulator makes no accounts from a profile, so **whether it sets up the accounts is not known**                                                                                                                                                                          |
+| 3 | Mac                             | Only with requests that were recorded from Apple apps and published by others, some of them years old. The profile was not tried on a Mac                                                                                                                                                                                                  |
+| 4 | DAVx5                           | Only with requests as its source code makes them. The app itself was not started. What this guide says about its behavior is also from its code                                                                                                                                                                                            |
+| 5 | Thunderbird                     | Version 153.9 on Debian 13: setting up, events, tasks and contacts, sharing, conflicts, interruptions, a restart of Altay                                                                                                                                                                                                                  |
+| 6 | GNOME                           | The same, with Calendar 48.1 and Evolution 3.56 on Debian 13. The Contacts app was not opened; the part of GNOME that syncs for it was tried                                                                                                                                                                                               |
+| 7 | KDE                             | The same, with KDE PIM 26.12 on Arch Linux. The account was set up in the windows of KDE, and events were then changed by a small program, not in Merkuro or KOrganizer. It goes on after a restart of Altay, also after two in a row, and an event can be changed or deleted right after it was moved. The KDE of Debian 13 was not tried |
+| 8 | Home and public server together | As two programs on one machine, with interruptions, a restore and a new pairing. Not yet on a rented server and over the internet                                                                                                                                                                                                          |
+| 9 | The certificate                 | Getting and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                                                          |
 
 If you try one of these, a report in the
 [issues](https://github.com/alexindigo/altay/issues) helps, also when it works.
