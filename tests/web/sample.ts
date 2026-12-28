@@ -34,13 +34,14 @@ export function version(
 export function item(versions: Version[]): ItemView {
   return {
     id: 'item',
+    kind: 'event',
     title: 'Rehearsal',
     date: '2026-12-27',
     collection: {
       id: 'c',
       name: 'Family',
       color: null,
-      contents: 'events',
+      contents: ['events'],
       removed: false,
     },
     changedAt: NOW,

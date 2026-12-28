@@ -26,7 +26,7 @@ import { DAY, HOUR, MINUTE } from '#altay/content/dates.ts';
 import { Zones } from '#altay/content/timing.ts';
 import { addDuration, UTC, type Zone } from '#altay/content/zone.ts';
 import { ruleText } from './repeat-text.ts';
-import type { DetailName, ItemContent, LocalTime } from './types.ts';
+import type { DetailName, ItemContent, ItemKind, LocalTime } from './types.ts';
 
 type Detail = ItemContent['details'][number];
 
@@ -51,8 +51,23 @@ export function contentOf(body: string): ItemContent {
 /** The start of an event, or the due time of a task. */
 export function timeOf(body: string): LocalTime | null {
   const { start, end } = contentOf(body);
-  const isTask = readable(() => mainOf(parseTree(body))?.name === 'vtodo');
-  return isTask ? end : start;
+  return kindOf(body) === 'task' ? end : start;
+}
+
+const KINDS: Record<string, ItemKind> = {
+  vevent: 'event',
+  vtodo: 'task',
+  vjournal: 'note',
+};
+
+/** `null` when it cannot be read. */
+export function kindOf(body: string): ItemKind | null {
+  return readable(() => {
+    const root = parseTree(body);
+    if (root.name === 'vcard') return 'contact';
+    const main = mainOf(root);
+    return main && KINDS[main.name];
+  });
 }
 
 function readable<T>(read: () => T): T | null {

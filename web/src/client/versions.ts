@@ -1,9 +1,9 @@
 // Comparing the versions of one event, task or contact.
 import type {
-  Contents,
   Deletion,
   DetailName,
   ItemContent,
+  ItemKind,
   ItemView,
   LocalTime,
   Version,
@@ -27,16 +27,17 @@ const detailLabel: Record<DetailName, string> = {
   organization: 'Organization',
 };
 
-export const untitled: Record<Contents, string> = {
-  events: 'Event without a title',
-  tasks: 'Task without a title',
-  contacts: 'Contact without a name',
+export const untitled: Record<ItemKind, string> = {
+  event: 'Event without a title',
+  task: 'Task without a title',
+  note: 'Note without a title',
+  contact: 'Contact without a name',
 };
 
 export function itemTitle(
-  item: { title: string | null; collection: { contents: Contents } },
+  item: { title: string | null; kind: ItemKind },
 ): string {
-  return item.title?.trim() || untitled[item.collection.contents];
+  return item.title?.trim() || untitled[item.kind];
 }
 
 export function shownVersion(item: ItemView): Version | null {

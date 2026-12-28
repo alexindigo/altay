@@ -7,8 +7,10 @@ import type {
 import { accessWords, losers } from '../client/access.ts';
 import {
   collectionNoun,
+  contentsIcon,
   contentsName,
   firstName,
+  isBook,
   plural,
 } from '../client/format.ts';
 import { address } from '../client/routes.ts';
@@ -21,7 +23,6 @@ import { Named, Row } from '../components/Row.tsx';
 import {
   AccessList,
   CollectionFields,
-  contentsIcon,
   ShareForm,
 } from '../components/Sharing.tsx';
 import {
@@ -82,17 +83,17 @@ const text = {
 const back = () => ({ to: address('calendars'), label: text.title });
 
 function CollectionRow(props: { collection: Collection }) {
-  const book = () => props.collection.contents === 'contacts';
+  const book = () => isBook(props.collection.contents);
   const owner = () => props.collection.owner.name;
   return (
     <Row
-      icon={contentsIcon[props.collection.contents]}
+      icon={contentsIcon(props.collection.contents)}
       title={
         <Named color={props.collection.color} name={props.collection.name} />
       }
       note={book()
         ? owner()
-        : `${contentsName[props.collection.contents]} / ${owner()}`}
+        : `${contentsName(props.collection.contents)} / ${owner()}`}
       value={props.collection.people > 1
         ? plural(props.collection.people, 'person', 'people')
         : book()
@@ -115,10 +116,9 @@ export function Calendars() {
   return (
     <Ready of={collections}>
       {(data) => {
-        const books = () =>
-          data().filter(({ contents }) => contents === 'contacts');
+        const books = () => data().filter(({ contents }) => isBook(contents));
         const calendars = () =>
-          data().filter(({ contents }) => contents !== 'contacts');
+          data().filter(({ contents }) => !isBook(contents));
         return (
           <>
             <Heading title={text.title} />
@@ -162,7 +162,7 @@ export function CreateCollection(props: { book: boolean }) {
   const go = useGo();
   const people = useResource((call) => call('GET /people'));
   const task = useTask();
-  const noun = () => collectionNoun(props.book ? 'contacts' : 'events');
+  const noun = () => collectionNoun([props.book ? 'contacts' : 'events']);
   return (
     <Ready of={people}>
       {(everyone) => (
@@ -209,8 +209,8 @@ export function CreateCollection(props: { book: boolean }) {
                   legend={text.what}
                   name='contents'
                   options={[
-                    { value: 'events', text: contentsName.events },
-                    { value: 'tasks', text: contentsName.tasks },
+                    { value: 'events', text: contentsName(['events']) },
+                    { value: 'tasks', text: contentsName(['tasks']) },
                   ]}
                 />
                 <small>{text.whatText}</small>
@@ -271,7 +271,7 @@ export function CollectionPage(props: { id: string }) {
                 {text.remove(noun())}
               </Link>
             </Heading>
-            <Panel title={contentsName[data().contents]}>
+            <Panel title={contentsName(data().contents)}>
               <Form
                 task={details.state()}
                 submit={text.save}

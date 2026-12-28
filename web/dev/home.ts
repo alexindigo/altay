@@ -342,7 +342,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       id: newId('collection'),
       name: need(name, 'name'),
       color,
-      contents,
+      contents: [contents],
       owner,
       shares: new Map<string, Access>(),
     };

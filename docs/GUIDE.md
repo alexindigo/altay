@@ -175,8 +175,13 @@ contacts.
 
 ## Calendars and address books
 
-A calendar has either events or tasks, because some apps cannot show both
-together. For tasks, make a calendar of its own.
+A calendar that you make in the pages has either events or tasks, because some
+apps cannot show both together. For tasks, make a calendar of its own.
+
+An app can also make a calendar for several kinds. DAVx5 proposes events, tasks
+and notes together. That works, and the pages then say "Events, tasks and
+notes". For only one kind, untick the others there: this cannot be changed
+later.
 
 Everything has one owner. Under **Calendars**, **Manage**, the admin shares it
 with others, to **view** or to **view and change**. This is for all devices of

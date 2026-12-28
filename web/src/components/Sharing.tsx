@@ -6,20 +6,18 @@ import type {
   Contents,
   PersonRef,
 } from '../../../src/admin/types.ts';
-import { accessWords, capital } from '../client/access.ts';
+import { accessWords } from '../client/access.ts';
 import { colorChoices } from '../client/colors.ts';
-import { contentsName } from '../client/format.ts';
+import {
+  capital,
+  contentsIcon,
+  contentsName,
+  listOf,
+} from '../client/format.ts';
 import type { TaskState } from '../client/task.ts';
 import { Field, Fields, Form, RadioGroup, Select } from './Form.tsx';
-import type { IconName } from './Icon.tsx';
 import { Button, Link } from './Link.tsx';
 import { Named, Row } from './Row.tsx';
-
-export const contentsIcon: Record<Contents, IconName> = {
-  events: 'calendars',
-  tasks: 'tasks',
-  contacts: 'book',
-};
 
 /** What one person or one device may use. */
 export function AccessRows(props: {
@@ -31,9 +29,9 @@ export function AccessRows(props: {
     <For each={props.rows}>
       {(row) => (
         <Row
-          icon={contentsIcon[row.contents]}
+          icon={contentsIcon(row.contents)}
           title={<Named color={row.color} name={row.name} />}
-          note={contentsName[row.contents]}
+          note={contentsName(row.contents)}
           value={capital(accessWords(row.access))}
           end={props.sharing && (
             <Link to={props.sharing(row)} label={`Sharing of ${row.name}`}>
@@ -100,7 +98,7 @@ export function AccessList(props: {
 
 export function ShareForm(props: {
   people: PersonRef[];
-  contents: Contents;
+  contents: Contents[];
   task: TaskState;
   onShare(person: string, access: 'read' | 'write'): void;
 }) {
@@ -127,8 +125,11 @@ export function ShareForm(props: {
           legend='Access'
           name='access'
           options={[
-            { value: 'read', text: `View ${props.contents}` },
-            { value: 'write', text: `View and change ${props.contents}` },
+            { value: 'read', text: `View ${listOf(props.contents)}` },
+            {
+              value: 'write',
+              text: `View and change ${listOf(props.contents)}`,
+            },
           ]}
         />
       </Fields>

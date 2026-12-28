@@ -4,15 +4,11 @@ import type {
   AccessRow,
   CollectionView,
 } from '../../../src/admin/types.ts';
-import { firstName, listOf } from './format.ts';
+import { capital, firstName, listOf } from './format.ts';
 
 export function accessWords(access: Access | null): string {
   if (access === null) return 'no access';
   return access === 'write' ? 'can change' : 'can view';
-}
-
-export function capital(words: string): string {
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 const level = (access: Access | null) =>

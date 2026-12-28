@@ -9,6 +9,7 @@ import type {
   CollectionView,
   Color,
   Contents,
+  NewContents,
 } from '#altay/admin/types.ts';
 import { shownColor } from '#altay/admin/values.ts';
 import { randomBytes, toBase32, toBase64 } from '#altay/crypto/bytes.ts';
@@ -31,16 +32,13 @@ import {
   withGrant,
 } from './household.ts';
 
-const COMPONENTS: Record<Contents, string[]> = {
-  events: ['VEVENT'],
-  tasks: ['VTODO'],
-  contacts: [],
-};
+/** In the order in which they are named. */
+const COMPONENTS = { events: 'VEVENT', tasks: 'VTODO', notes: 'VJOURNAL' };
 
 export type CollectionDraft = {
   name: string;
   color: Color;
-  contents: Contents;
+  contents: NewContents;
 };
 
 /** With its keys and a path that was never used. */
@@ -57,7 +55,7 @@ export function draftCollection(
     order: null,
     description: null,
     timezone: null,
-    components: COMPONENTS[contents],
+    components: contents === 'contacts' ? [] : [COMPONENTS[contents]],
   };
   return {
     id: newId(),
@@ -202,18 +200,22 @@ export async function describeCollection(
   if (row(db, known, id) === undefined) return null;
   const { path, type, ...roots } = storedCollection(db, id);
   const props = await propsOf(db, id, roots);
-  const contents = type === 'contacts'
-    ? 'contacts'
-    : props?.components.includes('VEVENT') || !props?.components.length
-    ? 'events'
-    : 'tasks';
   return {
     id,
     // Without properties, as when they are still at the Facade after a restore, the path is all there is.
     name: props?.displayName || path,
     color: shownColor(props?.color ?? null),
-    contents,
+    contents: type === 'contacts'
+      ? ['contacts']
+      : calendarContents(props?.components ?? []),
   };
+}
+
+/** Without components, as when the properties are not here yet, it counts as one for events. */
+export function calendarContents(components: readonly string[]): Contents[] {
+  const names = Object.keys(COMPONENTS) as (keyof typeof COMPONENTS)[];
+  const found = names.filter((name) => components.includes(COMPONENTS[name]));
+  return found.length > 0 ? found : ['events'];
 }
 
 async function propsOf(
@@ -236,11 +238,11 @@ async function propsOf(
   return (await openContent(db, { keys }, rev, 'props')).props;
 }
 
-const ORDER: Contents[] = ['events', 'tasks', 'contacts'];
+const ORDER: Contents[] = ['events', 'tasks', 'notes', 'contacts'];
 
-/** Events, tasks, contacts, and each by name. */
+/** Events, tasks, notes, contacts, and each by name. One with several kinds is where its first kind is. */
 export function compareCollections(a: CollectionRef, b: CollectionRef): number {
-  return ORDER.indexOf(a.contents) - ORDER.indexOf(b.contents) ||
+  return ORDER.indexOf(a.contents[0]) - ORDER.indexOf(b.contents[0]) ||
     a.name.localeCompare(b.name, 'en') || (a.id < b.id ? -1 : 1);
 }
 

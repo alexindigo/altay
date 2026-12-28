@@ -220,6 +220,24 @@ Deno.test('tasks', async (t) => {
       );
     });
 
+    await task('a calendar for several kinds names all of them', {
+      scenario: 'mixed',
+      hash: '#/calendars',
+    }, async (page) => {
+      await page.sees('Events and tasks / Mara Vale');
+      await page.sees('Events, tasks and notes / Jun Vale');
+      await page.click('Manage Garden');
+      await page.title('Garden');
+      await page.sees('Events and tasks');
+      await page.sees('View and change events and tasks');
+      await page.evaluate(`location.hash = '#/conflicts'`);
+      await page.click('Compare Order seeds');
+      await page.sees('Your choice replaces the whole task for everyone');
+      await page.evaluate(`location.hash = '#/history/note'`);
+      await page.title('Note history');
+      await page.sees('Note without a title');
+    });
+
     await task('make, rename and remove a calendar', {
       hash: '#/calendars/new',
     }, async (page) => {

@@ -144,21 +144,30 @@ export const deviceApp: Record<DeviceKind, string> = {
   thunderbird: 'Thunderbird',
 };
 
-export const contentsName: Record<Contents, string> = {
-  events: 'Events',
-  tasks: 'Tasks',
-  contacts: 'Address book',
-};
+export function capital(words: string): string {
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
-export const itemNoun: Record<Contents, string> = {
-  events: 'event',
-  tasks: 'task',
-  contacts: 'contact',
-};
+export function isBook(contents: Contents[]): boolean {
+  return contents.includes('contacts');
+}
+
+/** `Events`, `Events, tasks and notes`, or `Address book` */
+export function contentsName(contents: Contents[]): string {
+  return isBook(contents) ? 'Address book' : capital(listOf(contents));
+}
+
+/** Only a calendar for nothing but tasks looks like a list. */
+export function contentsIcon(
+  contents: Contents[],
+): 'book' | 'tasks' | 'calendars' {
+  if (isBook(contents)) return 'book';
+  return contents.every((one) => one === 'tasks') ? 'tasks' : 'calendars';
+}
 
 /** `calendar` or `address book` */
-export function collectionNoun(contents: Contents): string {
-  return contents === 'contacts' ? 'address book' : 'calendar';
+export function collectionNoun(contents: Contents[]): string {
+  return isBook(contents) ? 'address book' : 'calendar';
 }
 
 /** `F7KR 3HWM ...` as two lines of four groups. */

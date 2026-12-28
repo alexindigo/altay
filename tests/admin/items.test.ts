@@ -38,6 +38,7 @@ import {
   dump,
   etagOf,
   forge,
+  propsNamed,
   requireConsistent,
   send,
   shownIn,
@@ -189,6 +190,34 @@ Deno.test('two edits of one event: both are shown, and either can be kept', asyn
     );
     await requireConsistent(both.node);
   }
+});
+
+Deno.test('in a calendar for several kinds each entry says what it is', async () => {
+  await using both = await pair();
+  const session = await signIn(both.node, both.phone);
+  await session.create('calendar', 'all', {
+    ...propsNamed('All'),
+    components: ['VEVENT', 'VTODO', 'VJOURNAL'],
+  });
+  const all = await openNamed(both.node, both.phone, 'All');
+  const names = { VEVENT: 'event', VTODO: 'task', VJOURNAL: 'note' };
+  for (const [component, uid] of Object.entries(names)) {
+    for (const title of ['First', 'Second']) {
+      const { body, contentType } = event(uid, title);
+      const item = {
+        contentType,
+        body: body.replaceAll('VEVENT', component),
+      };
+      assertEquals((await all.put(`${uid}.ics`, item, {})).kind, 'ok');
+      both.node.clock.tick();
+    }
+  }
+  const refs = await historyOf(both);
+  assertEquals(refs.map(({ kind }) => kind), ['note', 'task', 'event']);
+  assertEquals(refs[1].collection.contents, ['events', 'tasks', 'notes']);
+  assertEquals((await view(both, refs[1].id)).kind, 'task');
+  await all.remove('task.ics', {});
+  assertEquals((await historyOf(both))[0].kind, 'task');
 });
 
 Deno.test('the day of deletion follows the setting at once', async () => {

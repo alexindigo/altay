@@ -6,13 +6,7 @@ import type {
   ItemView,
   Version,
 } from '../../../src/admin/types.ts';
-import {
-  contentsName,
-  duration,
-  itemNoun,
-  listOf,
-  plural,
-} from '../client/format.ts';
+import { contentsName, duration, listOf, plural } from '../client/format.ts';
 import { address } from '../client/routes.ts';
 import type { TaskState } from '../client/task.ts';
 import {
@@ -134,9 +128,10 @@ const text = {
   settledText:
     'One version is shown to everyone. The others are in the history.',
   historyTitle: {
-    events: 'Event history',
-    tasks: 'Task history',
-    contacts: 'Contact history',
+    event: 'Event history',
+    task: 'Task history',
+    note: 'Note history',
+    contact: 'Contact history',
   },
   savedVersions: 'Saved versions',
   shownNow: 'Shown now',
@@ -502,7 +497,7 @@ export function ConflictPage(props: { id: string }) {
                   )}
                 </For>
               </div>
-              <p>{text.choice(noun(data()))}</p>
+              <p>{text.choice(data().kind)}</p>
               <small>{lossWords(versions(), words(), app.formats)}</small>
               <Outcome done={null} problem={state().problem?.message ?? null} />
             </Show>
@@ -605,7 +600,7 @@ export function RefusedPage(props: { id: string }) {
                   text={done()}
                   action={
                     <Link to={address('history', props.id)}>
-                      {text.viewItem(noun(data()))}
+                      {text.viewItem(data().kind)}
                     </Link>
                   }
                 />
@@ -629,7 +624,7 @@ export function RefusedPage(props: { id: string }) {
                   <article>
                     <h3>{text.now}</h3>
                     <strong class='hour'>{text.deleted}</strong>
-                    <span>{text.noItem(noun(data()))}</span>
+                    <span>{text.noItem(data().kind)}</span>
                     <small>
                       {app.formats.stamp(
                         deletedAt(data()) ?? data().changedAt,
@@ -653,8 +648,8 @@ export function RefusedPage(props: { id: string }) {
               </div>
               <p>
                 {shown()
-                  ? text.restoreReplaces(noun(data()), words()[0].headline.name)
-                  : text.restoreBrings(noun(data()))}
+                  ? text.restoreReplaces(data().kind, words()[0].headline.name)
+                  : text.restoreBrings(data().kind)}
               </p>
               <small>{text.unlessRestored(deletion())}</small>
             </Show>
@@ -662,7 +657,7 @@ export function RefusedPage(props: { id: string }) {
               {(version) => (
                 <ConfirmDialog
                   title={text.removeTitle(removalName(version().headline))}
-                  text={text.removeText(noun(data()))}
+                  text={text.removeText(data().kind)}
                   action={text.remove}
                   danger
                   task={removal.state()}
@@ -676,7 +671,7 @@ export function RefusedPage(props: { id: string }) {
             </Show>
             <RestoreDialog
               asking={asking()}
-              noun={noun(data())}
+              noun={data().kind}
               state={state()}
               onConfirm={(version) => void confirmed(version)}
               onClose={() => {
@@ -696,8 +691,6 @@ function deletedAt(item: ItemView): number | null {
   const shown = shownVersion(item);
   return shown && !shown.content ? shown.recordedAt : null;
 }
-
-const noun = (item: ItemView) => itemNoun[item.collection.contents];
 
 function RestoreDialog(props: {
   asking: VersionWords | null;
@@ -808,7 +801,7 @@ export function History(props: { id: string }) {
         return (
           <>
             <Heading
-              title={text.historyTitle[data().collection.contents]}
+              title={text.historyTitle[data().kind]}
               back={back()}
             />
             <ItemHead item={data()} date={itemDate(data(), app)} />
@@ -819,7 +812,7 @@ export function History(props: { id: string }) {
               {(at) => (
                 <p>
                   {text.wasDeleted(
-                    noun(data()),
+                    data().kind,
                     app.formats.past(at(), app.now()),
                   )}
                 </p>
@@ -844,7 +837,7 @@ export function History(props: { id: string }) {
             <Notice
               title={text.newCopy}
               text={text.newCopyText(
-                noun(data()),
+                data().kind,
                 deletedAt(data()) !== null,
                 data().versions.some((version) =>
                   'deletedAt' in version && version.deletedAt !== null
@@ -856,7 +849,7 @@ export function History(props: { id: string }) {
             </Disclosure>
             <RestoreDialog
               asking={asking()}
-              noun={noun(data())}
+              noun={data().kind}
               state={state()}
               onConfirm={(version) => void confirmed(version)}
               onClose={() => {
@@ -900,7 +893,7 @@ export function Unreadable(props: { id: string }) {
               icon='calendars'
               title={data().collection?.name ?? text.unknown}
               note={data().collection
-                ? contentsName[data().collection!.contents]
+                ? contentsName(data().collection!.contents)
                 : undefined}
               value={app.formats.stamp(data().receivedAt, app.now())}
             />

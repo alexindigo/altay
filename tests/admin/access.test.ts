@@ -11,6 +11,7 @@ import type { ErrorCode, FieldName } from '#altay/admin/types.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import {
   accessOf,
+  calendarContents,
   changeCollection,
   createCollection,
   describeCollection,
@@ -41,7 +42,13 @@ import {
   viewPerson,
 } from '#altay/store/admin/people.ts';
 import { rows } from '#altay/store/database.ts';
-import { dump, etagOf, event, requireConsistent } from '../store/setup.ts';
+import {
+  dump,
+  etagOf,
+  event,
+  propsNamed,
+  requireConsistent,
+} from '../store/setup.ts';
 import {
   collectionNamed,
   family,
@@ -86,14 +93,14 @@ Deno.test('a new person has a calendar and an address book, and no access to oth
     {
       name: "Jun's calendar",
       color: '#226cd3',
-      contents: 'events',
+      contents: ['events'],
       access: 'write',
       owned: true,
     },
     {
       name: "Jun's contacts",
       color: '#b96b16',
-      contents: 'contacts',
+      contents: ['contacts'],
       access: 'write',
       owned: true,
     },
@@ -229,7 +236,7 @@ Deno.test('a calendar gets another name and color, and nothing else changes', as
   );
 });
 
-Deno.test('events, tasks and contacts are never mixed', async () => {
+Deno.test('what is made in the pages has one kind of contents', async () => {
   const { node, mara } = await family();
   await using _ = node;
   const make = (contents: 'events' | 'tasks' | 'contacts') =>
@@ -248,9 +255,9 @@ Deno.test('events, tasks and contacts are never mixed', async () => {
     Promise.all(ids.map((id) => describeCollection(db, id)))
   );
   assertEquals(refs.map((ref) => ref?.contents), [
-    'tasks',
-    'contacts',
-    'events',
+    ['tasks'],
+    ['contacts'],
+    ['events'],
   ]);
   const phone = await gadget(node, mara, 'mara');
   const tasks = await openNamed(node, phone, 'tasks');
@@ -277,6 +284,31 @@ Deno.test('events, tasks and contacts are never mixed', async () => {
     'invalid',
     'owner',
   );
+});
+
+Deno.test('a calendar that an app made for several kinds says all of them', async () => {
+  const { node, mara } = await family();
+  await using _ = node;
+  const session = await signIn(node, await gadget(node, mara, 'mara'));
+  const make = async (name: string, components: string[]) => {
+    const props = { ...propsNamed(name), components };
+    const result = await session.create('calendar', name, props);
+    assertEquals(result.kind, 'ok');
+  };
+  await make('all', ['VEVENT', 'VTODO', 'VJOURNAL']);
+  await make('two', ['VTODO', 'VEVENT']);
+  await make('notes', ['VJOURNAL']);
+  const list = await node.store.read(listCollections);
+  const own = list.filter(({ owner }) => owner.id === mara);
+  assertEquals(own.map(({ name, contents }) => [name, contents]), [
+    ['all', ['events', 'tasks', 'notes']],
+    ['Family', ['events']],
+    ['two', ['events', 'tasks']],
+    ['notes', ['notes']],
+    ["Mara's contacts", ['contacts']],
+  ]);
+  // As after a restore, while its properties are still at the Facade.
+  assertEquals(calendarContents([]), ['events']);
 });
 
 Deno.test('a removed calendar is gone for everyone, and Home can still name it', async () => {

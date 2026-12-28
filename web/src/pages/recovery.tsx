@@ -323,7 +323,7 @@ function ReviewedDevice(props: { device: DeviceView }) {
 
 function lostName({ name, contents }: LostCollection): string {
   return [
-    contents ? contentsName[contents] : 'Calendar or address book',
+    contents ? contentsName(contents) : 'Calendar or address book',
     name ?? text.nameless,
   ].join(' / ');
 }
@@ -376,7 +376,7 @@ function Paused(props: {
               count() === 1
                 ? `this ${
                   collectionNoun(
-                    props.paused.unrecoverable[0].contents ?? 'events',
+                    props.paused.unrecoverable[0].contents ?? ['events'],
                   )
                 }`
                 : 'them',

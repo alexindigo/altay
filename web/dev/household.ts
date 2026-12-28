@@ -8,6 +8,7 @@ import type {
   DeviceKind,
   Installation,
   ItemContent,
+  ItemKind,
   ItemRef,
   Link,
   LostCollection,
@@ -47,12 +48,14 @@ export type StoredCollection = {
   id: string;
   name: string;
   color: Collection['color'];
-  contents: Contents;
+  contents: Contents[];
   owner: string;
   shares: Map<string, Access>;
 };
 export type StoredItem = {
   id: string;
+  /** An event, unless it says something else. */
+  kind?: ItemKind;
   collection: string;
   removed?: boolean;
   versions: Version[];
@@ -116,7 +119,7 @@ const collection = (
   id: string,
   name: string,
   color: string,
-  contents: Contents,
+  contents: Contents[],
   owner: string,
   shares: Record<string, Access> = {},
 ): StoredCollection => ({
@@ -135,20 +138,20 @@ const GOLD = '#b96b16';
 
 function collections(): StoredCollection[] {
   return [
-    collection('weekends', 'Family weekends', BLUE, 'events', 'mara', {
+    collection('weekends', 'Family weekends', BLUE, ['events'], 'mara', {
       theo: 'write',
       jun: 'read',
     }),
-    collection('errands', 'Winter errands', BERRY, 'tasks', 'mara'),
-    collection('jun-events', "Jun's calendar", PINE, 'events', 'jun'),
-    collection('theo-events', "Theo's calendar", BLUE, 'events', 'theo'),
-    collection('nina-events', "Nina's calendar", BERRY, 'events', 'nina'),
-    collection('contacts', 'Family contacts', GOLD, 'contacts', 'mara', {
+    collection('errands', 'Winter errands', BERRY, ['tasks'], 'mara'),
+    collection('jun-events', "Jun's calendar", PINE, ['events'], 'jun'),
+    collection('theo-events', "Theo's calendar", BLUE, ['events'], 'theo'),
+    collection('nina-events', "Nina's calendar", BERRY, ['events'], 'nina'),
+    collection('contacts', 'Family contacts', GOLD, ['contacts'], 'mara', {
       theo: 'write',
     }),
-    collection('theo-contacts', "Theo's contacts", GOLD, 'contacts', 'theo'),
-    collection('jun-contacts', "Jun's contacts", GOLD, 'contacts', 'jun'),
-    collection('nina-contacts', "Nina's contacts", GOLD, 'contacts', 'nina'),
+    collection('theo-contacts', "Theo's contacts", GOLD, ['contacts'], 'theo'),
+    collection('jun-contacts', "Jun's contacts", GOLD, ['contacts'], 'jun'),
+    collection('nina-contacts', "Nina's contacts", GOLD, ['contacts'], 'nina'),
   ];
 }
 
@@ -387,6 +390,54 @@ const healthy = (): Linked => ({
   minutes: minutes(() => 'up'),
 });
 
+/** Calendars that DAVx5 made, and what was changed in them. */
+const mixed = (): Partial<Household> => {
+  const [shown, other] = concert(true).versions;
+  const task = (title: string | null, day: number): ItemContent => ({
+    title,
+    start: null,
+    end: { date: `2026-12-${day}`, time: null, zone: null },
+    place: null,
+    details: [],
+  });
+  return {
+    collections: [
+      ...collections(),
+      collection('garden', 'Garden', PINE, ['events', 'tasks'], 'mara', {
+        jun: 'read',
+      }),
+      collection(
+        'journal',
+        "Jun's journal",
+        BERRY,
+        ['events', 'tasks', 'notes'],
+        'jun',
+      ),
+    ],
+    items: [
+      {
+        id: 'seeds',
+        kind: 'task',
+        collection: 'garden',
+        otherDifferences: false,
+        versions: [
+          { ...shown, content: task('Order seeds', 30) },
+          { ...other, content: task('Order seeds', 28) } as Version,
+        ],
+      },
+      {
+        id: 'note',
+        kind: 'note',
+        collection: 'journal',
+        otherDifferences: false,
+        versions: [
+          { ...shown, content: { ...task(null, 28), end: null } },
+        ],
+      },
+    ],
+  };
+};
+
 const oldTablet = (): Removal => ({
   device: 'theo-tablet',
   name: "Theo's old iPad",
@@ -442,7 +493,7 @@ const unreadable = (): UnreadableEdit => ({
     id: 'weekends',
     name: 'Family weekends',
     color: BLUE,
-    contents: 'events',
+    contents: ['events'],
   },
   receivedAt: today(10, 33),
 });
@@ -509,7 +560,7 @@ const restored = (): Partial<Household> => ({
           id: 'weekends',
           name: 'Family weekends',
           color: BLUE,
-          contents: 'events',
+          contents: ['events'],
         },
         backup: 'write',
         away: 'read',
@@ -526,7 +577,7 @@ const restored = (): Partial<Household> => ({
           id: 'contacts',
           name: 'Family contacts',
           color: GOLD,
-          contents: 'contacts',
+          contents: ['contacts'],
         },
         backup: 'read',
         away: null,
@@ -566,8 +617,8 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     people: [{ ...people[0] }],
     devices: [],
     collections: [
-      collection('weekends', 'Family weekends', BLUE, 'events', 'mara'),
-      collection('contacts', "Mara's contacts", GOLD, 'contacts', 'mara'),
+      collection('weekends', 'Family weekends', BLUE, ['events'], 'mara'),
+      collection('contacts', "Mara's contacts", GOLD, ['contacts'], 'mara'),
     ],
     items: [],
   }),
@@ -715,6 +766,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     items: [...oddItems(), concert(true)],
     unreadable: [{ ...unreadable(), collection: null }],
   }),
+  mixed,
   'shared-by-member': () => ({
     collections: collections().map((one) =>
       one.id === 'theo-events'
@@ -742,13 +794,14 @@ export function itemRef(item: StoredItem, of: Household): ItemRef {
   const content = item.versions.find(({ content }) => content)?.content;
   return {
     id: item.id,
+    kind: item.kind ?? 'event',
     title: content?.title ?? null,
     date: content?.start?.date ?? content?.end?.date ?? null,
     collection: {
       id: item.collection,
       name: at?.name ?? 'Removed calendar',
       color: at?.color ?? null,
-      contents: at?.contents ?? 'events',
+      contents: at?.contents ?? ['events'],
       removed: !at,
     },
     changedAt: item.versions[0].recordedAt,

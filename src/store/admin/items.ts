@@ -5,15 +5,18 @@ import { firstDeletion } from '#altay/admin/deletion.ts';
 import {
   contentOf,
   hasOtherDifferences,
+  kindOf,
   timeOf,
 } from '#altay/admin/item-content.ts';
 import { Refusal } from '#altay/admin/refusal.ts';
 import type {
   ConflictItem,
   Conflicts,
+  Contents,
   Deletion,
   HistoryPage,
   ItemCollection,
+  ItemKind,
   ItemRef,
   ItemView,
   RefusedEdit as RefusedView,
@@ -62,6 +65,14 @@ import {
 } from './item-group.ts';
 
 const PAGE = 25;
+
+/** For an item of which nothing can be read. */
+const KIND_IN: Record<Contents, ItemKind> = {
+  events: 'event',
+  tasks: 'task',
+  notes: 'note',
+  contacts: 'contact',
+};
 
 type ItemPlain = Extract<Plain, { kind: 'item' }>;
 
@@ -119,11 +130,14 @@ export class ItemReader {
 
   async ref(group: Group): Promise<ItemRef> {
     const body = await this.#lastBody(group);
+    const collection = await this.#collection(group.collection, group.removed);
     return {
       id: formatItem(group),
+      kind: (body === null ? null : kindOf(body)) ??
+        KIND_IN[collection.contents[0]],
       title: body === null ? null : contentOf(body).title,
       date: body === null ? null : timeOf(body)?.date ?? null,
-      collection: await this.#collection(group.collection, group.removed),
+      collection,
       changedAt: changedAt(group),
     };
   }

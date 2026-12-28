@@ -2,6 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import {
   contentOf,
   hasOtherDifferences,
+  kindOf,
   timeOf,
 } from '#altay/admin/item-content.ts';
 import { ruleText } from '#altay/admin/repeat-text.ts';
@@ -61,6 +62,19 @@ Deno.test('an event with everything', () => {
     ],
   });
   assertEquals(timeOf(body)?.date, '2026-12-27');
+});
+
+Deno.test('what an entry is', () => {
+  const kindIn = (name: string) =>
+    kindOf(calendar(`BEGIN:${name}`, 'UID:u', `END:${name}`));
+  assertEquals(['VEVENT', 'VTODO', 'VJOURNAL', 'VFREEBUSY'].map(kindIn), [
+    'event',
+    'task',
+    'note',
+    null,
+  ]);
+  assertEquals(kindOf(card('FN:Ada')), 'contact');
+  assertEquals(kindOf('nothing that can be read'), null);
 });
 
 Deno.test('whole days end on their last day', () => {
