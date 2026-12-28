@@ -28,7 +28,12 @@ function hrefOfItem(target: ItemTarget): string {
 
 /** The conditions of the request, from `If-Match`, `If-None-Match` and `If`. */
 export function writeCondition(dav: Dav): Condition {
-  return bothConditions(dav.condition, conditionOf(dav.request.headers));
+  const { target, session, reads } = dav;
+  const sent = conditionOf(dav.request.headers);
+  if (target.kind === 'item' && Array.isArray(sent.match)) {
+    sent.match = reads.sinceMove(session.device, target, sent.match);
+  }
+  return bothConditions(dav.condition, sent);
 }
 
 /** A collection exists, but has no ETag. */
