@@ -58,6 +58,9 @@ function shapes(name: IconName): string {
 /** Arrows stand at the end of a line or a field. Empty room beside the drawing would add to the distance there. */
 const drawnFromTo: Partial<Record<IconName, [number, number]>> = {
   more: [6, 18],
+  go: [9, 15],
+  next: [5, 19],
+  back: [5, 19],
 };
 
 /** The whole square of the set, or for an arrow only its drawing, with half the width of the line on both sides. */

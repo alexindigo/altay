@@ -78,3 +78,27 @@ export const fieldProblems = `(() => {
   for (const el of closed) el.open = false;
   return problems;
 })()`;
+
+/** Buttons, marked tabs and initials: the same distance left and right, and never next to nothing. */
+export const edgeProblems = `(() => {
+  const problems = [];
+  for (const el of document.querySelectorAll('button:not(.plain), .primary, .secondary, .danger, .tab, .station, .avatar')) {
+    if (!el.checkVisibility()) continue;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const parts = [...range.getClientRects(), ...[...el.querySelectorAll('svg')].map((svg) => svg.getBoundingClientRect())].filter(({ width }) => width);
+    const box = el.getBoundingClientRect();
+    const left = Math.min(...parts.map((part) => part.left)) - box.left, right = box.right - Math.max(...parts.map((part) => part.right));
+    if (Math.abs(left - right) > 1 || Math.min(left, right) < 5) problems.push(el.className + ' "' + el.textContent.trim() + '": left ' + left.toFixed(1) + ', right ' + right.toFixed(1));
+  }
+  // An arrow without empty room beside it, so that it ends where the line or the field wants it to end.
+  for (const svg of document.querySelectorAll('.account summary > .icon, .back > .icon, a:not([class]) > .icon, .frame > .icon')) {
+    if (!svg.checkVisibility()) continue;
+    const box = svg.getBoundingClientRect();
+    const drawn = [...svg.querySelectorAll('path:not([stroke=none])')].map((path) => path.getBoundingClientRect());
+    const line = parseFloat(getComputedStyle(svg).strokeWidth) * svg.getScreenCTM().a / 2;
+    const left = Math.min(...drawn.map((part) => part.left)) - line - box.left, right = box.right - Math.max(...drawn.map((part) => part.right)) - line;
+    if (Math.max(Math.abs(left), Math.abs(right)) > 0.5) problems.push('Room beside an arrow: left ' + left.toFixed(1) + ', right ' + right.toFixed(1));
+  }
+  return problems;
+})()`;

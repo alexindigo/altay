@@ -5,6 +5,7 @@ import { SETUP_CODE } from '../../../web/dev/home.ts';
 import { type Screen, screens } from '../../../web/dev/screens.ts';
 import type { Page } from './chromium.ts';
 import {
+  edgeProblems,
   fieldProblems,
   layoutProblems,
   middleProblems,
@@ -94,6 +95,7 @@ Deno.test('screens', async (t) => {
               assertEquals(await page.evaluate(layoutProblems), []);
               assertEquals(await page.evaluate(middleProblems), []);
               assertEquals(await page.evaluate(fieldProblems), []);
+              assertEquals(await page.evaluate(edgeProblems), []);
               if (phone) assertEquals(await page.evaluate(smallFields), []);
               // The colors are the same in both sizes.
               if (!phone || !dark) {

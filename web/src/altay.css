@@ -845,11 +845,11 @@ code {
   .bar nav {
     order: 3;
     width: 100%;
-    justify-content: space-between;
     gap: 0;
   }
   .tab {
-    padding: 6px 1vw;
+    flex: auto;
+    padding: 6px 0;
     min-height: 42px;
     font-size: clamp(.72rem,3.3vw,.96rem);
   }
@@ -860,6 +860,7 @@ code {
   }
   .account .avatar {
     width: 32px;
+    font-size: .72rem;
   }
   main.wrap {
     gap: 16px;
