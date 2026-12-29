@@ -727,6 +727,14 @@ export const scenarios: Record<string, () => Partial<Household>> = {
       },
     };
   },
+  'certificate-unreachable': () => ({
+    certificate: {
+      state: 'failed',
+      source: 'server',
+      reason: 'transport',
+      validUntil: null,
+    },
+  }),
   restarted: () => ({
     link: {
       ...healthy(),

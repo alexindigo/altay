@@ -771,6 +771,14 @@ Deno.test('tasks', async (t) => {
       await page.sees('vps.example.com, port 8443');
     });
 
+    await task('read why there is no certificate', {
+      scenario: 'certificate-unreachable',
+      hash: '#/server',
+    }, async (page) => {
+      await page.sees('could not reach the certificate service');
+      assertEquals(await page.has('transport'), false);
+    });
+
     await task('see that a removed server still knows keys', {
       scenario: 'keys-left',
     }, async (page) => {

@@ -181,6 +181,12 @@ export const screens: Screen[] = [
     'local',
     { steps: 'unreachable' },
   ),
+  extra(
+    'x-certificate-unreachable',
+    'Certificate service not reached',
+    '#/server',
+    'certificate-unreachable',
+  ),
   extra('x-restarted', 'Home was restarted, link down', '#/', 'restarted'),
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
   extra('x-false-marks', 'False information', '#/server', 'false-marks'),
