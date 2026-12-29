@@ -165,7 +165,8 @@ Tasks need an app of their own, such as OpenTasks.
 - After a time without a connection, Thunderbird can ask about your own change:
   "This item has recently been changed on the server". It then had sent the
   change twice, and the first one is saved. **Discard my changes and reload**
-  shows it.
+  shows it. If somebody else really has changed the event meanwhile, the
+  question is the same, and the change that you discard is under **Conflicts**.
 - A calendar that was removed at Home stays in the list with its events, also
   after Thunderbird was started again. Remove it there by hand.
 - **If you may no longer change a calendar, your next change there is gone**,
@@ -542,8 +543,8 @@ Linux ran in a virtual machine, with an invented family.
 | 5 | Thunderbird                     | Version 153.9 on Debian 13: setting up, events, tasks and contacts, sharing, conflicts, interruptions, a restart of Altay                                                                                                                                                                                                                              |
 | 6 | GNOME                           | The same, with Calendar 48.1 and Evolution 3.56 on Debian 13. The Contacts app was not opened; the part of GNOME that syncs for it was tried                                                                                                                                                                                                           |
 | 7 | KDE                             | The same, with KDE PIM 26.12 on Arch Linux. The account was set up in the windows of KDE, and events were then changed by a small program, not in Merkuro or KOrganizer. It goes on after a restart of Altay, also after two in a row, and an event can be changed or deleted right after it was moved. The KDE of Debian 13 was not tried             |
-| 8 | Home and public server together | As two programs on one machine, with interruptions, a restore and a new pairing. Not yet on a rented server and over the internet                                                                                                                                                                                                                      |
-| 9 | The certificate                 | Getting and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                                                                      |
+| 8 | Home and public server together | As two services, set up word by word from the install guide, on a network of its own with a firewall, two different DNS answers, long and short interruptions, lost packets, sudden power off, and a public server that was lost for good. Also with the container images. Not yet on a rented server and over the internet                            |
+| 9 | The certificate                 | Getting it over port 80, renewing it while apps were at work, and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                |
 
 If you try one of these, a report in the
 [issues](https://github.com/alexindigo/altay/issues) helps, also when it works.
