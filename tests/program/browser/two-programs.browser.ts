@@ -18,6 +18,13 @@ import {
   startAuthority,
   until,
 } from '../household.ts';
+import {
+  FACADE_AT,
+  FACADE_LINK_AT,
+  HOME_AT,
+  NAME,
+  NEW_FACADE_AT,
+} from '../network.ts';
 import type { Login } from '../people.ts';
 import { type Node, Phone } from '../phones.ts';
 import { altay, altayPassword, Program } from '../processes.ts';
@@ -34,9 +41,15 @@ function at(uid: string, title: string, hour: number): string {
 
 class World implements AsyncDisposable {
   readonly folder = new HomeFolder();
-  readonly cable = new Cable();
+  readonly cable = new Cable(FACADE_AT);
   readonly logs: string[] = [];
-  readonly #facadeSettings = facadeEnvironment(`${this.folder.dir}/facade`, 0);
+  readonly facadeLog: string[] = [];
+  /** Its port for Home is the one of the cable, so that the code from its log is right as it is. */
+  readonly #facadeSettings = facadeEnvironment(
+    `${this.folder.dir}/facade`,
+    this.cable.port,
+    { linkAt: FACADE_LINK_AT },
+  );
   readonly #root = `${this.folder.dir}/root.pem`;
   #ca: Awaited<ReturnType<typeof startAuthority>> | null = null;
   #home: Program | null = null;
@@ -73,12 +86,16 @@ class World implements AsyncDisposable {
 
   async startFacade(): Promise<void> {
     this.#facade = await this.#serve(this.#facadeSettings);
-    this.cable.target = this.#facade.ports.link;
+    this.cable.target = {
+      hostname: FACADE_LINK_AT,
+      port: this.#facade.ports.link,
+    };
   }
 
   async stopFacade(): Promise<void> {
     await this.#facade!.stop();
     this.logs.push(...this.#facade!.log);
+    this.facadeLog.push(...this.#facade!.log);
   }
 
   /** The commands of `altay` for the operator of each. */
@@ -95,15 +112,15 @@ class World implements AsyncDisposable {
   }
 
   get code(): string {
-    return pairingCodeIn(this.#facade!.log, this.cable.port);
+    return pairingCodeIn(this.#facade!.log);
   }
 
   get near(): Node {
-    return appsAt(this.home.ports.https, this.#ca!.roots);
+    return appsAt(HOME_AT, this.home.ports.https, this.#ca!.roots);
   }
 
   get away(): Node {
-    return appsAt(this.#facade!.ports.https, this.#ca!.roots);
+    return appsAt(FACADE_AT, this.#facade!.ports.https, this.#ca!.roots);
   }
 
   /** Until an app that has nothing yet gets exactly these events, on both nodes. */
@@ -337,7 +354,12 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
         await world.stopFacade();
         await world.atFacade('unpair', '--yes');
         await world.startFacade();
-        await pair(api, world.code);
+        await open('#/server/pair');
+        await page.fill('Pairing code', world.code);
+        await page.sees(`This code is from ${NAME}.`);
+        await page.fill('Address of the public server', FACADE_AT);
+        await page.click('Pair server');
+        await page.title('Public server');
         const all = {
           'a.ics': 'Early lunch',
           'b.ics': 'Dentist at four',
@@ -354,6 +376,37 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
       },
     );
 
+    await step('the public server gets a new address', async () => {
+      world.cable.move(NEW_FACADE_AT);
+      await until(async () => {
+        const { link } = await api.call('GET /server');
+        return link.state === 'down' && link.unanswered;
+      }, 'nobody at the old address');
+      await open('#/people');
+      await page.title('People');
+      await open('#/server');
+      await page.sees('The public server does not answer');
+      await page.click('Change address');
+      await page.title('Address of the public server');
+      await page.fill('Address', NAME);
+      await page.click('Save address');
+      await page.sees('This is the public name.');
+      await page.fill('Address', NEW_FACADE_AT);
+      await page.click('Save address');
+      await page.title('Public server');
+      await page.sees(`${NEW_FACADE_AT}, port ${world.cable.port}`);
+      assertEquals(await page.has('The public server does not answer'), false);
+      await one.refresh(world.near);
+      await one.save(world.near, 'e.ics', at('e', 'After the move', 18));
+      await world.everywhere(one.login, one.calendar, {
+        'a.ics': 'Early lunch',
+        'b.ics': 'Dentist at four',
+        'c.ics': 'After the backup',
+        'd.ics': 'From the new one',
+        'e.ics': 'After the move',
+      });
+    });
+
     assertEquals([page!.errors, page!.outside], [[], []]);
   } finally {
     await chromium.close();
@@ -362,6 +415,9 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
   await world.stopHome();
   await world.stopFacade();
   const text = world.logs.join('\n');
+  for (const line of [' paired', ' link-up']) {
+    assert(world.facadeLog.some((one) => one.endsWith(line)), line);
+  }
   for (const word of [...secrets, 'anna', 'Family', 'unch', 'entist', '.ics']) {
     assert(!text.includes(word), `the log has "${word}"`);
   }

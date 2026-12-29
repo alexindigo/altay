@@ -22,6 +22,7 @@ import {
   type Version,
 } from '../../src/admin/types.ts';
 import { firstDeletion } from '../../src/admin/deletion.ts';
+import { cleanAddress, isPublicName } from '../../src/net/link-address.ts';
 import type { Access } from '../../src/contract/revision.ts';
 import {
   type Household,
@@ -231,6 +232,26 @@ export function createHome(home: Household, now: () => number = () => NOW) {
   function server() {
     const { publicName, link, certificate } = home;
     return { now: NOW, publicName, link, certificate };
+  }
+
+  function usableAddress(typed: string): string {
+    const address = cleanAddress(typed);
+    const refuse = (error: ErrorCode, message: string) => {
+      throw new Refused(error, message, { field: 'address' });
+    };
+    if (address === null) {
+      return refuse(
+        'bad_address',
+        'Enter an IP address or a name, without https:// and without a port.',
+      );
+    }
+    if (isPublicName(address, home.publicName ?? '')) {
+      return refuse(
+        'public_name',
+        'This is the public name. In your home network it leads to Home. Enter the address of the public server.',
+      );
+    }
+    return address;
   }
 
   function deviceList() {
@@ -636,8 +657,12 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       return null;
     },
     'GET /server': server,
-    'POST /server': ({ code }) => {
+    'POST /server': ({ code, address }) => {
       const refusals: Record<string, [ErrorCode, string]> = {
+        'another-server': [
+          'wrong_server',
+          'Another server answers at this address.',
+        ],
         expired: ['pairing_expired', 'This code no longer works.'],
         taken: ['server_taken', 'This server is already paired.'],
         unreachable: [
@@ -655,6 +680,9 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       }
       home.link = {
         state: 'up',
+        address: usableAddress(address),
+        port: 8443,
+        unanswered: false,
         since: NOW,
         retrying: false,
         lastSync: null,
@@ -667,6 +695,19 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         ),
       };
       home.certificate = { state: 'waiting' };
+      return server();
+    },
+    'PUT /server/address': ({ address }) => {
+      if (home.link.state === 'none') {
+        throw new Refused('not_paired', 'There is no public server.');
+      }
+      home.link = {
+        ...home.link,
+        address: usableAddress(address),
+        unanswered: false,
+        state: 'up',
+        problem: null,
+      };
       return server();
     },
     'DELETE /server': () => {

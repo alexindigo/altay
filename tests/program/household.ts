@@ -3,10 +3,6 @@
 import { Buffer } from 'node:buffer';
 import { request as httpsRequest } from 'node:https';
 import { connect } from 'node:tls';
-import {
-  decodePairingCode,
-  encodePairingCode,
-} from '#altay/net/pairing-code.ts';
 import type { CertificateState } from '#altay/net/public-certificate.ts';
 import { databaseIn } from '#altay/program/data-folder.ts';
 import { startFacade } from '#altay/program/facade.ts';
@@ -19,19 +15,20 @@ import type { Person, Server } from '#altay/admin/types.ts';
 import { Browser, type Web } from '../admin/web.ts';
 import { getOverHttp } from '../net/acme/certificate-fixture.ts';
 import { type FakeCa, startFakeCa } from '../net/acme/fake-ca.ts';
+import { FACADE_AT, HOME_AT } from './network.ts';
 import type { Login } from './people.ts';
 import type { Node } from './phones.ts';
 import { defaults, type Home, HomeFolder, loginOf, NAME } from './setup.ts';
 
 export const PASSWORD = 'a long web password';
 
-/** Apps use the one name. The DNS of the test sends it to this machine, and the port says to which node. */
-export function appsAt(port: number, roots: string[]): Node {
+/** Apps use the one name. `at` is where the DNS of their network sends it: to Home, or to the public server. */
+export function appsAt(at: string, port: number, roots: string[]): Node {
   return {
     send: (method, path, { headers, body, person = null } = {}) =>
       new Promise((resolve, reject) => {
         const request = httpsRequest({
-          host: '127.0.0.1',
+          host: at,
           port,
           servername: NAME,
           ca: roots,
@@ -75,50 +72,53 @@ export async function until<T>(
   throw new Error(`waited in vain: ${what}`);
 }
 
-/** It checks the name at the port of this machine where the Facade answers for port 80. */
-export function startAuthority(plainPort: () => number): Promise<FakeCa> {
+/** It checks the name in the public DNS, where it leads to the Facade, at the port that stands for port 80. */
+export function startAuthority(
+  plainPort: () => number,
+  at = () => FACADE_AT,
+): Promise<FakeCa> {
   return startFakeCa({
     now: Date.now,
     probe: async (name, path) => {
-      const answer = await getOverHttp(plainPort(), name, path);
+      const answer = await getOverHttp(plainPort(), name, path, at());
       if (answer.status !== 200) throw new Error('unauthorized');
       return answer.text;
     },
   });
 }
 
+/** `linkAt`: where it listens for Home, if not at its one address. */
 export function facadeEnvironment(
   data: string,
   linkPort: number,
+  { at = FACADE_AT, linkAt = at }: { at?: string; linkAt?: string } = {},
 ): Record<string, string> {
   return {
     ALTAY_ROLE: 'facade',
     ALTAY_DATA: data,
     ALTAY_NAME: NAME,
-    ALTAY_HTTPS_BIND: '127.0.0.1',
+    ALTAY_HTTPS_BIND: at,
     ALTAY_HTTPS_PORT: '0',
-    ALTAY_HTTP_BIND: '127.0.0.1',
+    ALTAY_HTTP_BIND: at,
     ALTAY_HTTP_PORT: '0',
-    ALTAY_LINK_BIND: '127.0.0.1',
+    ALTAY_LINK_BIND: linkAt,
     ALTAY_LINK_PORT: String(linkPort),
     ALTAY_LOG_LEVEL: 'debug',
   };
 }
 
-/** The latest code in the log of a Facade, with an address that this machine knows. */
-export function pairingCodeIn(log: string[], port?: number): string {
+/** The latest code in the log of a Facade, exactly as the admin copies it. */
+export function pairingCodeIn(log: string[]): string {
   const line = log.findLast((one) => one.includes(' pairing '))!;
-  const code = decodePairingCode(/ code=(\S+)$/.exec(line)![1])!;
-  const url = new URL(code.url);
-  url.hostname = '127.0.0.1';
-  if (port !== undefined) url.port = String(port);
-  return encodePairingCode({ ...code, url: url.origin });
+  return / code=(\S+)$/.exec(line)![1];
 }
 
 export class Household implements AsyncDisposable {
   readonly home = new HomeFolder();
   readonly facadeData = `${this.home.dir}/facade`;
   readonly facadeLog: string[] = [];
+  /** Its address. A test can move it before the next start. */
+  facadeAt = FACADE_AT;
   #facade: Running | null = null;
   #plainPort = 0;
   /** The next start listens there again, because Home remembers the address. */
@@ -135,7 +135,9 @@ export class Household implements AsyncDisposable {
     const settings = readSettings({
       defaults,
       file: null,
-      environment: facadeEnvironment(this.facadeData, this.#linkPort),
+      environment: facadeEnvironment(this.facadeData, this.#linkPort, {
+        at: this.facadeAt,
+      }),
     });
     const log = createLog('debug', (line) => this.facadeLog.push(line));
     this.#facade = await startFacade(settings, log, this.home.authority);
@@ -144,7 +146,10 @@ export class Household implements AsyncDisposable {
   }
 
   async #startAuthority(): Promise<FakeCa> {
-    const ca = await startAuthority(() => this.#plainPort);
+    const ca = await startAuthority(
+      () => this.#plainPort,
+      () => this.facadeAt,
+    );
     const { directory, roots } = ca;
     const directories = { production: directory, staging: directory };
     this.home.authority = { directories, roots };
@@ -176,12 +181,12 @@ export class Household implements AsyncDisposable {
 
   /** What a phone away from home talks to. */
   get away(): Node {
-    return appsAt(this.facadePorts.https, this.#ca!.roots);
+    return appsAt(this.facadeAt, this.facadePorts.https, this.#ca!.roots);
   }
 
   /** What a phone at home talks to. */
   near(home: Home): Node {
-    return appsAt(home.ports.https, this.#ca!.roots);
+    return appsAt(HOME_AT, home.ports.https, this.#ca!.roots);
   }
 
   pairingCode(): string {
@@ -197,7 +202,7 @@ export class Household implements AsyncDisposable {
 
 /** The pages of Home in the browser of the admin. */
 export function browserAt(home: Pick<Home, 'ports'>): Browser {
-  const origin = `http://127.0.0.1:${home.ports.http}`;
+  const origin = `http://${HOME_AT}:${home.ports.http}`;
   return new Browser({ origin } as Web);
 }
 
@@ -218,10 +223,10 @@ export async function setUp(
 }
 
 /** The certificate that a server shows, in the form in which it is revoked. */
-export function shownBy(port: number): Promise<string> {
+export function shownBy(port: number, host = HOME_AT): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = connect({
-      host: '127.0.0.1',
+      host,
       port,
       servername: NAME,
       rejectUnauthorized: false,
@@ -239,8 +244,9 @@ export function shownBy(port: number): Promise<string> {
 export async function pair(
   browser: Browser,
   code: string,
+  address = FACADE_AT,
 ): Promise<Server> {
-  await browser.call('POST /server', { body: { code } });
+  await browser.call('POST /server', { body: { code, address } });
   return await until(async () => {
     const server = await browser.call('GET /server');
     const { link, certificate } = server;

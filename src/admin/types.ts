@@ -41,9 +41,13 @@
 // | 37 | GET    /unreadable/:edit           | Admin   |                  | UnreadableEdit| not_found                                   |
 // | 38 | POST   /unreadable/:edit/checked   | Admin   |                  | null          | not_found                                   |
 // | 39 | GET    /server                     | Admin   |                  | Server        |                                             |
-// | 40 | POST   /server                     | Admin   | PairingCode      | Server        | bad_pairing_code, pairing_expired,          |
+// | 40 | POST   /server                     | Admin   | PairServer       | Server        | bad_pairing_code, pairing_expired,          |
 // |    |                                    |         |                  |               | server_taken, already_paired,               |
-// |    |                                    |         |                  |               | server_unreachable, server_version          |
+// |    |                                    |         |                  |               | server_unreachable, server_version,         |
+// |    |                                    |         |                  |               | wrong_server, bad_address, public_name,     |
+// |    |                                    |         |                  |               | own_address                                 |
+// | 49 | PUT    /server/address             | Admin   | ServerAddress    | Server        | not_paired, bad_address, public_name,       |
+// |    |                                    |         |                  |               | own_address                                 |
 // | 41 | DELETE /server                     | Admin   | RemoveServer     | Server        | not_paired                                  |
 // | 42 | GET    /recovery                   | Admin   |                  | Recovery      |                                             |
 // | 43 | POST   /recovery/accept-loss       | Admin   | AcceptLoss       | Recovery      | changed                                     |
@@ -86,6 +90,7 @@ export type Failure = {
 
 /** The names that parts of a request have in the types below. */
 export type FieldName =
+  | 'address'
   | 'code'
   | 'color'
   | 'conflictDays'
@@ -132,6 +137,12 @@ export const ERROR_STATUS = {
   no_certificate: 409,
   /** This is not a whole pairing code. */
   bad_pairing_code: 400,
+  /** Neither an IP address nor a name. */
+  bad_address: 400,
+  /** The public name, which leads to Home in the home network. So it does not say where the public server is. */
+  public_name: 400,
+  /** Home reaches itself there. */
+  own_address: 400,
   /** Wrong, too old, or tried too often: a fresh code is needed. */
   pairing_expired: 409,
   /** That public server belongs to another Home, or to this one from before a restore. */
@@ -139,6 +150,8 @@ export const ERROR_STATUS = {
   already_paired: 409,
   not_paired: 409,
   server_unreachable: 502,
+  /** Another one than the one that made the code. Or it has made itself a new key since then. */
+  wrong_server: 502,
   /** The public server runs a version that does not fit. */
   server_version: 502,
   /** The restore still waits for the public server, or for a decision. */
@@ -410,6 +423,14 @@ export type Link =
   | { state: 'none' }
   | {
     state: 'up' | 'down';
+    /**
+     * Where Home connects: an IP address, or a name that leads only to the public server. It is never the public name.
+     * `null`: Home has none yet, and `problem` says so. Route 49 changes it.
+     */
+    address: string | null;
+    port: number;
+    /** Only while it is `down`: at the last try nobody answered there. */
+    unanswered: boolean;
     /** Since when it is up or down. */
     since: Timestamp;
     /** Only while it is `down`: Home is trying to connect just now. `false` between two tries. */
@@ -438,6 +459,10 @@ export type LinkProblem =
   | 'version'
   /** The public server does not accept this Home any more: pair again. */
   | 'refused'
+  /** Home does not know where the public server is: route 49 tells it. */
+  | 'no-address'
+  /** Another server answers at the address. Home sends it nothing and tries again. */
+  | 'wrong-server'
   /** An answer that makes no sense. Home has stopped the link. */
   | 'failed'
   /** The public server says that Home removed what it never removed. Home ignored it, and the link goes on. */
@@ -473,8 +498,14 @@ export type Certificate =
     validUntil: Timestamp | null;
   };
 
-/** The whole text that the public server printed. */
-export type PairingCode = { code: string };
+/**
+ * `code`: the whole text that the public server printed. `address`: where it is, as in `Link`. The code has only the public
+ * name, and that one leads to Home in the home network.
+ */
+export type PairServer = { code: string; address: string };
+
+/** The same public server has another address now. The pairing stays, and its key says whether it is the right server. */
+export type ServerAddress = { address: string };
 
 /**
  * `exposed`: somebody may have had access to the public server. Home then has its certificate revoked at once and gives
@@ -754,7 +785,8 @@ export type Routes = {
   'GET /unreadable/:edit': { request: null; answer: UnreadableEdit };
   'POST /unreadable/:edit/checked': { request: null; answer: null };
   'GET /server': { request: null; answer: Server };
-  'POST /server': { request: PairingCode; answer: Server };
+  'POST /server': { request: PairServer; answer: Server };
+  'PUT /server/address': { request: ServerAddress; answer: Server };
   'DELETE /server': { request: RemoveServer; answer: Server };
   'GET /recovery': { request: null; answer: Recovery };
   'POST /recovery/accept-loss': { request: AcceptLoss; answer: Recovery };

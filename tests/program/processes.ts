@@ -2,12 +2,18 @@
 // code does.
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { fromFileUrl } from '@std/path';
+import {
+  FACADE_AT,
+  FACADE_LINK_AT,
+  HOME_AT,
+  NEW_FACADE_AT,
+} from './network.ts';
 import metadata from '../../deno.json' with { type: 'json' };
 
 /** Those of the program, except that it reaches only this machine. */
 const PERMISSIONS = Object.entries({
   ...metadata.permissions.program,
-  net: ['127.0.0.1'],
+  net: [HOME_AT, FACADE_AT, FACADE_LINK_AT, NEW_FACADE_AT],
 }).map(([name, value]) =>
   Array.isArray(value) ? `--allow-${name}=${value}` : `--allow-${name}`
 );
@@ -63,6 +69,24 @@ export async function altay(
 }
 
 /**
+ * What others can read of a process. It has started before the kernel has put its arguments and its environment there,
+ * and until then both are empty: that would also look as if no secret were in them.
+ */
+export async function onceFilled(
+  read: () => Promise<string[]>,
+  end: Promise<unknown>,
+): Promise<string[]> {
+  let hasEnded = false;
+  void end.then(() => hasEnded = true);
+  while (true) {
+    const texts = await read();
+    if (texts.every((text) => text !== '')) return texts;
+    if (hasEnded) throw new Error('it ended before anybody could look');
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+/**
  * `altay password`, with the password from another program. While it runs, nothing that other users of the machine can
  * read may have it.
  */
@@ -73,11 +97,12 @@ export async function altayPassword(
 ): Promise<string> {
   const args = ['password', username];
   const child = command(MAIN, args, environment, 'piped', 'piped').spawn();
-  const known = await Promise.all(
-    ['cmdline', 'environ'].map((name) =>
-      Deno.readTextFile(`/proc/${child.pid}/${name}`)
-    ),
-  );
+  const known = await onceFilled(() =>
+    Promise.all(
+      ['cmdline', 'environ'].map((name) =>
+        Deno.readTextFile(`/proc/${child.pid}/${name}`)
+      ),
+    ), child.status);
   assertStringIncludes(known[0], username);
   const writer = child.stdin.getWriter();
   await writer.write(new TextEncoder().encode(`${password}\n`));

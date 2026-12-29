@@ -381,6 +381,9 @@ type Linked = Exclude<Link, { state: 'none' }>;
 
 const healthy = (): Linked => ({
   state: 'up',
+  address: '203.0.113.7',
+  port: 8443,
+  unanswered: false,
   since: NOW - 3 * DAY,
   retrying: false,
   lastSync: NOW,
@@ -518,6 +521,7 @@ const down = (): Partial<Household> => ({
   link: {
     ...healthy(),
     state: 'down',
+    unanswered: true,
     since: today(10, 27),
     lastSync: today(10, 26),
     minutes: minutes((ago) => ago <= 15 ? 'down' : 'up'),
@@ -688,6 +692,49 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     },
   }),
   'false-marks': () => ({ link: { ...healthy(), problem: 'false-marks' } }),
+  'no-address': () => ({
+    link: {
+      ...healthy(),
+      state: 'down',
+      address: null,
+      since: today(10, 35),
+      lastSync: null,
+      inSync: false,
+      problem: 'no-address',
+      minutes: minutes((ago) => ago > 7 ? 'unknown' : 'down'),
+    },
+  }),
+  'wrong-server': () => {
+    const base = down();
+    return {
+      ...base,
+      link: {
+        ...base.link as Linked,
+        unanswered: false,
+        problem: 'wrong-server',
+      },
+    };
+  },
+  'no-answer-long': () => {
+    const base = down();
+    return {
+      ...base,
+      link: {
+        ...base.link as Linked,
+        address: `a-very-long-name-of-a-rented-server-${
+          'x'.repeat(60)
+        }.example.com`,
+      },
+    };
+  },
+  'certificate-unreachable': () => ({
+    certificate: {
+      state: 'failed',
+      source: 'server',
+      reason: 'transport',
+      validUntil: null,
+    },
+  }),
   restarted: () => ({
     link: {
       ...healthy(),

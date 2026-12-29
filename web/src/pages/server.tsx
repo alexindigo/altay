@@ -1,10 +1,16 @@
 import { createSignal, Show, untrack } from 'solid-js';
 import type { Certificate, Server } from '../../../src/admin/types.ts';
+import { decodePairingCode } from '../../../src/net/pairing-code.ts';
 import type { Problem } from '../client/api.ts';
-import { describeLink, problemWords } from '../client/link.ts';
+import {
+  describeLink,
+  linkNotice,
+  pairingWords,
+  placeWords,
+} from '../client/link.ts';
 import { address } from '../client/routes.ts';
 import { Confirmation } from '../components/Confirmation.tsx';
-import { CheckBox, Form, LongField } from '../components/Form.tsx';
+import { CheckBox, Field, Form, LongField } from '../components/Form.tsx';
 import { Heading, Section } from '../components/Heading.tsx';
 import { Button, Link } from '../components/Link.tsx';
 import { Notice } from '../components/Notice.tsx';
@@ -24,7 +30,7 @@ const text = {
   title: 'Public server',
   overview: 'Overview',
   explain:
-    'The public server keeps phones in sync away from home. At home, the same address connects them directly to Altay.',
+    'The public server keeps phones in sync away from home. At home, the same name connects them directly to Altay.',
   one: 'One address, at home and away',
   carries:
     'It carries all calendars and address books. People and sharing stay under your control at home.',
@@ -38,6 +44,10 @@ const text = {
   paste: 'Paste the full code here',
   codeHint:
     'Keep this code private. It expires after 15 minutes or 10 wrong tries.',
+  codeFrom: (name: string) => `This code is from ${name}.`,
+  where: 'Address of the public server',
+  whereHint:
+    'The address that you entered in the public DNS for the public name, such as 203.0.113.7.',
   pairAction: 'Pair server',
   pairing: 'Pairing...',
   paired: 'The public server is paired.',
@@ -71,6 +81,8 @@ const text = {
   renewFiles:
     'Replace the certificate files on the home machine. Phones cannot be set up until then. Altay reads the files again within 10 minutes.',
   reason: (words: string) => `The certificate service said: ${words}`,
+  unreached:
+    'The public server could not reach the certificate service. Check that it can connect to the internet and look up names. Altay tries again by itself.',
   untrusted:
     'The public server sent a certificate from an authority that Home does not know. Home keeps the one it has. Somebody else may control the public server, or this Altay is old: update it first.',
   unusable:
@@ -79,8 +91,17 @@ const text = {
   name: 'Public name',
   noName: 'Not set',
   details: 'Details',
-  where: 'Where are my changes?',
-  whereText:
+  address: 'Address',
+  change: 'Change',
+  changeAddress: 'Change address',
+  enterAddress: 'Enter address',
+  addressText:
+    'Home connects to this address. Apps do not use it: they go on with the public name. The pairing stays, and Home recognizes the public server by its key.',
+  saveAddress: 'Save address',
+  connecting: 'Connecting...',
+  addressSaved: 'The address was changed.',
+  changes: 'Where are my changes?',
+  changesText:
     'Both servers keep a copy. When the link drops, each can accept edits. They exchange changes again when the link returns.',
   removeTitle: 'Remove the public server?',
   removeText: (name: string) =>
@@ -156,11 +177,9 @@ function WhyPage(props: { server: Server; resource: PageResource<Server> }) {
 
 function Paired(props: { server: Server; resource: PageResource<Server> }) {
   const status = useStatus();
-  const problem = () => {
+  const place = () => {
     const { link } = props.server;
-    return link.state !== 'none' && link.problem
-      ? problemWords[link.problem]
-      : null;
+    return link.state === 'none' ? null : placeWords(link);
   };
   return (
     <>
@@ -172,9 +191,20 @@ function Paired(props: { server: Server; resource: PageResource<Server> }) {
           certificate: props.server.certificate.state,
         })}
       />
-      <Show when={problem()}>
+      <Show when={linkNotice(props.server.link)}>
         {(words) => (
-          <Notice tone='warn' title={words().title} text={words().text} />
+          <Notice
+            tone='warn'
+            title={words().title}
+            text={words().text}
+            action={
+              <Show when={words().isAboutAddress}>
+                <Link to={address('serverAddress')}>
+                  {place() === null ? text.enterAddress : text.changeAddress}
+                </Link>
+              </Show>
+            }
+          />
         )}
       </Show>
       <Section title={text.secure}>
@@ -192,9 +222,22 @@ function Paired(props: { server: Server; resource: PageResource<Server> }) {
             </Link>
           }
         />
+        <Row
+          icon='server'
+          title={text.address}
+          note={place() ?? text.noName}
+          end={
+            <Link
+              to={address('serverAddress')}
+              label={`${text.where}, change`}
+            >
+              {text.change}
+            </Link>
+          }
+        />
       </Section>
-      <Disclosure title={text.where}>
-        <p>{text.whereText}</p>
+      <Disclosure title={text.changes}>
+        <p>{text.changesText}</p>
       </Disclosure>
     </>
   );
@@ -268,6 +311,8 @@ export function failedWords(
       ? [text.unusable]
       : reason === 'untrusted'
       ? [text.untrusted]
+      : reason === 'transport'
+      ? [text.unreached]
       : [text.checkName, reason && text.reason(reason)],
   ].filter(Boolean).join(' ');
 }
@@ -275,7 +320,11 @@ export function failedWords(
 /** What to say above the form. The others are said beside the button. */
 function pairingNotice(
   problem: Problem | null,
+  tried: { address: string; port: number | null },
 ): { title: string; text: string } | null {
+  if (
+    problem?.code === 'server_unreachable' || problem?.code === 'wrong_server'
+  ) return pairingWords(problem.code, tried.address, tried.port);
   if (problem?.code === 'pairing_expired') {
     return { title: text.expired, text: text.expiredText };
   }
@@ -289,7 +338,21 @@ export function Pair() {
   const app = useApplication();
   const go = useGo();
   const task = useTask();
-  const notice = () => pairingNotice(task.state().problem);
+  /** The name in the code, so that the admin sees whose it is. */
+  const [name, setName] = createSignal<string | null>(null);
+  const [tried, setTried] = createSignal<{
+    address: string;
+    port: number | null;
+  }>({ address: '', port: null });
+  const notice = () => pairingNotice(task.state().problem, tried());
+  function pair(code: string, typed: string): void {
+    setTried({ address: typed, port: decodePairingCode(code)?.port ?? null });
+    void task.run(async () => {
+      await app.call('POST /server', { body: { code, address: typed } });
+      app.announce(text.paired);
+      go(address('server'));
+    });
+  }
   return (
     <>
       <Heading
@@ -313,13 +376,7 @@ export function Pair() {
           busy={text.pairing}
           cancel={address('server')}
           onSubmit={(value) =>
-            task.run(async () => {
-              await app.call('POST /server', {
-                body: { code: value('code').trim() },
-              });
-              app.announce(text.paired);
-              go(address('server'));
-            })}
+            pair(value('code').trim(), value('address').trim())}
         >
           <ol>
             <li>{text.step1}</li>
@@ -329,11 +386,60 @@ export function Pair() {
             label={text.code}
             name='code'
             placeholder={text.paste}
-            hint={text.codeHint}
+            hint={[name() && text.codeFrom(name()!), text.codeHint]
+              .filter(Boolean).join(' ')}
+            onInput={(code) => setName(decodePairingCode(code)?.name ?? null)}
           />
+          <Field label={text.where} name='address' hint={text.whereHint} />
         </Form>
       </Panel>
     </>
+  );
+}
+
+/** Where Home finds the public server that it is paired with. */
+export function ServerAddress() {
+  const app = useApplication();
+  const go = useGo();
+  const server = useResource((call) => call('GET /server'));
+  const task = useTask();
+  const present = (link: Server['link']) =>
+    link.state === 'none' ? '' : link.address ?? '';
+  return (
+    <Ready of={server}>
+      {(data) => (
+        <>
+          <Heading
+            title={text.where}
+            back={{ to: address('server'), label: text.title }}
+          />
+          <Panel title={text.connect}>
+            <p>{text.addressText}</p>
+            <Form
+              task={task.state()}
+              submit={text.saveAddress}
+              busy={text.connecting}
+              cancel={address('server')}
+              onSubmit={(value) =>
+                task.run(async () => {
+                  await app.call('PUT /server/address', {
+                    body: { address: value('address').trim() },
+                  });
+                  app.announce(text.addressSaved);
+                  go(address('server'));
+                })}
+            >
+              <Field
+                label={text.address}
+                name='address'
+                value={present(data().link)}
+                hint={text.whereHint}
+              />
+            </Form>
+          </Panel>
+        </>
+      )}
+    </Ready>
   );
 }
 

@@ -1,5 +1,5 @@
 // What Home does when the Facade refuses, disappears or answers nonsense, on a clock that the test moves.
-import { assertEquals } from '@std/assert';
+import { assert, assertEquals } from '@std/assert';
 import type { State } from '#altay/contract/revision.ts';
 import {
   HomeLink,
@@ -111,6 +111,65 @@ async function withHome(
 async function rest(): Promise<void> {
   for (let i = 0; i < 30; i++) await idle();
 }
+
+Deno.test('it is known when Home has tried for the first time', async () => {
+  const isSettled = async (promise: Promise<void>) => {
+    let settled = false;
+    void promise.then(() => settled = true);
+    await rest();
+    return settled;
+  };
+  await withHome(async ({ link, failWith }) => {
+    const answer = Promise.withResolvers<never>();
+    failWith('hello', answer.promise);
+    link.start();
+    assertEquals(await isSettled(link.tried()), false);
+    answer.reject(new LinkFailure('unreachable'));
+    assertEquals(await isSettled(link.tried()), true);
+  });
+  for (const error of [null, new LinkFailure('unreachable')]) {
+    await withHome(async ({ link, failWith }) => {
+      failWith('hello', error);
+      link.start();
+      assertEquals(await isSettled(link.tried()), true);
+      assertEquals(link.status.up, error === null);
+    });
+  }
+  await withHome(async ({ link }) => {
+    link.start();
+    await link.close();
+    assertEquals(await isSettled(link.tried()), true);
+  });
+});
+
+Deno.test('a link that takes the place of another one goes on with what it knew, but not with its problem', async () => {
+  await withHome(async ({ link, home, time, arrive, failWith }) => {
+    link.start();
+    await rest();
+    failWith('changes', new LinkFailure('wrong_peer'));
+    failWith('hello', new LinkFailure('wrong_peer'));
+    time.advance(30_000); // The end of the long poll.
+    await rest();
+    await arrive();
+    await rest();
+    const { since, lastExchange, problem } = link.status;
+    assert(lastExchange !== null);
+    assertEquals(problem, 'wrong-server');
+    await link.close();
+    const next = new HomeLink({
+      store: new LinkStore(home.store),
+      transport: {
+        hello: () => new Promise(() => {}),
+        call: () => new Promise(() => {}),
+      },
+      past: { ...link.past, hadFalseMarks: true },
+    });
+    assertEquals(next.status.since, since);
+    assertEquals(next.status.lastExchange, lastExchange);
+    assertEquals(next.status.problem, 'false-marks');
+    assertEquals(link.past.hadFalseMarks, false);
+  });
+});
 
 Deno.test('Home connects, exchanges everything and says so', async () => {
   await withHome(async ({ link, calls }) => {

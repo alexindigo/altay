@@ -60,6 +60,20 @@ export function pairedPeer(store: Store): Peer | null {
   return look<Peer>(store, 'peer');
 }
 
+/** Home: the same Facade at another address, which is returned. `null` when none is paired. */
+export function movePeer(
+  store: Store,
+  urlFor: (peer: Peer) => string,
+): string | null {
+  return store.commitNow((db) => {
+    const peer = readLink<Peer>(db, 'peer');
+    if (peer === null) return null;
+    const url = urlFor(peer);
+    writeLink(db, 'peer', { ...peer, url });
+    return url;
+  });
+}
+
 /**
  * The Facade's side of pairing. A new Home begins a log here. After `unpair` this database must not be used
  * again: a Facade then starts as a new one (10.3).

@@ -37,6 +37,8 @@ export class Pairing {
     /** The Facade's own ID. */
     private readonly node: Id,
     private readonly now: () => number = Date.now,
+    /** Told once about each new Home, when it is stored. */
+    private readonly onPaired: () => void = () => {},
   ) {}
 
   /** A new secret. It replaces the one before. Throws `paired` while a Home is paired. */
@@ -90,6 +92,7 @@ export class Pairing {
     }
     requireProtocol(request.protocols);
     this.store.write({ secret, peer: { pin, node: request.node } });
+    this.onPaired();
     return answer;
   }
 

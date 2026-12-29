@@ -317,7 +317,8 @@ its copy while it is away, and syncs when it is back.
 
 How to start and pair it is in [INSTALL.md](INSTALL.md#6-add-a-facade). In
 short: start Altay there, copy the code from its log, and enter it in the pages
-under **Public server**. The code works once, for 15 minutes.
+under **Public server**, together with the address of that server. The code
+works once, for 15 minutes.
 
 It carries all calendars and address books. There is no setting yet to keep one
 of them at home only.
@@ -336,6 +337,16 @@ Both servers go on alone. Nothing is lost, and Home tries again by itself.
 
 If Home is off, phones away go on with the public server. Phones at home have to
 wait, because at home the name leads to Home.
+
+### The server gets another address
+
+Apps find the public server by the public name, but Home has its address. So
+change both: the entry in the public DNS, and the address in the pages, under
+**Public server**, with **Change**. The pairing stays, and no device needs
+anything.
+
+If you do not know why the connection is down, the same page helps. When nobody
+answers, it says which address Home tries and what to look at.
 
 ## When something goes wrong
 

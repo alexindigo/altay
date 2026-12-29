@@ -3,12 +3,12 @@
 // Nothing is sent before the Facade has shown the pinned key: the connection is made and checked first,
 // and only then given to the HTTP client.
 import { type IncomingMessage, request as httpRequest } from 'node:http';
-import { isIP } from 'node:net';
+import { isIP, type LookupFunction } from 'node:net';
 import { connect, type TLSSocket } from 'node:tls';
 import type { Cut, Id } from '#altay/contract/ids.ts';
 import type { State } from '#altay/contract/revision.ts';
 import { readJson } from './body.ts';
-import { type Credential, isPin, peerPin, samePin } from './certificate.ts';
+import { type Credential, peerPin, samePin } from './certificate.ts';
 import {
   type CallName,
   calls,
@@ -23,7 +23,8 @@ import {
   SESSION_HEADER,
 } from './link-calls.ts';
 import { LinkError, linkErrorOf, LinkFailure } from './link-error.ts';
-import { linkOrigin, type LinkPeer, type PairingCode } from './pairing-code.ts';
+import { placeOf } from './link-address.ts';
+import { isPin, linkOrigin, type LinkPeer } from './pairing-code.ts';
 import { nullable, object } from './shape.ts';
 
 const CONNECT_MS = 15_000;
@@ -59,15 +60,16 @@ export function connectPinned(
   peer: LinkPeer,
   credential: Credential,
   signal: AbortSignal,
+  lookup?: LookupFunction,
 ): Promise<TLSSocket> {
-  const { hostname, port } = new URL(peer.url);
-  const host = hostname.replace(/^\[|\]$/g, '');
+  const { address: host, port } = placeOf(peer.url);
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new LinkFailure('unreachable'));
     const socket = connect({
       host,
-      port: Number(port || 443),
+      port,
       ...(isIP(host) ? {} : { servername: host }),
+      ...(lookup ? { lookup } : {}),
       ...credential,
       minVersion: 'TLSv1.3',
       maxVersion: 'TLSv1.3',
@@ -119,6 +121,8 @@ export type Exchange = {
   /** For the beginning of the answer, if shorter. */
   answerWithin?: number;
   signal?: AbortSignal;
+  /** Finds the address of a name. Otherwise the system does. */
+  lookup?: LookupFunction;
 };
 
 /** One request on its own connection. Returns the JSON of a good answer. */
@@ -135,6 +139,7 @@ export async function exchange(
     peer,
     credential,
     AbortSignal.any([signal, AbortSignal.timeout(CONNECT_MS)]),
+    options.lookup,
   );
   const stop = () => socket.destroy();
   signal.addEventListener('abort', stop, { once: true });
@@ -202,20 +207,23 @@ function answerOf<T>(shape: (value: unknown) => T, value: unknown): T {
   }
 }
 
-/** Uses a pairing code. Home stores the result, and may repeat the call until its first `hello`. */
+/**
+ * Uses the secret of a pairing code at the address that the admin has entered. Home stores the result, and may repeat the
+ * call until its first `hello`.
+ */
 export async function enroll(
-  code: PairingCode,
+  { url, pin, secret }: LinkPeer & { secret: string },
   credential: Credential,
   node: Id,
-  signal?: AbortSignal,
+  lookup?: LookupFunction,
 ): Promise<{ node: Id; peer: LinkPeer }> {
-  const peer = { url: code.url, pin: code.pin };
+  const peer = { url, pin };
   const answer = await exchange(peer, credential, {
     method: 'POST',
     path: 'enroll',
-    body: { secret: code.secret, node, protocols: [PROTOCOL] },
+    body: { secret, node, protocols: [PROTOCOL] },
     deadline: callDeadline('enroll'),
-    signal,
+    lookup,
   });
   return { node: answerOf(enrollResponse, answer).node, peer };
 }
@@ -230,16 +238,20 @@ const ifEnded = (present: () => boolean) => (error: unknown): never => {
 
 type SessionCall = Exclude<CallName, 'hello'>;
 
+/** The way to one address, for good. Another address needs another client. */
 export class LinkClient {
   #session: string | null = null;
   /** Counts the calls of `hello`: only the last one may begin a session. */
   #hellos = 0;
 
+  /** `url` is `null` when Home has no address for the link: then every call fails. */
   constructor(
-    private readonly peer: LinkPeer,
+    private readonly peer: Omit<LinkPeer, 'url'> & { url: string | null },
     private readonly credential: Credential,
+    private readonly lookup?: LookupFunction,
   ) {
-    if (linkOrigin(peer.url) === null || !isPin(peer.pin)) {
+    const { url, pin } = peer;
+    if ((url !== null && linkOrigin(url) === null) || !isPin(pin)) {
       throw new LinkFailure('wrong_peer');
     }
   }
@@ -249,7 +261,7 @@ export class LinkClient {
     this.#session = null;
     const mine = ++this.#hellos;
     const present = () => this.#hellos === mine;
-    const answer = await exchange(this.peer, this.credential, {
+    const answer = await this.#exchange({
       method: 'POST',
       path: calls.hello.path,
       body: { protocols: [PROTOCOL], ...state },
@@ -275,7 +287,7 @@ export class LinkClient {
     const query = name === 'all'
       ? cursorQuery(request as { cursor?: string })
       : '';
-    const answer = await exchange(this.peer, this.credential, {
+    const answer = await this.#exchange({
       method,
       path: path + query,
       body: method === 'GET' ? undefined : request,
@@ -286,6 +298,13 @@ export class LinkClient {
     }).catch(ifEnded(present));
     if (!present()) throw new LinkError('hello_needed');
     return answerOf(response, answer) as ResponseOf<Name>;
+  }
+
+  async #exchange(options: Exchange): Promise<unknown> {
+    const { url, pin } = this.peer;
+    if (url === null) throw new LinkFailure('no_address');
+    const { credential, lookup } = this;
+    return await exchange({ url, pin }, credential, { ...options, lookup });
   }
 }
 

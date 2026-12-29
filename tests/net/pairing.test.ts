@@ -135,6 +135,19 @@ Deno.test('a paired Facade makes no new secret until it is unpaired', () => {
   enroll(pairing.createSecret(), OTHER);
 });
 
+Deno.test('a new Home is told once', () => {
+  const store = new MemoryPairingStore();
+  let paired = 0;
+  const pairing = new Pairing(store, FACADE, Date.now, () => paired++);
+  const secret = pairing.createSecret();
+  const request = { secret, node: HOME, protocols: [1] };
+  assertThrows(() => pairing.enroll(PIN, { ...request, secret: WRONG }));
+  assertEquals(paired, 0);
+  // The answer was lost: the same call again.
+  for (let i = 0; i < 2; i++) pairing.enroll(PIN, request);
+  assertEquals(paired, 1);
+});
+
 Deno.test('requireProtocol', () => {
   requireProtocol([3, 1]);
   assertEquals(code(() => requireProtocol([])), 'version_unsupported');
@@ -142,12 +155,17 @@ Deno.test('requireProtocol', () => {
 
 Deno.test('a pairing code survives copying with line breaks', () => {
   const value = {
-    url: 'https://facade.example:8443',
+    name: 'facade.example',
+    port: 8443,
     pin: PIN,
     secret: WRONG,
   };
   const text = encodePairingCode(value);
-  assertEquals(JSON.parse(atob(text)), value);
+  assertEquals(JSON.parse(atob(text)), {
+    url: 'https://facade.example:8443',
+    pin: PIN,
+    secret: WRONG,
+  });
   assertEquals(
     decodePairingCode(` ${text.slice(0, 40)}\r\n ${text.slice(40)}\n`),
     value,

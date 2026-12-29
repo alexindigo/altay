@@ -1,6 +1,7 @@
 // The web API from the outside: what a person does, from the first setup to a removed phone.
 import { assert, assertEquals, assertMatch } from '@std/assert';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
+import { AddressRefused } from '#altay/net/link-address.ts';
 import { encodePairingCode } from '#altay/net/pairing-code.ts';
 import { beginReview } from '#altay/store/admin/restores.ts';
 import { readExchange } from '#altay/store/link/exchange.ts';
@@ -525,42 +526,70 @@ Deno.test('pairing: every way it can fail has its own answer', async () => {
   const secret = 'a'.repeat(32);
   const pin = btoa('x'.repeat(32));
   const code = encodePairingCode({
-    url: 'https://vps.example:5232',
+    name: 'sync.example',
+    port: 5232,
     pin,
     secret,
   });
   await browser.refused('DELETE /server', 'not_paired', {
     body: { exposed: false },
   });
-  await browser.refused('POST /server', 'bad_pairing_code', {
-    body: { code: code.slice(0, -8) },
+  await browser.refused('PUT /server/address', 'not_paired', {
+    body: { address: '203.0.113.7' },
   });
+  await browser.refused('POST /server', 'bad_pairing_code', {
+    body: { code: code.slice(0, -8), address: '203.0.113.7' },
+  });
+  const body = { code, address: '203.0.113.7' };
   const problems = [
     [new LinkError('bad_secret'), 'pairing_expired'],
     [new LinkError('paired'), 'server_taken'],
     [new LinkError('version_unsupported'), 'server_version'],
     [new LinkError('internal'), 'server_unreachable'],
     [new LinkFailure('unreachable'), 'server_unreachable'],
-    [new LinkFailure('wrong_peer'), 'pairing_expired'],
+    [new LinkFailure('wrong_peer'), 'wrong_server'],
     [new LinkFailure('bad_answer'), 'server_version'],
   ] as const;
   for (const [problem, expected] of problems) {
     web.server.problem = problem;
-    await browser.refused('POST /server', expected, { body: { code } });
+    await browser.refused('POST /server', expected, { body });
+  }
+  const wrongAddresses = [
+    [new AddressRefused('unusable'), 'bad_address'],
+    [new AddressRefused('public-name'), 'public_name'],
+    [new AddressRefused('itself'), 'own_address'],
+  ] as const;
+  for (const [problem, expected] of wrongAddresses) {
+    web.server.problem = problem;
+    const { address } = body;
+    for (
+      const failure of [
+        await browser.refused('POST /server', expected, { body }),
+        await browser.refused('PUT /server/address', expected, {
+          body: { address },
+        }),
+      ]
+    ) assertEquals(failure.field, 'address');
   }
   web.server.problem = null;
   const paired = await browser.call('POST /server', {
-    body: { code: `${code}\n` },
+    body: { ...body, code: `${code}\n` },
   });
   assertEquals(paired.link.state, 'up');
   assertEquals(web.server.paired.map((one) => one.secret), [secret]);
-  await browser.refused('POST /server', 'already_paired', { body: { code } });
+  const moved = await browser.call('PUT /server/address', {
+    body: { address: '2001:db8::7' },
+  });
+  assert(moved.link.state !== 'none' && moved.link.address === '2001:db8::7');
+  assertEquals(web.server.addresses, ['203.0.113.7', '2001:db8::7']);
+  await browser.refused('POST /server', 'already_paired', { body });
   await browser.refused('DELETE /server', 'bad_request');
   for (const exposed of [true, false]) {
-    const body = { exposed };
-    const { link } = await browser.call('DELETE /server', { body });
+    const { link } = await browser.call('DELETE /server', {
+      body: { exposed },
+    });
     assertEquals(link, { state: 'none' });
-    if (exposed) await browser.call('POST /server', { body: { code } });
+    if (exposed) await browser.call('POST /server', { body });
   }
   assertEquals(web.server.exposed, [true, false]);
 });
@@ -821,12 +850,13 @@ Deno.test('an error inside tells nobody anything, also not the log', async () =>
   try {
     web.server.problem = new Error('secret at /home/mara');
     const code = encodePairingCode({
-      url: 'https://vps.example:5232',
+      name: 'sync.example',
+      port: 5232,
       pin: btoa('x'.repeat(32)),
       secret: 'a'.repeat(32),
     });
     const failure = await mara.browser.refused('POST /server', 'internal', {
-      body: { code },
+      body: { code, address: '203.0.113.7' },
     });
     assertEquals(failure.message, 'Something went wrong in Altay.');
   } finally {

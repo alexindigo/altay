@@ -1,9 +1,21 @@
 // Home and Facade as two whole programs: everything that a person does and sees, over real connections.
 import { assert, assertEquals, assertRejects } from '@std/assert';
+import { createServer } from 'node:https';
+import { createLinkCredential } from '#altay/net/certificate.ts';
 import { backUp, restore } from '#altay/program/backup.ts';
+import { formatPosition, newId } from '#altay/crypto/ids.ts';
+import { decodePairingCode } from '#altay/net/pairing-code.ts';
+import { CertificateAtHome } from '#altay/program/certificate-at-home.ts';
 import { databaseIn } from '#altay/program/data-folder.ts';
+import { LinkAtHome } from '#altay/program/link-at-home.ts';
+import { createLog } from '#altay/program/log.ts';
 import { forgetHome } from '#altay/program/unpair.ts';
 import { openReader, openWriter, rows } from '#altay/store/database.ts';
+import {
+  readLink,
+  StoredHomeCertificate,
+  writeLink,
+} from '#altay/store/link/keep.ts';
 import {
   addDevice,
   browserAt,
@@ -15,8 +27,17 @@ import {
   shownBy,
   until,
 } from './household.ts';
+import { appendEntries, readNode } from '#altay/store/log.ts';
 import type { Browser } from '../admin/web.ts';
+import {
+  FACADE_AT,
+  FACADE_NAME,
+  HOME_AT,
+  NAME,
+  NEW_FACADE_AT,
+} from './network.ts';
 import { Phone } from './phones.ts';
+import { TestNode } from '../store/setup.ts';
 import { event, type Home } from './setup.ts';
 
 const kinds = (lines: string[]) => lines.map((line) => line.split(' ')[1]);
@@ -84,6 +105,200 @@ Deno.test('from two empty folders to phones at home and away', async () => {
   assert(!kinds(house.facadeLog).includes('error'));
 });
 
+/** Something else that speaks TLS at the port of the Facade. */
+async function strangerAt(at: string, port: number): Promise<AsyncDisposable> {
+  const server = createServer({
+    ...await createLinkCredential(),
+    requestCert: true,
+    rejectUnauthorized: false,
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(port, at, () => resolve())
+  );
+  return {
+    [Symbol.asyncDispose]: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
+
+Deno.test('the public name leads to Home for Home itself, and the link has an address of its own', async () => {
+  await using house = new Household();
+  const { home: folder } = house;
+  await house.startFacade();
+  const { link: port } = house.facadePorts;
+  const linkOf = async (browser: Browser) => {
+    const { link } = await browser.call('GET /server');
+    return link.state === 'none' ? null : link;
+  };
+  await folder.run(async (home) => {
+    const browser = await setUp(home);
+    const code = house.pairingCode();
+    // Each of them would connect Home to itself.
+    for (
+      const [address, problem] of [
+        [NAME, 'public_name'],
+        [`${NAME.toUpperCase()}.`, 'public_name'],
+        [HOME_AT, 'own_address'],
+        ['', 'bad_address'],
+        [`https://${FACADE_AT}`, 'bad_address'],
+        [`${FACADE_AT}:${port}`, 'bad_address'],
+      ] as const
+    ) {
+      const body = { code, address };
+      const failure = await browser.refused('POST /server', problem, { body });
+      assertEquals(failure.field, 'address');
+    }
+    await browser.refused('POST /server', 'server_unreachable', {
+      body: { code, address: '127.0.0.9' },
+    });
+    await pair(browser, code, FACADE_NAME);
+    const link = (await linkOf(browser))!;
+    assertEquals(
+      [link.address, link.port, link.unanswered],
+      [FACADE_NAME, port, false],
+    );
+
+    // The public server gets a new address, and its name still leads to the old one.
+    await house.stopFacade();
+    house.facadeAt = NEW_FACADE_AT;
+    await house.startFacade();
+    await until(
+      async () => (await linkOf(browser))?.unanswered,
+      'nobody at the old address',
+    );
+    const move = 'PUT /server/address';
+    await browser.refused(move, 'public_name', { body: { address: NAME } });
+    await browser.refused(move, 'own_address', { body: { address: HOME_AT } });
+    assertEquals((await linkOf(browser))?.address, FACADE_NAME);
+    const before = (await linkOf(browser))!.lastSync;
+    const moved = await browser.call(move, {
+      body: { address: ` ${NEW_FACADE_AT} ` },
+    });
+    // The answer already says what came of it.
+    assert(moved.link.state === 'up');
+    assertEquals(moved.link.address, NEW_FACADE_AT);
+    // It is the same pairing: nothing of it is forgotten.
+    assert(moved.link.lastSync !== null && moved.link.lastSync >= before!);
+    await until(
+      async () => (await linkOf(browser))?.inSync,
+      'the link to the new address',
+    );
+    // Nobody is there. It is saved all the same: the server may only be off.
+    const away = await browser.call(move, { body: { address: FACADE_AT } });
+    assert(away.link.state === 'down' && away.link.unanswered);
+    // Another server there, with a key of its own. Its problem is not one of the next address.
+    await using _other = await strangerAt(FACADE_AT, port!);
+    const wrong = await browser.call(move, { body: { address: FACADE_AT } });
+    assert(wrong.link.state === 'down');
+    assertEquals(wrong.link.problem, 'wrong-server');
+    const back = await browser.call(move, { body: { address: NEW_FACADE_AT } });
+    assert(back.link.state === 'up');
+    assertEquals(back.link.problem, null);
+  });
+  // Also after a restart, because it is in the database.
+  await folder.run(async (home) => {
+    const browser = browserAt(home);
+    await browser.signIn('anna', PASSWORD);
+    await until(async () => (await linkOf(browser))?.inSync, 'the link again');
+    assertEquals((await linkOf(browser))?.address, NEW_FACADE_AT);
+  });
+  assert(folder.dns.asked.includes(FACADE_NAME));
+  assert(!folder.dns.asked.includes(NAME));
+});
+
+Deno.test('what comes from an earlier address never counts for the next one', async () => {
+  await using house = new Household();
+  await using node = new TestNode();
+  await house.startFacade();
+  const { link: port } = house.facadePorts;
+  // It accepts every connection and never says a word.
+  using silent = Deno.listen({ hostname: '127.0.0.9', port: port! });
+  const arrived = Promise.withResolvers<void>();
+  const connections: Deno.Conn[] = [];
+  void (async () => {
+    for await (const connection of silent) {
+      connections.push(connection);
+      arrived.resolve();
+    }
+  })();
+  let atMove = () => {};
+  const stored = new StoredHomeCertificate(node.store);
+  await using link = new LinkAtHome({
+    store: node.store,
+    certificate: new CertificateAtHome({ stored, files: null, name: '' }),
+    log: createLog('info', (line) => {
+      if (line.includes(' address-changed')) atMove();
+    }),
+    publicName: NAME,
+  });
+  await link.pair(decodePairingCode(house.pairingCode())!, FACADE_AT);
+  await until(() => Promise.resolve(link.link()?.inSync), 'the exchange');
+
+  // Somebody saves something in the moment of the change, while the old session is still up.
+  const { store } = node;
+  const saved: Promise<void>[] = [];
+  atMove = () => {
+    saved.push(store.write((db) => {
+      const at = formatPosition(store.run, readNode(db).seq + 1);
+      const entry = { at, type: 'device-removed', device: newId() } as const;
+      store.commit(() => appendEntries(db, store.run, [entry]));
+      return Promise.resolve();
+    }));
+  };
+  await link.changeAddress('127.0.0.8');
+  const { state, unanswered, address } = link.link()!;
+  assertEquals([state, unanswered, address], ['down', true, '127.0.0.8']);
+  await Promise.all(saved);
+  atMove = () => {};
+
+  // Another change while Home still waits for the first one: both have an answer.
+  let hasAnswer = false;
+  const first = link.changeAddress('127.0.0.9').then(() => hasAnswer = true);
+  await arrived.promise;
+  await link.changeAddress(FACADE_AT);
+  assertEquals(link.link()?.state, 'up');
+  await new Promise((resolve) => setTimeout(resolve));
+  assertEquals([hasAnswer, link.link()?.address], [true, FACADE_AT]);
+  await first;
+  for (const connection of connections) connection.close();
+});
+
+Deno.test('a Home that knows only the public name asks for an address', async () => {
+  await using house = new Household();
+  const { home: folder } = house;
+  await house.startFacade();
+  await folder.run(async (home) => {
+    await pair(await setUp(home), house.pairingCode());
+  });
+  // As it was stored before the link had an address of its own.
+  const db = openWriter(databaseIn(folder.data));
+  const peer = readLink<{ url: string }>(db, 'peer')!;
+  const { port } = new URL(peer.url);
+  writeLink(db, 'peer', { ...peer, url: `https://${NAME}:${port}` });
+  db.close();
+  await folder.run(async (home) => {
+    const browser = browserAt(home);
+    await browser.signIn('anna', PASSWORD);
+    const { attention, link } = await until(async () => {
+      const seen = await browser.call('GET /overview');
+      return seen.attention.length > 0 && seen;
+    }, 'the question');
+    assertEquals(attention, [{ kind: 'link', problem: 'no-address' }]);
+    assert(link.state === 'down' && link.address === null);
+    const body = { address: FACADE_AT };
+    const there = await browser.call('PUT /server/address', { body });
+    assertEquals(there.link.state, 'up');
+    await until(async () => {
+      const { link } = await browser.call('GET /server');
+      return link.state === 'up' && link.inSync && link.problem === null;
+    }, 'the link');
+  });
+  assert(!folder.dns.asked.includes(NAME));
+});
+
 Deno.test('the end of a pairing, and a new one', async () => {
   await using house = new Household();
   const { home: folder } = house;
@@ -106,7 +321,7 @@ Deno.test('the end of a pairing, and a new one', async () => {
 
     // The Facade still belongs to the Home that left, until somebody with access to it says otherwise.
     await browser.refused('POST /server', 'server_taken', {
-      body: { code: old },
+      body: { code: old, address: FACADE_AT },
     });
     await house.stopFacade();
     forgetHome(house.facadeData);
@@ -236,7 +451,7 @@ Deno.test('a Facade without a Home tells strangers nothing', async () => {
   await house.startFacade();
   // No certificate yet, so no connection for apps.
   await assertRejects(() => house.away.send('GET', '/'));
-  const at = `http://127.0.0.1:${house.facadePorts.http}`;
+  const at = `http://${FACADE_AT}:${house.facadePorts.http}`;
   for (const path of ['/', '/dav/', '/api/v1/session']) {
     const answer = await fetch(at + path);
     await answer.body?.cancel();
@@ -312,7 +527,7 @@ Deno.test('a new public server gets a new key, and the old certificate ends when
     await pair(browser, house.pairingCode());
     oldKey = house.facadeKey();
     oldChain = await shownBy(home.ports.https);
-    assertEquals(await shownBy(house.facadePorts.https), oldChain);
+    assertEquals(await shownBy(house.facadePorts.https, FACADE_AT), oldChain);
     const before = collectionKeys(folder.data);
     await browser.call('DELETE /server', { body: { exposed: false } });
     assertEquals(house.facadeKey(), oldKey);
@@ -327,7 +542,9 @@ Deno.test('a new public server gets a new key, and the old certificate ends when
       if (path.startsWith('/challenge')) await checked.promise;
       return undefined;
     };
-    await browser.call('POST /server', { body: { code: house.pairingCode() } });
+    await browser.call('POST /server', {
+      body: { code: house.pairingCode(), address: FACADE_AT },
+    });
     await until(
       () => Promise.resolve(house.facadeKey() !== null),
       'the key at the Facade',
@@ -357,7 +574,7 @@ Deno.test('a new public server gets a new key, and the old certificate ends when
       'the end of the old certificate',
     );
     const now = await shownBy(home.ports.https);
-    assertEquals(now, await shownBy(house.facadePorts.https));
+    assertEquals(now, await shownBy(house.facadePorts.https, FACADE_AT));
     assertEquals(shownAtRevocation, [now]);
     assertEquals(ca.revoked, [{ certificate: oldChain, reason: 1 }]);
   });
@@ -428,7 +645,7 @@ Deno.test('after a break-in everything that the server had is replaced at once',
       const now = await shownBy(home.ports.https);
       return now !== oldChain && now;
     }, 'the new certificate at home');
-    assertEquals(ready, await shownBy(house.facadePorts.https));
+    assertEquals(ready, await shownBy(house.facadePorts.https, FACADE_AT));
     const login = await addDevice(browser);
     const near = house.near(home);
     const phone = new Phone(login, await calendarOf(near, login));

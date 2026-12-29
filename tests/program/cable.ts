@@ -1,13 +1,18 @@
 // The way between Home and the Facade, which a test can cut. Neither of the two programs is told.
+type Place = { hostname: string; port: number };
+
 export class Cable implements Disposable {
   readonly port: number;
-  /** The port where the Facade listens. */
-  target = 0;
+  /** Where the Facade listens. */
+  target: Place = { hostname: '127.0.0.1', port: 0 };
+  /** Where Home finds this end. */
+  #at: string;
   #listener: Deno.TcpListener | null;
   readonly #ends = new Set<Deno.TcpConn>();
 
-  constructor() {
-    this.#listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
+  constructor(at = '127.0.0.1') {
+    this.#at = at;
+    this.#listener = Deno.listen({ hostname: at, port: 0 });
     this.port = this.#listener.addr.port;
     void this.#accept(this.#listener);
   }
@@ -20,8 +25,16 @@ export class Cable implements Disposable {
   }
 
   mend(): void {
-    this.#listener ??= Deno.listen({ hostname: '127.0.0.1', port: this.port });
+    if (this.#listener !== null) return;
+    this.#listener = Deno.listen({ hostname: this.#at, port: this.port });
     void this.#accept(this.#listener);
+  }
+
+  /** The Facade has another address from now on, and nobody is at the old one. */
+  move(at: string): void {
+    this.cut();
+    this.#at = at;
+    this.mend();
   }
 
   [Symbol.dispose](): void {
@@ -35,10 +48,7 @@ export class Cable implements Disposable {
   async #join(near: Deno.TcpConn): Promise<void> {
     this.#ends.add(near);
     try {
-      const far = await Deno.connect({
-        hostname: '127.0.0.1',
-        port: this.target,
-      });
+      const far = await Deno.connect(this.target);
       this.#ends.add(far);
       // It was cut while this one was being made.
       if (!this.#ends.has(near)) return this.#close(far);

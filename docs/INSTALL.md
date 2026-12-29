@@ -115,6 +115,9 @@ systemctl enable --now altay
 journalctl -u altay
 ```
 
+Altay needs a few seconds to start. If the log only says `Started`, look at it
+again with the last command: the code for the next section comes after that.
+
 ## 5. The first setup
 
 At the first start the log has a line with a code:
@@ -123,13 +126,18 @@ At the first start the log has a line with a code:
 info setup code=xxxx-xxxx-xxxx-xxxx
 ```
 
-Only someone who can read the log can make the first admin. A restart makes a
-new code, and the code is gone when there is an admin.
+If it is not there yet, wait a few seconds and look again. Only someone who can
+read the log can make the first admin. A restart makes a new code, and the code
+is gone when there is an admin.
 
-1. Open `https://sync.example.com` in a browser in your home network. If a
-   Facade will get the certificate, there is none yet: begin with `http://`,
-   pair the Facade (section 6), and go on with `https://` before you add
-   devices.
+1. Open `https://sync.example.com` in a browser in your home network.
+
+   If a Facade will get the certificate, there is none yet, so begin with
+   `http://sync.example.com`. The web password that you choose in step 2 then
+   crosses your home network without encryption, and somebody in that network
+   could read it. So do this in a network that you trust. Pair the Facade
+   (section 6), and go on with `https://` before you add devices. To be safe,
+   change the web password then, under **Settings**.
 2. Enter the code, then your name, a username and a password for these pages,
    and the name of the first calendar. An address book is made with it.
 3. Under **People**, add the others in your family.
@@ -173,9 +181,10 @@ standard input.
 You need a small server with a public address, such as a VPS, x86_64 or arm64,
 with a clock that is right.
 
-1. **DNS.** In the public DNS, point the name `sync.example.com` at the server.
-   In your home network the same name still points at Home. Apps then use one
-   name everywhere, and take the shorter way at home.
+1. **DNS.** In the public DNS, enter the address of the server for the name
+   `sync.example.com`, such as `203.0.113.7`. You need this address again in
+   step 4. In your home network the same name still points at Home. Apps then
+   use one name everywhere, and take the shorter way at home.
 2. **Firewall.** Open these ports of the server, and nothing else for Altay:
 
    | # | Port | For                                                                                                      |
@@ -200,10 +209,27 @@ with a clock that is right.
 
    Or as a service, as in section 4, with `role = "facade"` and the `name` in
    `/etc/altay/altay.toml`, and without the certificate files.
-4. **Pair it.** The log of the Facade has a line `info pairing code=...` with a
-   long code. Copy the whole code. In the pages of Home, open **Public server**
-   and enter it. The code works once, for 15 minutes. For a new one, restart the
-   Facade.
+4. **Pair it.** The log of the Facade (`docker compose logs`, or
+   `journalctl -u altay`) has a line `info pairing code=...` with a long code.
+   If it is not there yet, wait a few seconds and look again. In the pages of
+   Home, open the menu under your name, then **Public server** and **Pair a
+   public server**, and enter two things:
+
+   | # | Field                        | What                                                                                           |
+   | - | ---------------------------- | ---------------------------------------------------------------------------------------------- |
+   | 1 | Pairing code                 | The whole code after `code=`. It works once, for 15 minutes. For a new one, restart the Facade |
+   | 2 | Address of the public server | The address from step 1, such as `203.0.113.7`, without a port                                 |
+
+   Do not enter `sync.example.com` as the address: at home that name leads to
+   Home, so Home would connect to itself. Another name is fine if it leads to
+   the server from everywhere, such as the one that the provider gave it. For an
+   IPv6 address, a Facade that runs as a service needs `bind = "::"` under
+   `[link]` in its `altay.toml`.
+
+   Afterwards the log of the Facade says `paired`, and then `link-up`. If the
+   pages say that the public server does not answer, look at the address, at
+   port 8443 in the firewall of the server and of its provider, and whether
+   Altay runs there.
 5. **Wait for the certificate.** Home asks the Facade for one, and both use it.
    By pairing you accept the terms of Let's Encrypt. When the pages say that the
    certificate is ready, open them with `https://` and add your devices.
@@ -212,6 +238,18 @@ The calendars and contacts on the disk of the Facade are encrypted, and it can
 open the data of a person only while one of their devices is asking. Do not make
 backups of the Facade: if it is lost, pair a new one. Changes that Home had not
 received are then lost.
+
+### When the server gets another address
+
+1. In the public DNS, enter the new address for `sync.example.com`.
+2. In the pages of Home, open **Public server** and choose **Change** beside the
+   address. Enter the new one.
+
+This is for a server that still has its data: the pairing stays. A wrong address
+does no harm, because Home knows the Facade by its key and sends nothing to
+another one. Until the address is right, both servers go on alone. If you have
+set up a new server instead, remove the old one in the pages and pair the new
+one.
 
 ### End the pairing
 
@@ -415,6 +453,9 @@ where it starts, or from the path in `ALTAY_CONFIG`.
 A wrong or unknown setting stops the start, and the log names all of them at
 once. The log never has names of people, calendars or files, and no passwords.
 The codes of the first setup and of the pairing are the only secrets in it.
+
+The log of a Facade says `paired` when a Home was paired, `link-up` when Home is
+connected, and `link-down` one to two minutes after the connection has ended.
 
 ## 11. Known limits
 
