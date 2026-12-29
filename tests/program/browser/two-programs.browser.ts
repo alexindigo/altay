@@ -43,6 +43,7 @@ class World implements AsyncDisposable {
   readonly folder = new HomeFolder();
   readonly cable = new Cable(FACADE_AT);
   readonly logs: string[] = [];
+  readonly facadeLog: string[] = [];
   /** Its port for Home is the one of the cable, so that the code from its log is right as it is. */
   readonly #facadeSettings = facadeEnvironment(
     `${this.folder.dir}/facade`,
@@ -94,6 +95,7 @@ class World implements AsyncDisposable {
   async stopFacade(): Promise<void> {
     await this.#facade!.stop();
     this.logs.push(...this.#facade!.log);
+    this.facadeLog.push(...this.#facade!.log);
   }
 
   /** The commands of `altay` for the operator of each. */
@@ -413,6 +415,9 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
   await world.stopHome();
   await world.stopFacade();
   const text = world.logs.join('\n');
+  for (const line of [' paired', ' link-up']) {
+    assert(world.facadeLog.some((one) => one.endsWith(line)), line);
+  }
   for (const word of [...secrets, 'anna', 'Family', 'unch', 'entist', '.ics']) {
     assert(!text.includes(word), `the log has "${word}"`);
   }

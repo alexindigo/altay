@@ -5,6 +5,7 @@ import { startCleanUp } from '#altay/link/clean-up.ts';
 import { FacadeLink } from '#altay/link/facade.ts';
 import { pinOfCertificate } from '#altay/net/certificate.ts';
 import { Challenges } from '#altay/net/challenge-server.ts';
+import { LinkPresence } from '#altay/net/link-presence.ts';
 import { startLinkServer } from '#altay/net/link-server.ts';
 import { encodePairingCode } from '#altay/net/pairing-code.ts';
 import { Pairing } from '#altay/net/pairing.ts';
@@ -97,6 +98,12 @@ export async function startFacade(
   const pairing = new Pairing(
     new StoredPairing(store),
     store.look((db) => readNode(db).node),
+    Date.now,
+    () => log.info('paired'),
+  );
+  const presence = parts.adopt(
+    new LinkPresence((isUp) => log.info(isUp ? 'link-up' : 'link-down')),
+    (one) => one.close(),
   );
   const exchange = parts.adopt(
     new FacadeLink(new LinkStore(store)),
@@ -109,14 +116,14 @@ export async function startFacade(
         port: link.port,
         credential,
         pairing,
-        handlers: {
+        handlers: presence.watch({
           ...exchange.handlers,
           getTls: () => certificate.status(),
           putTls: (request) => {
             certificate.put(request);
             return {};
           },
-        },
+        }),
         report: (call, error) =>
           log.error('link-failed', { call, ...kindOf(error) }),
       })),
