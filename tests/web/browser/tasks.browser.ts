@@ -779,6 +779,15 @@ Deno.test('tasks', async (t) => {
       assertEquals(await page.has('transport'), false);
     });
 
+    await task('read why the certificate could not be renewed', {
+      scenario: 'port-closed',
+      hash: '#/server',
+    }, async (page) => {
+      await page.sees('The current one still works until Jan 4, 2027.');
+      await page.sees('could not connect to port 80 of the public name.');
+      assertEquals(await page.has('The certificate service said'), false);
+    });
+
     await task('see that a removed server still knows keys', {
       scenario: 'keys-left',
     }, async (page) => {

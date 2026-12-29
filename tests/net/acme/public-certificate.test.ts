@@ -142,6 +142,70 @@ offlineTest(
 );
 
 offlineTest(
+  'each reason is told once until there is a certificate, and once after a restart',
+  async () => {
+    await withCertificate(async (all) => {
+      const { request, ca, clock, restart, reports } = all;
+      const told: [string, number | null][] = [];
+      const start = () =>
+        restart({
+          onFailure: ({ code, validUntil, cause }) => {
+            assertEquals(cause, undefined);
+            told.push([code, validUntil]);
+          },
+        });
+      let certificate = start();
+      certificate.put(request);
+      const attempt = async (failCheck?: string) => {
+        ca.settings.failCheck = failCheck;
+        clock.now = (await certificate.step())!;
+      };
+      for (const code of ['dns', 'dns', 'connection', 'dns']) {
+        await attempt(code);
+      }
+      assertEquals(told.splice(0), [['dns', null], ['connection', null]]);
+      await attempt();
+      assertEquals([certificate.status().state, told], ['ready', []]);
+
+      // Now it is due, and the one from before still works.
+      const end = certificate.status().notAfter;
+      for (let i = 0; i < 3; i++) await attempt('connection');
+      assertEquals(told.splice(0), [['connection', end]]);
+      // Too early for an attempt, but whoever has started it again looks at the log now.
+      certificate = start();
+      clock.now--;
+      const attempts = ca.count('POST /order');
+      await certificate.step();
+      assertEquals(ca.count('POST /order'), attempts);
+      assertEquals(told.splice(0), [['connection', end]]);
+
+      // What is wanted now is something else.
+      certificate.put({ ...request, key: await createPrivateKeyPem() });
+      await attempt('connection');
+      assertEquals(told, [['connection', end]]);
+      assertEquals(reports, []);
+    });
+  },
+);
+
+offlineTest('a failure of Altay itself is told with its cause', async () => {
+  await withCertificate(async (all) => {
+    const { request, ca, restart, clock } = all;
+    const error = new TypeError('sleep');
+    const told: unknown[] = [];
+    const certificate = restart({
+      sleep: () => Promise.reject(error),
+      onFailure: (failure) => told.push(failure),
+    });
+    certificate.put(request);
+    clock.now = (await certificate.step())!;
+    await certificate.step();
+    assertEquals(told, [{ code: 'internal', validUntil: null, cause: error }]);
+    assert(ca.log.length > 0);
+  });
+});
+
+offlineTest(
   'a limit of the authority also holds for a new key and after a restart',
   async () => {
     await withCertificate(async (all) => {

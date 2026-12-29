@@ -14,12 +14,15 @@ import type { StoredHomeCertificate } from '#altay/store/link/keep.ts';
 import { type CertificateFiles, validUntil } from './certificate-files.ts';
 import { withChain } from './key-change.ts';
 
-/** When to ask again. While the Facade is getting one, somebody may be waiting for it. */
+/**
+ * When to ask again. While the Facade is getting one, somebody may be waiting for it. A renewal can fail at any time, and
+ * only the answer says so.
+ */
 const PAUSES: Record<TlsStatus['state'], number> = {
   none: 5_000,
   pending: 5_000,
   failed: 60_000,
-  ready: 60 * 60_000,
+  ready: 60_000,
 };
 
 export type CertificateAtHomeOptions = {

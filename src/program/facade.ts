@@ -23,6 +23,7 @@ import { LinkStore } from '#altay/store/link/link-store.ts';
 import { readNode } from '#altay/store/log.ts';
 import { StoreVault } from '#altay/store/vault.ts';
 import type { Authority } from './authority.ts';
+import { certificateFailure } from './certificate-failure.ts';
 import type { Running } from './home.ts';
 import { kindOf, type Log } from './log.ts';
 import { startPlainServer } from './plain-server.ts';
@@ -72,6 +73,8 @@ export async function startFacade(
         apps?.setCredential(credential);
         log.info('certificate-ready');
       },
+      onFailure: (failure) =>
+        log.error('certificate-failed', certificateFailure(failure)),
       report: (error) => log.error('certificate-failed', kindOf(error)),
       ...authority,
     }),

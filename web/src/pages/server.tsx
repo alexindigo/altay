@@ -1,5 +1,6 @@
 import { createSignal, Show, untrack } from 'solid-js';
 import type { Certificate, Server } from '../../../src/admin/types.ts';
+import { certificateReason } from '../../../src/net/certificate-reason.ts';
 import { decodePairingCode } from '../../../src/net/pairing-code.ts';
 import type { Problem } from '../client/api.ts';
 import {
@@ -313,7 +314,10 @@ export function failedWords(
       ? [text.untrusted]
       : reason === 'transport'
       ? [text.unreached]
-      : [text.checkName, reason && text.reason(reason)],
+      : [
+        text.checkName,
+        reason && (certificateReason(reason) ?? text.reason(reason)),
+      ],
   ].filter(Boolean).join(' ');
 }
 

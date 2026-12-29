@@ -139,12 +139,26 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+export type CertificateFailure = {
+  /** As in the status. */
+  code: string;
+  /** Until when the certificate that is served still works. `null`: there is none, or it has ended. */
+  validUntil: number | null;
+  /** What was thrown, if it was nothing that the authority said. */
+  cause?: unknown;
+};
+
 export type PublicCertificateOptions = {
   store: CertificateStore;
   challenges: Challenges;
   /** Told about every new certificate, and once about the one from before a restart. */
   onChange(credential: Credential): void;
-  /** Told about failures that are not the authority's. */
+  /**
+   * Told why there is no new certificate, for each reason once until there is one or something else is wanted, and not at
+   * every attempt. Also once about a failure from before a restart.
+   */
+  onFailure?: (failure: CertificateFailure) => void;
+  /** Told when the store or `onChange` has failed. */
   report?: (error: unknown) => void;
   directories?: Record<TlsMode, string>;
   roots?: string[];
@@ -164,6 +178,8 @@ export class PublicCertificate {
   #step: Promise<number | null> | null = null;
   /** The chain that `onChange` has taken. */
   #handedOver: string | null = null;
+  /** The reasons that `onFailure` has heard since the last success. */
+  readonly #told = new Set<string>();
 
   constructor(options: PublicCertificateOptions) {
     this.#options = options;
@@ -227,9 +243,21 @@ export class PublicCertificate {
     this.#handedOver = credential.cert;
   }
 
+  /** By what is stored, so also after a restart. */
+  #tell(cause?: unknown): void {
+    const { error, served } = this.#options.store.read();
+    if (error === null) return this.#told.clear();
+    if (this.#told.has(error)) return;
+    this.#told.add(error);
+    const end = served === null ? 0 : lifetime(served.chain).to;
+    const validUntil = end > this.#now() ? end : null;
+    this.#options.onFailure?.({ code: error, validUntil, cause });
+  }
+
   async #runStep(): Promise<number | null> {
     const { store } = this.#options;
     this.#handOver();
+    this.#tell();
     this.#answer(store.read());
     const { wanted } = store.read();
     const due = nextAttempt(store.read());
@@ -255,11 +283,12 @@ export class PublicCertificate {
         const problem = error instanceof AcmeProblem
           ? error
           : new AcmeProblem('internal');
-        if (problem !== error) this.#options.report?.(error);
         this.#write(afterFailure(store.read(), problem, this.#now()));
+        this.#tell(problem === error ? undefined : error);
       }
       return nextAttempt(store.read());
     }
+    this.#tell();
     this.#handOver();
     return nextAttempt(store.read());
   }
