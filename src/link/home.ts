@@ -57,6 +57,13 @@ export type HomeLinkOptions = {
   onStatus?: (status: LinkStatus) => void;
   /** Told about failures that the table of 8.4 does not explain. */
   report?: (error: unknown) => void;
+  /** Of the link to the same Facade that this one takes the place of. */
+  past?: Past;
+};
+
+/** What stays true when the same Facade is reached in another way. */
+export type Past = Pick<LinkStatus, 'since' | 'lastExchange'> & {
+  hadFalseMarks: boolean;
 };
 
 /** Beyond this a Facade that keeps refusing the page it asked for makes no sense. */
@@ -85,8 +92,6 @@ export class HomeLink {
   #failures = 0;
   /** Between a failure and the next `hello` nobody has to wait for the link. */
   #pausing = false;
-  /** The address has changed in the present pause. */
-  #hasMoved = false;
   /** Ends the long poll that is open. */
   #poll: AbortController | null = null;
   #askSeen = 0;
@@ -94,8 +99,9 @@ export class HomeLink {
   #pulled = false;
   #pushed = false;
   /** The last full exchange had removals or marks that Home never made, or a page since then a false position. */
-  #hadFalseMarks = false;
+  #hadFalseMarks: boolean;
   #status: LinkStatus;
+  readonly #tried = Promise.withResolvers<void>();
 
   constructor(options: HomeLinkOptions) {
     this.#store = options.store;
@@ -103,12 +109,18 @@ export class HomeLink {
     this.#timing = options.timing ?? realTiming;
     this.#onStatus = options.onStatus ?? (() => {});
     this.#report = safely(options.report);
-    this.#status = {
-      up: false,
+    const { since, lastExchange, hadFalseMarks } = options.past ?? {
       since: this.#timing.now(),
       lastExchange: null,
+      hadFalseMarks: false,
+    };
+    this.#hadFalseMarks = hadFalseMarks;
+    this.#status = {
+      up: false,
+      since,
+      lastExchange,
       inSync: false,
-      problem: null,
+      problem: this.#standing,
       stopped: false,
       unrecoverable: [],
       clockDifference: null,
@@ -146,10 +158,15 @@ export class HomeLink {
     this.#retry.ring();
   }
 
-  /** The transport leads to another address now. What was wrong at the old one is over. */
-  moved(): void {
-    this.#hasMoved = true;
-    this.retry();
+  /** Resolves when the link is up for the first time, or when it is known why not, or when it is closed. */
+  tried(): Promise<void> {
+    return this.#tried.promise;
+  }
+
+  /** For the link that takes the place of this one, after `close`. */
+  get past(): Past {
+    const { since, lastExchange } = this.#status;
+    return { since, lastExchange, hadFalseMarks: this.#hadFalseMarks };
   }
 
   /** For the certificate calls of 8.6. Fails without a session. */
@@ -180,6 +197,7 @@ export class HomeLink {
       await this.#rest(error);
     }
     this.#set({ up: false, inSync: false });
+    this.#tried.resolve();
   }
 
   /** The pause after a session has ended with this error. */
@@ -193,7 +211,6 @@ export class HomeLink {
       : reactTo(error, this.#failures);
     if (problem === 'failed') this.#report(error);
     this.#pausing = pause !== 0;
-    this.#hasMoved = false;
     // Before anybody is told, because that can already lead to `retry`.
     const over = pause === null
       ? this.#retry.next(signal)
@@ -207,11 +224,14 @@ export class HomeLink {
       stopped: pause === null,
       unrecoverable: lost,
     });
-    if (this.#pausing) this.#needs.giveUp();
+    if (this.#pausing) {
+      this.#needs.giveUp();
+      this.#tried.resolve();
+    }
     await over;
     this.#pausing = false;
-    // The admin has acted, so what stopped the link may be over. And nothing is known yet about another address.
-    if (pause === null || this.#hasMoved) {
+    // The admin has acted, so what stopped the link may be over.
+    if (pause === null) {
       this.#set({
         stopped: false,
         problem: this.#standing,
@@ -261,6 +281,7 @@ export class HomeLink {
       : answer.processed;
     this.#pulled = this.#pushed = false;
     this.#set({ up: true });
+    this.#tried.resolve();
     return peerHas;
   }
 

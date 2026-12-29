@@ -228,54 +228,47 @@ export async function enroll(
   return { node: answerOf(enrollResponse, answer).node, peer };
 }
 
+/** A refusal in an ended session says nothing about the present one. A `LinkFailure` stays true. */
+const ifEnded = (present: () => boolean) => (error: unknown): never => {
+  if (error instanceof LinkError && !present()) {
+    throw new LinkError('hello_needed');
+  }
+  throw error;
+};
+
 type SessionCall = Exclude<CallName, 'hello'>;
 
+/** The way to one address, for good. Another address needs another client. */
 export class LinkClient {
-  #url: string | null;
-  readonly #pin: string;
-  readonly #credential: Credential;
-  readonly #lookup?: LookupFunction;
   #session: string | null = null;
   /** Counts the calls of `hello`: only the last one may begin a session. */
   #hellos = 0;
-  /** Aborted when the address changes. */
-  #moved = new AbortController();
 
-  /** `url` is `null` while Home has no address for the link. */
+  /** `url` is `null` when Home has no address for the link: then every call fails. */
   constructor(
-    { url, pin }: { url: string | null; pin: string },
-    credential: Credential,
-    lookup?: LookupFunction,
+    private readonly peer: Omit<LinkPeer, 'url'> & { url: string | null },
+    private readonly credential: Credential,
+    private readonly lookup?: LookupFunction,
   ) {
+    const { url, pin } = peer;
     if ((url !== null && linkOrigin(url) === null) || !isPin(pin)) {
       throw new LinkFailure('wrong_peer');
     }
-    this.#url = url;
-    this.#pin = pin;
-    this.#credential = credential;
-    this.#lookup = lookup;
-  }
-
-  /** The same Facade at another address. Every call that is still open ends with `hello_needed`. */
-  move(url: string): void {
-    this.#url = url;
-    this.#session = null;
-    this.#hellos++;
-    this.#moved.abort();
-    this.#moved = new AbortController();
   }
 
   /** Begins a session. Answers to calls of the session before are no longer accepted. */
   async hello(state: State, signal?: AbortSignal): Promise<HelloResponse> {
     this.#session = null;
     const mine = ++this.#hellos;
+    const present = () => this.#hellos === mine;
     const answer = await this.#exchange({
       method: 'POST',
       path: calls.hello.path,
       body: { protocols: [PROTOCOL], ...state },
       deadline: callDeadline('hello'),
       signal,
-    }, () => this.#hellos === mine);
+    }).catch(ifEnded(present));
+    if (!present()) throw new LinkError('hello_needed');
     const response = answerOf(calls.hello.response, answer);
     this.#session = response.session;
     return response;
@@ -289,6 +282,7 @@ export class LinkClient {
   ): Promise<ResponseOf<Name>> {
     const session = this.#session;
     if (session === null) throw new LinkError('hello_needed');
+    const present = () => this.#session === session;
     const { method, path, response } = calls[name];
     const query = name === 'all'
       ? cursorQuery(request as { cursor?: string })
@@ -301,36 +295,16 @@ export class LinkClient {
       deadline: callDeadline(name),
       answerWithin: answerDeadline(name, (request as { wait?: number }).wait),
       signal,
-    }, () => this.#session === session);
+    }).catch(ifEnded(present));
+    if (!present()) throw new LinkError('hello_needed');
     return answerOf(response, answer) as ResponseOf<Name>;
   }
 
-  /**
-   * A refusal in an ended session says nothing about the present one, and a failure at an old address nothing about the
-   * new one. Any other `LinkFailure` stays true.
-   */
-  async #exchange(
-    { signal, ...options }: Exchange,
-    present: () => boolean,
-  ): Promise<unknown> {
-    if (this.#url === null) throw new LinkFailure('no_address');
-    const peer = { url: this.#url, pin: this.#pin };
-    const moved = this.#moved.signal;
-    let answer: unknown;
-    try {
-      answer = await exchange(peer, this.#credential, {
-        ...options,
-        signal: signal ? AbortSignal.any([signal, moved]) : moved,
-        lookup: this.#lookup,
-      });
-    } catch (error) {
-      if (moved.aborted || (error instanceof LinkError && !present())) {
-        throw new LinkError('hello_needed');
-      }
-      throw error;
-    }
-    if (!present()) throw new LinkError('hello_needed');
-    return answer;
+  async #exchange(options: Exchange): Promise<unknown> {
+    const { url, pin } = this.peer;
+    if (url === null) throw new LinkFailure('no_address');
+    const { credential, lookup } = this;
+    return await exchange({ url, pin }, credential, { ...options, lookup });
   }
 }
 

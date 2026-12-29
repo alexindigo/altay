@@ -3,10 +3,19 @@ import { assert, assertEquals, assertRejects } from '@std/assert';
 import { createServer } from 'node:https';
 import { createLinkCredential } from '#altay/net/certificate.ts';
 import { backUp, restore } from '#altay/program/backup.ts';
+import { formatPosition, newId } from '#altay/crypto/ids.ts';
+import { decodePairingCode } from '#altay/net/pairing-code.ts';
+import { CertificateAtHome } from '#altay/program/certificate-at-home.ts';
 import { databaseIn } from '#altay/program/data-folder.ts';
+import { LinkAtHome } from '#altay/program/link-at-home.ts';
+import { createLog } from '#altay/program/log.ts';
 import { forgetHome } from '#altay/program/unpair.ts';
 import { openReader, openWriter, rows } from '#altay/store/database.ts';
-import { readLink, writeLink } from '#altay/store/link/keep.ts';
+import {
+  readLink,
+  StoredHomeCertificate,
+  writeLink,
+} from '#altay/store/link/keep.ts';
 import {
   addDevice,
   browserAt,
@@ -18,6 +27,7 @@ import {
   shownBy,
   until,
 } from './household.ts';
+import { appendEntries, readNode } from '#altay/store/log.ts';
 import type { Browser } from '../admin/web.ts';
 import {
   FACADE_AT,
@@ -27,6 +37,7 @@ import {
   NEW_FACADE_AT,
 } from './network.ts';
 import { Phone } from './phones.ts';
+import { TestNode } from '../store/setup.ts';
 import { event, type Home } from './setup.ts';
 
 const kinds = (lines: string[]) => lines.map((line) => line.split(' ')[1]);
@@ -196,6 +207,63 @@ Deno.test('the public name leads to Home for Home itself, and the link has an ad
   });
   assert(folder.dns.asked.includes(FACADE_NAME));
   assert(!folder.dns.asked.includes(NAME));
+});
+
+Deno.test('what comes from an earlier address never counts for the next one', async () => {
+  await using house = new Household();
+  await using node = new TestNode();
+  await house.startFacade();
+  const { link: port } = house.facadePorts;
+  // It accepts every connection and never says a word.
+  using silent = Deno.listen({ hostname: '127.0.0.9', port: port! });
+  const arrived = Promise.withResolvers<void>();
+  const connections: Deno.Conn[] = [];
+  void (async () => {
+    for await (const connection of silent) {
+      connections.push(connection);
+      arrived.resolve();
+    }
+  })();
+  let atMove = () => {};
+  const stored = new StoredHomeCertificate(node.store);
+  await using link = new LinkAtHome({
+    store: node.store,
+    certificate: new CertificateAtHome({ stored, files: null, name: '' }),
+    log: createLog('info', (line) => {
+      if (line.includes(' address-changed')) atMove();
+    }),
+    publicName: NAME,
+  });
+  await link.pair(decodePairingCode(house.pairingCode())!, FACADE_AT);
+  await until(() => Promise.resolve(link.link()?.inSync), 'the exchange');
+
+  // Somebody saves something in the moment of the change, while the old session is still up.
+  const { store } = node;
+  const saved: Promise<void>[] = [];
+  atMove = () => {
+    saved.push(store.write((db) => {
+      const at = formatPosition(store.run, readNode(db).seq + 1);
+      const entry = { at, type: 'device-removed', device: newId() } as const;
+      store.commit(() => appendEntries(db, store.run, [entry]));
+      return Promise.resolve();
+    }));
+  };
+  await link.changeAddress('127.0.0.8');
+  const { state, unanswered, address } = link.link()!;
+  assertEquals([state, unanswered, address], ['down', true, '127.0.0.8']);
+  await Promise.all(saved);
+  atMove = () => {};
+
+  // Another change while Home still waits for the first one: both have an answer.
+  let hasAnswer = false;
+  const first = link.changeAddress('127.0.0.9').then(() => hasAnswer = true);
+  await arrived.promise;
+  await link.changeAddress(FACADE_AT);
+  assertEquals(link.link()?.state, 'up');
+  await new Promise((resolve) => setTimeout(resolve));
+  assertEquals([hasAnswer, link.link()?.address], [true, FACADE_AT]);
+  await first;
+  for (const connection of connections) connection.close();
 });
 
 Deno.test('a Home that knows only the public name asks for an address', async () => {

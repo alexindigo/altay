@@ -9,7 +9,6 @@ import type { AddressInfo } from 'node:net';
 import { connect } from 'node:tls';
 import {
   createLinkCredential,
-  type Credential,
   pinOfCertificate,
 } from '#altay/net/certificate.ts';
 import { MAX_BODY_BYTES, MAX_ENROLL_BYTES } from '#altay/net/link-calls.ts';
@@ -378,10 +377,9 @@ Deno.test('an answer is not given to a Home that was unpaired meanwhile', async 
 /** A Facade that answers in an order of the test's choice. */
 async function withScript(
   answer: (path: string) => Promise<[status: number, body: unknown]>,
-  run: (client: LinkClient, url: string) => Promise<void>,
-  key?: Credential,
+  run: (client: LinkClient) => Promise<void>,
 ) {
-  const facade = key ?? await createLinkCredential();
+  const facade = await createLinkCredential();
   const server = createServer(
     { ...facade, minVersion: 'TLSv1.3' },
     async (request, response) => {
@@ -398,7 +396,7 @@ async function withScript(
     pin: pinOfCertificate(facade.cert),
   };
   try {
-    await run(new LinkClient(peer, await createLinkCredential()), peer.url);
+    await run(new LinkClient(peer, await createLinkCredential()));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -461,36 +459,10 @@ Deno.test('a refusal from an ended session does not count either', async () => {
   });
 });
 
-Deno.test('after a move nothing from the old address counts', async () => {
-  const facade = await createLinkCredential();
-  const arrived = Promise.withResolvers<void>();
-  await withScript((path) =>
-    Promise.resolve(
-      path === 'hello' ? [200, helloAnswer('b')] : [507, {
-        error: 'storage_full',
-      }],
-    ), async (_, url) => {
-    await withScript(() => {
-      arrived.resolve();
-      return new Promise(() => {}); // It never answers.
-    }, async (client) => {
-      const old = refused(client.hello(emptyState()));
-      await arrived.promise;
-      client.move(url);
-      assertEquals(await refused(client.call('getTls', {})), 'hello_needed');
-      assertEquals(await old, 'hello_needed');
-      assertEquals((await client.hello(emptyState())).session, 'b'.repeat(26));
-      assertEquals(await refused(client.call('getTls', {})), 'storage_full');
-    }, facade);
-  }, facade);
-});
-
-Deno.test('without an address nothing is sent, until there is one', async () => {
+Deno.test('without an address nothing is sent', async () => {
   await withLink({ paired: true }, async ({ peer, home }) => {
     const client = new LinkClient({ ...peer, url: null }, home);
     assertEquals(await refused(client.hello(emptyState())), 'no_address');
-    client.move(peer.url);
-    await client.hello(emptyState());
   });
 });
 

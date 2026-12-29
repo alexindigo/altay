@@ -13,6 +13,7 @@ import {
   HomeLink,
   type LinkStatus,
   type LinkTransport,
+  type Past as LinkPast,
 } from '#altay/link/home.ts';
 import type { LookupFunction } from 'node:net';
 import {
@@ -140,8 +141,13 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
       );
       if (url === null) return null;
       this.#log.info('address-changed');
-      this.#running.move(url);
-      return this.#running;
+      // Nothing from the old address can come any more when the new one begins.
+      const old = this.#running;
+      await old.close();
+      return await this.#connect(
+        { ...pairedPeer(this.#store)!, url },
+        old.past,
+      );
     });
     await running?.tried();
     return running !== null;
@@ -214,13 +220,13 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
     });
   }
 
-  async #connect(peer: Peer): Promise<void> {
+  async #connect(peer: Peer, past?: Past): Promise<Running> {
     const credential = await linkCredential(this.#store);
     const { publicName, lookup } = this.#options;
     // A pairing from before the link had an address of its own, or a name that has become the public one.
     const isUnknown = isPublicName(placeOf(peer.url).address, publicName);
     const url = isUnknown ? null : peer.url;
-    this.#running = new Running(
+    return this.#running = new Running(
       this.#links,
       new LinkClient({ url, pin: peer.pin }, credential, lookup),
       {
@@ -229,6 +235,7 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
       },
       this.#certificate,
       this.#log,
+      past,
     );
   }
 
@@ -242,12 +249,16 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
 /** Where Home connects. `address` is `null` while it has none for the link. */
 type Where = Pick<View, 'address' | 'port'>;
 
-/** One pairing, from its start to its end. */
+/** What a connection leaves to the one after it, when only the address has changed. */
+type Past = { link: LinkPast; history: LinkHistory };
+
+/** The connection to one address, from its start to its end. Another address begins another one. */
 class Running {
   readonly #link: HomeLink;
   readonly #certificate: CertificateAtHome;
   readonly #log: Log;
-  readonly #history = new LinkHistory();
+  /** Of the whole pairing. */
+  readonly #history: LinkHistory;
   readonly #stop = new AbortController();
   readonly #asking: Promise<void>;
   /** Ends the pause before the next question about the certificate. */
@@ -255,20 +266,18 @@ class Running {
   #isTrying = false;
   /** The last try ended without any answer. */
   #isUnanswered = false;
-  #where: Where;
-  /** Since the last move: whether anything came of it. */
-  #outcome = Promise.withResolvers<void>();
-  readonly #client: LinkClient;
+  readonly #where: Where;
   #last = { up: false, problem: null as LinkProblem | null };
 
   constructor(
     store: LinkStore,
-    client: LinkClient,
+    client: LinkTransport,
     where: Where,
     certificate: CertificateAtHome,
     log: Log,
+    past?: Past,
   ) {
-    this.#client = client;
+    this.#history = past?.history ?? new LinkHistory();
     this.#where = where;
     this.#certificate = certificate;
     this.#log = log;
@@ -277,6 +286,7 @@ class Running {
       transport: this.#watched(client),
       onStatus: (status) => this.#note(status),
       report: (error) => log.error('link-failed', kindOf(error)),
+      past: past?.link,
     });
     this.#history.note('down', Date.now());
     this.#link.start();
@@ -308,25 +318,20 @@ class Running {
     this.#link.retry();
   }
 
-  /** The same Facade at another address. */
-  move(url: string): void {
-    this.#where = placeOf(url);
-    this.#client.move(url);
-    this.#isUnanswered = false;
-    this.#outcome = Promise.withResolvers();
-    this.#link.moved();
+  /** Resolves when the link is up, or when it is known why not, or at the end. */
+  tried(): Promise<void> {
+    return this.#link.tried();
   }
 
-  /** Resolves when the link is up at the present address, or when it is known why not. */
-  tried(): Promise<void> {
-    return this.#outcome.promise;
+  /** After `close`. */
+  get past(): Past {
+    return { link: this.#link.past, history: this.#history };
   }
 
   async close(): Promise<void> {
     this.#stop.abort();
     this.#wake();
     await this.#link.close();
-    this.#outcome.resolve();
     await this.#asking;
   }
 
@@ -361,7 +366,6 @@ class Running {
     this.#history.note(up ? 'up' : 'down', Date.now());
     const last = this.#last;
     this.#last = { up, problem };
-    if (up || problem !== null || this.#isUnanswered) this.#outcome.resolve();
     if (up && !last.up) {
       this.#log.info('link-up');
       this.#wake();
