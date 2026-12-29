@@ -55,11 +55,22 @@ function shapes(name: IconName): string {
     .replace(/<\/svg>\s*$/, '');
 }
 
+/** Arrows stand at the end of a line or a field. Empty room beside the drawing would add to the distance there. */
+const drawnFromTo: Partial<Record<IconName, [number, number]>> = {
+  more: [6, 18],
+};
+
+/** The whole square of the set, or for an arrow only its drawing, with half the width of the line on both sides. */
+function viewBoxOf(name: IconName): string {
+  const [from, to] = drawnFromTo[name] ?? [1, 23];
+  return `${from - 1} 0 ${to - from + 2} 24`;
+}
+
 export function Icon(props: { name: IconName }) {
   return (
     <svg
       class='icon'
-      viewBox='0 0 24 24'
+      viewBox={viewBoxOf(props.name)}
       aria-hidden='true'
       innerHTML={shapes(props.name)}
     />

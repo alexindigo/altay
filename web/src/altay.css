@@ -48,6 +48,7 @@
   --l: 24px;
   --xl: 32px;
   --control: 12px;
+  --field: 12px;
   --panel: 20px;
   --pill: 99px;
   --duration: 120ms;
@@ -150,7 +151,7 @@ small {
   line-height: 1.4;
 }
 .icon {
-  width: var(--icon-size);
+  width: auto;
   height: var(--icon-size);
   flex: none;
   vertical-align: middle;
@@ -557,9 +558,9 @@ form,
   gap: var(--xs);
   font-weight: 700;
 }
+/* A field keeps `--field` free on all sides, whatever is in it: text, an arrow, a scroll bar, a button of the browser. */
 input,
-select,
-textarea {
+.frame {
   font: inherit;
   /* iOS zooms into a field with smaller text, and does not zoom back. */
   font-size: max(16px, 1em);
@@ -567,13 +568,62 @@ textarea {
   border: 1px solid var(--border);
   background: var(--paper);
   border-radius: var(--control);
-  padding: 10px 12px;
   width: 100%;
   min-height: 44px;
   font-weight: 400;
 }
-textarea {
+input {
+  padding: var(--field);
+  line-height: 1.2;
+}
+/* The field around a control whose own padding does not hold everything that is drawn in it. */
+.frame {
+  --mark: .75em;
+  display: grid;
+  align-items: center;
+}
+.frame > * {
+  grid-area: 1/1;
+}
+.frame > :is(select,textarea) {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  background: inherit;
+  border: 0;
+  border-radius: inherit;
+  width: 100%;
+  outline: none;
+}
+.frame:has(:focus-visible) {
+  outline: 3px solid var(--action);
+  outline-offset: 3px;
+}
+/* A long name ends before the arrow. */
+.frame > select {
+  line-height: 1.2;
+  padding: var(--field);
+  padding-inline-end: calc(var(--field) + var(--mark) + var(--field));
+  text-overflow: ellipsis;
+}
+.frame > .icon {
+  width: var(--mark);
+  height: auto;
+  justify-self: end;
+  margin-inline-end: var(--field);
+  pointer-events: none;
+}
+/* Browsers put the scroll bar and the handle beside the padding, but inside the border. */
+.frame > textarea {
+  border: var(--field) solid transparent;
+  padding: 0 var(--xs) 0 0;
+  line-height: 1.35;
   resize: vertical;
+}
+@media (forced-colors:active) {
+  .frame > textarea {
+    border-color: Field;
+  }
 }
 input:disabled {
   background: var(--bg);
@@ -1007,7 +1057,8 @@ button.plain:hover:not(:disabled) {
   color: var(--danger);
   font-weight: 700;
 }
-[aria-invalid=true] {
+input[aria-invalid=true],
+.frame:has([aria-invalid=true]) {
   border-color: var(--danger);
   box-shadow: 0 0 0 1px var(--danger);
 }

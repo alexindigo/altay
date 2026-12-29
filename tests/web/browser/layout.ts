@@ -44,3 +44,37 @@ export const smallFields =
   .map((field) => [field.name || field.id, parseFloat(getComputedStyle(field).fontSize)])
   .filter(([, size]) => !(size >= 16))
   .map(([name, size]) => name + ' has ' + size + ' px')`;
+
+/**
+ * What stands in a field has the same distance to its edge on all sides, and a long text ends before the arrow. An arrow
+ * of the browser counts as standing at the edge: it ignores the padding. Also those in a closed menu.
+ */
+export const fieldProblems = `(() => {
+  const problems = [];
+  const px = (style, name) => parseFloat(style[name]);
+  const closed = [...document.querySelectorAll('details:not([open])')];
+  for (const el of closed) el.open = true;
+  for (const el of document.querySelectorAll('input:not([type=radio], [type=checkbox]), select, textarea')) {
+    if (!el.checkVisibility()) continue;
+    const style = getComputedStyle(el), box = el.getBoundingClientRect();
+    const field = (el.closest('.frame') ?? el).getBoundingClientRect();
+    // The scroll bar and the handle of a text area lie beside its padding.
+    const room = (side) => px(style, 'border' + side + 'Width') + (el.matches('textarea') ? 0 : px(style, 'padding' + side));
+    const inside = { left: box.left + room('Left'), right: box.right - room('Right'), top: box.top + room('Top'), bottom: box.bottom - room('Bottom') };
+    const arrow = el.parentElement.querySelector(':scope > .icon path:not([stroke=none])')?.getBoundingClientRect();
+    if (el.matches('select')) {
+      const textEnds = inside.right;
+      const line = arrow ? px(getComputedStyle(el.nextElementSibling), 'strokeWidth') * el.nextElementSibling.getScreenCTM().a / 2 : 0;
+      const own = style.appearance === 'none' && arrow;
+      inside.right = own ? arrow.right + line : box.right - px(style, 'borderRightWidth');
+      if (own && textEnds > arrow.left - line) problems.push((el.name || el.id) + ': the text runs under the arrow');
+      if (own && Math.abs(arrow.top + arrow.bottom - field.top - field.bottom) > 1) problems.push((el.name || el.id) + ': the arrow is not in the middle');
+    }
+    const sides = [inside.left - field.left, field.right - inside.right, inside.top - field.top, field.bottom - inside.bottom];
+    if (sides.some((side) => Math.abs(side - sides[0]) > 0.5)) {
+      problems.push((el.name || el.id) + ': left, right, top, bottom are ' + sides.map((side) => side.toFixed(1)).join(', '));
+    }
+  }
+  for (const el of closed) el.open = false;
+  return problems;
+})()`;
