@@ -676,7 +676,12 @@ Deno.test('refusals keep their code, and unexpected failures say nothing', async
     const answer = await raw(peer, home, {
       path: '/link/v1/resume',
       headers: { 'altay-session': session },
-      body: JSON.stringify({ home: `${RUN}.1`, facade: null, runs: [] }),
+      body: JSON.stringify({
+        home: `${RUN}.1`,
+        facade: null,
+        runs: [],
+        salt: `${'A'.repeat(43)}=`,
+      }),
     });
     assertEquals(answer, {
       status: 500,

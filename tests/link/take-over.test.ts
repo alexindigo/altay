@@ -11,7 +11,7 @@ import { newId } from '#altay/crypto/ids.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
 import { allCleared, clearConflictsBefore } from '#altay/store/cleared.ts';
 import { rows, run } from '#altay/store/database.ts';
-import { readNode } from '#altay/store/log.ts';
+import { readNode, saltOf } from '#altay/store/log.ts';
 import { listRefused } from '#altay/store/refused.ts';
 import {
   readExchange,
@@ -37,6 +37,7 @@ import {
   requireConsistent,
   shownIn,
   TestNode,
+  USER,
   withCollections,
 } from '../store/setup.ts';
 
@@ -83,7 +84,7 @@ async function exchange(
   const { falseRemovals: wrong } = result;
   if (stopAfter === 'merged') return { full, lost: null, wrong };
   for (const page of h.mergePages()) await f.putAside(page, go);
-  await f.resume(result.merged, h.runs(), go);
+  await f.resume(result.merged, h.runs(), h.salt(), go);
   await h.resumed(answer.runs, go);
   return { full, lost: null, wrong };
 }
@@ -209,6 +210,32 @@ Deno.test('after a rollback the lower access counts, and every difference is lis
       ],
     );
     assertEquals((await exchange(both.home, both.facade)).full, false);
+  });
+});
+
+Deno.test('a Facade gets the salt with its first full exchange, and a restored Home sends the same one', async () => {
+  await withBoth(async (both) => {
+    const entry = newEntry('a');
+    const phone = await newPhone([entry]);
+    await addToHome(both.home, [entry], [phone]);
+    const salt = both.home.store.look(saltOf);
+    const isSignedIn = async () => {
+      for (const { store, vault } of [both.home, both.facade]) {
+        assertEquals(store.look(saltOf), salt);
+        assert(await vault.unlock(USER, phone.password) !== null);
+      }
+    };
+    assertEquals(both.facade.store.look(saltOf), null);
+    await exchange(both.home, both.facade);
+    await isSignedIn();
+    await rollBack(both, async () => {
+      await setCollections(both.home.store, phone.account, [
+        { ...entry, access: 'read' },
+      ]);
+      await exchange(both.home, both.facade);
+    });
+    assertEquals((await exchange(both.home, both.facade)).full, true);
+    await isSignedIn();
   });
 });
 

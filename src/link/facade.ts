@@ -1,6 +1,7 @@
 // The Facade's side of the exchange: what it does for each call of Home. See the Home-Facade API, 8.4, 8.5
 // and 11.3. The certificate calls of 8.6 are not here.
 import type { Cut, Id } from '#altay/contract/ids.ts';
+import { fromBase64 } from '#altay/crypto/bytes.ts';
 import type { LinkCall, LinkHandlers } from '#altay/net/link-server.ts';
 import { LinkError } from '#altay/net/link-error.ts';
 import { WrongCutError } from '#altay/store/link/link-store.ts';
@@ -69,8 +70,8 @@ export class FacadeLink {
         await store.putAside(page, guard);
         return {};
       }),
-      resume: this.#call(async ({ home, runs }, _call, guard) => {
-        await store.resume(home, runs, guard);
+      resume: this.#call(async ({ home, runs, salt }, _call, guard) => {
+        await store.resume(home, runs, fromBase64(salt), guard);
         return {};
       }),
     };

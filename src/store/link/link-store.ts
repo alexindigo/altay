@@ -8,6 +8,7 @@ import type {
   Revision,
   State,
 } from '#altay/contract/revision.ts';
+import type { Bytes } from '#altay/crypto/bytes.ts';
 import type { AllPage, MergePage } from '#altay/net/link-calls.ts';
 import { changeKeyrings, prepareAccess } from '../access.ts';
 import type { CatchUp } from '../catch-up.ts';
@@ -22,6 +23,8 @@ import {
   isOwn,
   readNode,
   type Role,
+  saltOf,
+  setSalt,
 } from '../log.ts';
 import { prepareRefused } from '../refuse.ts';
 import type { Store } from '../store.ts';
@@ -118,6 +121,11 @@ export class LinkStore {
 
   runs(): Run[] {
     return this.#look(runsOf);
+  }
+
+  /** Home: for device passwords. */
+  salt(): Bytes {
+    return this.#look(saltOf)!;
   }
 
   contains(cut: Cut): boolean {
@@ -404,6 +412,7 @@ export class LinkStore {
   async resume(
     home: Position,
     runs: readonly Run[],
+    salt: Bytes,
     guard: Guard,
   ): Promise<void> {
     const store = this.#store;
@@ -415,6 +424,7 @@ export class LinkStore {
       const apply = await prepareResume(store, db, home, runs);
       return store.commit(() => {
         guard();
+        setSalt(db, salt);
         return apply();
       });
     });

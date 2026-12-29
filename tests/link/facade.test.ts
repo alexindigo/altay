@@ -16,6 +16,7 @@ import { idle } from './idle.ts';
 import { SimTime } from './network.ts';
 
 const RUN = newId();
+const SALT = `${'A'.repeat(43)}=`;
 const STATE = {
   time: 1,
   head: null,
@@ -89,7 +90,7 @@ Deno.test('an ended session changes nothing', async () => {
         link.handlers.push({ after: null, answers: 0, ...page(entry) }, call),
       () =>
         link.handlers.resume(
-          { home: `${RUN}.1`, facade: null, runs: [] },
+          { home: `${RUN}.1`, facade: null, runs: [], salt: SALT },
           call,
         ),
       () => link.handlers.hello(STATE, call),

@@ -20,6 +20,7 @@ import {
   newEntry,
   newPhone,
   open,
+  QUICK_LOGINS,
   send,
   TestNode,
   USER,
@@ -150,7 +151,7 @@ async function make(folder: string, count: number): Promise<void> {
 
 /** The server process. Says its port, and ends when its input ends. */
 async function serve(path: string, role: Role): Promise<void> {
-  const store = new Store({ path, role });
+  const store = new Store({ path, role, logins: QUICK_LOGINS });
   const handler = await createDav({
     vault: new StoreVault(store, content),
     content,

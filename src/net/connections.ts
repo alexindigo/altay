@@ -3,9 +3,9 @@ import { isIPv4 } from 'node:net';
 
 /**
  * What counts as one address: an IPv4 address, or the first half of an IPv6 address, because a home or
- * a rented server gets that many IPv6 addresses at once.
+ * a rented server gets that many IPv6 addresses at once. `length`: in blocks of 16 bits.
  */
-export function addressGroup(address: string | undefined): string {
+export function addressGroup(address: string | undefined, length = 4): string {
   const text = (address ?? '').split('%')[0].toLowerCase();
   const mapped = text.replace(/^::ffff:/, '');
   if (isIPv4(mapped)) return mapped;
@@ -16,7 +16,7 @@ export function addressGroup(address: string | undefined): string {
     while (parts.length + rest < 8) parts.push('0');
     if (back) parts.push(...back.split(':'));
   }
-  return parts.slice(0, 4).map((part) => part.replace(/^0+(?=.)/, ''))
+  return parts.slice(0, length).map((part) => part.replace(/^0+(?=.)/, ''))
     .join(':');
 }
 

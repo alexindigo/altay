@@ -126,8 +126,10 @@ again with the last command: the code for the next section comes after that.
 At the first start the log has a line with a code:
 
 ```text
-info setup code=xxxx-xxxx-xxxx-xxxx
+info setup code=walnut-candle-oyster-velvet
 ```
+
+Yours has other words. Capital letters, spaces and hyphens do not matter.
 
 If it is not there yet, wait a few seconds and look again. Only someone who can
 read the log can make the first admin. A restart makes a new code, and the code
@@ -145,8 +147,8 @@ is gone when there is an admin.
    and the name of the first calendar. An address book is made with it.
 3. Under **People**, add the others in your family.
 4. Under **Devices**, add each phone and computer. Every device gets its own
-   password, which is shown only this once. If it is lost, add the device again.
-   An iPhone or a Mac can load a profile instead of typing.
+   password of four words, which is shown only this once. If it is lost, add the
+   device again. An iPhone or a Mac can load a profile instead of typing.
 
 A device can only be added when Altay has a public name and a certificate that
 is valid.
@@ -488,6 +490,12 @@ normally within a day.
 - When a device or a browser was last at home is written to the disk only with
   the next change that somebody makes, or when Altay is stopped. After a power
   cut the pages can show an earlier time, until the device comes again.
+- Device passwords are four words, so checking one is slow on purpose: about a
+  third of a second or more, and 64 MiB of memory. Altay does it once for each
+  device after a restart, and again when a device was away for more than a day.
+  If many come at once, for example when strangers try passwords at the public
+  server, a new device may have to wait. Its app gets 503 then, not "wrong
+  password", and tries again.
 - One data folder is for one running Altay. A second one does not start.
 - Do not put Altay behind a proxy that ends HTTPS: the proxy would see the
   passwords, and Altay could not tell apps apart by their address.

@@ -2,7 +2,6 @@
 // profiles.
 import type { Id } from '#altay/contract/ids.ts';
 import { newId } from '#altay/crypto/ids.ts';
-import { formatPassword } from '#altay/crypto/password.ts';
 import {
   addDevice,
   deviceIn,
@@ -383,7 +382,6 @@ export class Administration {
       name: typed,
     });
     const device = await store.read((db) => Promise.resolve(deviceIn(db, id)));
-    const text = formatPassword(password).replaceAll('-', ' ').toUpperCase();
     const isApple = kind === 'iphone' || kind === 'mac';
     const ticket = !isApple ? null : this.profiles.add(
       id,
@@ -391,13 +389,13 @@ export class Administration {
         device: id,
         deviceName: device.name,
         username: device.person.username,
-        password: text.replaceAll(' ', '').toLowerCase(),
+        password,
         address,
       }),
     );
     return {
       device,
-      password: text,
+      password,
       server: serverUrl(address),
       profile: ticket && `/api/v1/profiles/${ticket}`,
     };

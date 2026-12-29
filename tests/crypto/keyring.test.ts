@@ -5,7 +5,7 @@ import { openKeyring, sealKeyring } from '#altay/crypto/keyring.ts';
 import { deviceKeys } from '#altay/crypto/keys.ts';
 import { counting, KEYRING, sampleId, sampleRoot } from './sample.ts';
 
-const { verifier, unlock } = await deviceKeys(counting(0, 20));
+const { verifier, unlock } = await deviceKeys(counting(0, 32));
 const DEVICE = { device: sampleId(1), version: 3, verifier };
 
 Deno.test('a keyring opens with its password', async () => {
@@ -40,7 +40,7 @@ Deno.test('a change of any field, or another password, is refused', async () => 
       assertEquals(error.cause, undefined);
     }
   }
-  const wrong = await deviceKeys(counting(1, 20));
+  const wrong = await deviceKeys(counting(1, 32));
   await assertRejects(() => openKeyring(wrong.unlock, record), OpenError);
   await assertRejects(() => openKeyring(counting(0, 5), record), OpenError);
 });
