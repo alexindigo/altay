@@ -32,7 +32,6 @@ import {
 } from './access.ts';
 import { endAccess } from './admin/change.ts';
 import { personById } from './admin/household.ts';
-import { isSeenDue, noteSeen } from './admin/seen.ts';
 import { BEHIND, describe } from './collection.ts';
 import { Draft } from './draft.ts';
 import { isSealable, moveItem, toResult } from './edit.ts';
@@ -64,7 +63,6 @@ export class StoreVault implements Vault {
     if (typed === null) return null;
     const { verifier, unlock } = await deviceKeys(typed);
     const store = this.#store;
-    let isDue = false;
     const device = await store.read(async (db) => {
       if (readNode(db).filled === 0) throw new NotFilledError();
       const record = deviceByVerifier(db, verifier);
@@ -72,12 +70,10 @@ export class StoreVault implements Vault {
       const keyring = await openKeyring(unlock, record);
       if (keyring.username !== username) return null;
       const { account } = keyring;
-      isDue = isSeenDue(db, record.device, store.clock());
+      store.lastUse.noteDevice(db, record.device, store.clock());
       return { id: record.device, unlock, account, username };
     });
     if (device === null) return null;
-    // The app does not wait for this. It can only fail when the store closes.
-    if (isDue) noteSeen(store, device.id).catch(() => {});
     return new StoredSession(store, this.#content, device);
   }
 }

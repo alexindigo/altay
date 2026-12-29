@@ -112,6 +112,27 @@ async function rest(): Promise<void> {
   for (let i = 0; i < 30; i++) await idle();
 }
 
+Deno.test('a read that asks the Facade does not wait for a write at Home', async () => {
+  await withHome(async ({ home, link }) => {
+    link.start();
+    await rest();
+    assert(link.status.inSync);
+    const end = Promise.withResolvers<void>();
+    const writing = home.store.write(() => end.promise);
+    let hasCaughtUp = false;
+    const reading = home.store.catchUps.now()
+      .then((done) => hasCaughtUp = done);
+    try {
+      await rest();
+      assertEquals(hasCaughtUp, true);
+    } finally {
+      end.resolve();
+      await writing;
+      await reading;
+    }
+  });
+});
+
 Deno.test('it is known when Home has tried for the first time', async () => {
   const isSettled = async (promise: Promise<void>) => {
     let settled = false;

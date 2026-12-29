@@ -207,14 +207,17 @@ export class LinkStore {
       );
     }
     requireOrder(after, { entries, through });
+    const requireCut = (db: Database) => {
+      guard();
+      const { processed } = readCuts(db);
+      if (processed !== after) throw new WrongCutError(processed);
+    };
+    // Nothing is written, so whoever only reads and has asked the peer first does not wait for a write here.
+    if (entries.length === 0 && through === after) {
+      return this.#look(requireCut);
+    }
     const removes = entries.some(({ type }) => type === 'device-removed');
     await this.#store.write(async (db) => {
-      const requireCut = () => {
-        guard();
-        const { processed } = readCuts(db);
-        if (processed !== after) throw new WrongCutError(processed);
-      };
-      if (entries.length === 0 && through === after) return requireCut();
       const revisions = entries.flatMap((entry): Revision[] =>
         entry.type === 'revision' ? [entry.revision] : []
       );
@@ -233,7 +236,7 @@ export class LinkStore {
         cleared.set(entry, await prepareCleared([entry]));
       }
       this.#store.commit(() => {
-        requireCut();
+        requireCut(db);
         const prepared = { arrivals, refused, cleared };
         applyEntries(this.#store, db, entries, prepared, this.#store.clock());
         // A log can have gaps, also at the end of a run.

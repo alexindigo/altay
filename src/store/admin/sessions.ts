@@ -17,7 +17,11 @@ export function sessionByHash(
   db: Database,
   hash: string,
 ): SessionRow | undefined {
-  return row(db, 'SELECT id, person, used FROM sessions WHERE hash = ?', hash);
+  return row(
+    db,
+    'SELECT id, person, last_use(id, used) AS used FROM sessions WHERE hash = ?',
+    hash,
+  );
 }
 
 /**
@@ -49,14 +53,6 @@ export async function beginSession(
       return true;
     });
     return Promise.resolve(isCurrent);
-  });
-}
-
-export async function useSession(store: Store, id: Id): Promise<void> {
-  await store.write((db) => {
-    const update = 'UPDATE sessions SET used = ? WHERE id = ?';
-    store.commit(() => run(db, update, store.clock(), id));
-    return Promise.resolve();
   });
 }
 
@@ -92,8 +88,8 @@ export function browsersOf(
   type BrowserRow = Omit<Browser, 'current'>;
   return rows<BrowserRow>(
     db,
-    `SELECT id, browser AS name, used AS lastUsed FROM sessions
-     WHERE person = ? ORDER BY id <> ?, used DESC, id`,
+    `SELECT id, browser AS name, last_use(id, used) AS lastUsed
+     FROM sessions WHERE person = ? ORDER BY id <> ?, lastUsed DESC, id`,
     person,
     current,
   ).map((one) => ({ ...one, current: one.id === current }));

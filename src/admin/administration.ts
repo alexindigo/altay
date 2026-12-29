@@ -25,11 +25,9 @@ import {
   beginSession,
   endSession,
   sessionByHash,
-  type SessionRow,
-  useSession,
 } from '#altay/store/admin/sessions.ts';
 import { changeSettings } from '#altay/store/admin/settings.ts';
-import { StorageFullError, type Store } from '#altay/store/store.ts';
+import type { Store } from '#altay/store/store.ts';
 import { browserName, hashSecret, newSecret } from './browser.ts';
 import { BusyError, Passwords } from './passwords.ts';
 import type { Exchange, PublicServer } from './ports.ts';
@@ -87,8 +85,6 @@ export type Entrance = { secret: string; signedIn: SignedIn };
 /** What a browser says about itself, and the secret that it had until now. */
 export type Client = { userAgent: string | null; secret: string | null };
 
-/** How exact the last use of a browser is. */
-const USED_STEP_MS = 60_000;
 /** Someone who has to wait for others, not for a pause. */
 const BUSY_MS = 10_000;
 const SETUP = 'setup';
@@ -246,18 +242,9 @@ export class Administration {
       return Promise.resolve(person && { person, session });
     });
     if (found === undefined) return null;
-    await this.#noteUse(found.session);
-    return { person: found.person, session: found.session.id };
-  }
-
-  /** The time is only for people to read, so a full disk is no reason to fail. */
-  async #noteUse({ id, used }: SessionRow): Promise<void> {
-    if (Math.abs(this.now - used) < USED_STEP_MS) return;
-    try {
-      await useSession(this.store, id);
-    } catch (error) {
-      if (!(error instanceof StorageFullError)) throw error;
-    }
+    const { person, session: { id, used } } = found;
+    this.store.lastUse.noteSession(id, used, this.now);
+    return { person, session: id };
   }
 
   async signOut({ person, session }: Visitor): Promise<void> {

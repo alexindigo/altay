@@ -4,6 +4,7 @@ import {
   assertRejects,
   assertStringIncludes,
 } from '@std/assert';
+import { databaseIn } from '#altay/program/data-folder.ts';
 import { run } from '#altay/store/database.ts';
 import { StartError } from '#altay/program/start-error.ts';
 import { Browser, type Web } from '../admin/web.ts';
@@ -71,6 +72,42 @@ Deno.test('from an empty folder to a device that syncs', async () => {
   });
   const lines = await folder.run(() => Promise.resolve());
   assertEquals(code(lines), undefined);
+});
+
+Deno.test('who only reads changes nothing on the disk, and is seen all the same', async () => {
+  await using folder = new HomeFolder();
+  const database = databaseIn(folder.data);
+  const files = () =>
+    ['', '-wal'].map((end) => Deno.readFileSync(`${database}${end}`));
+  const seenIn = async (browser: Browser) => {
+    const { devices } = await browser.call('GET /devices');
+    return devices.map(({ lastSeen }) => lastSeen);
+  };
+  let cookie: string | null = null;
+  let seen: (number | null)[] = [];
+  await folder.run(async (home) => {
+    const browser = await setUp(home);
+    cookie = browser.cookie;
+    const person = await addDevice(browser);
+    assertEquals(await seenIn(browser), [null]);
+    const before = files();
+    const calendar = await calendarOf({ send: home.send }, person);
+    const list = await home.send('PROPFIND', calendar, {
+      person,
+      headers: { depth: '1' },
+    });
+    await list.body?.cancel();
+    assertEquals(list.status, 207);
+    seen = await seenIn(browser);
+    assert(seen[0] !== null);
+    assertEquals(files(), before);
+  });
+  // The time is not lost when Home is stopped.
+  await folder.run(async (home) => {
+    const browser = browserAt(home);
+    browser.cookie = cookie;
+    assertEquals(await seenIn(browser), seen);
+  });
 });
 
 Deno.test('without the password there is no answer', async () => {
