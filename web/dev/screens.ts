@@ -187,6 +187,7 @@ export const screens: Screen[] = [
     '#/server',
     'certificate-unreachable',
   ),
+  extra('x-port-closed', 'Port 80 is closed', '#/server', 'port-closed'),
   extra('x-restarted', 'Home was restarted, link down', '#/', 'restarted'),
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
   extra('x-false-marks', 'False information', '#/server', 'false-marks'),

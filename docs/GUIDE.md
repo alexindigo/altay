@@ -129,6 +129,11 @@ Tasks need an app of their own, such as OpenTasks.
 - **Changes by others arrive only every 4 hours.** Your own go out by
   themselves. Set a shorter interval in the settings of the account, or use
   **Synchronize now**.
+- **While the internet connection of your home is down, DAVx5 does not sync, not
+  even with Altay in the same network.** Android then takes the network for
+  unusable, and DAVx5 waits until it is back, without a message. **Synchronize
+  now** does nothing either. Your changes stay on the phone and go out
+  afterwards. Altay cannot change this.
 - A calendar that is new, or shared with you again, needs **Refresh list**, and
   then its switch.
 - **A calendar that was removed, or is not shared with you any more, stays on
@@ -157,6 +162,11 @@ Tasks need an app of their own, such as OpenTasks.
   again, and it asks for the password again.
 - "An error has occurred" when you save can mean that Altay could not be
   reached. Thunderbird keeps the change and sends it later.
+- After a time without a connection, Thunderbird can ask about your own change:
+  "This item has recently been changed on the server". It then had sent the
+  change twice, and the first one is saved. **Discard my changes and reload**
+  shows it. If somebody else really has changed the event meanwhile, the
+  question is the same, and the change that you discard is under **Conflicts**.
 - A calendar that was removed at Home stays in the list with its events, also
   after Thunderbird was started again. Remove it there by hand.
 - **If you may no longer change a calendar, your next change there is gone**,
@@ -335,6 +345,9 @@ Both servers go on alone. Nothing is lost, and Home tries again by itself.
 | 4 | **Removing a device or taking access away**             | Works at home at once. **Away, the device can still connect** until the connection is back              |
 | 5 | A phone that has already seen something newer elsewhere | Its refresh waits, so that nothing goes backwards. It can still send changes. Not every app can do this |
 
+If it is the internet connection of your home that is down, DAVx5 at home waits
+too: see [Android with DAVx5](#android-with-davx5).
+
 If Home is off, phones away go on with the public server. Phones at home have to
 wait, because at home the name leads to Home.
 
@@ -409,6 +422,17 @@ gone, also from the phones after their next refresh.
 Meanwhile Home goes on with the last certificate until it ends. After that, apps
 cannot connect at home either, until there is a new public server or a
 [certificate of your own](INSTALL.md#1-before-you-start).
+
+### The certificate could not be renewed
+
+The overview says so within a minute or two. Your phones notice nothing: both
+servers go on with the certificate that they have, and the page says until when
+it works. That is normally about 30 days.
+
+Most often the public name does not lead to the public server any more, or its
+port 80 is closed. The page and the log of the public server say what the
+certificate service met. When that is corrected, Altay gets a new certificate by
+itself, normally within a day.
 
 ### The disk is full
 
@@ -519,8 +543,8 @@ Linux ran in a virtual machine, with an invented family.
 | 5 | Thunderbird                     | Version 153.9 on Debian 13: setting up, events, tasks and contacts, sharing, conflicts, interruptions, a restart of Altay                                                                                                                                                                                                                              |
 | 6 | GNOME                           | The same, with Calendar 48.1 and Evolution 3.56 on Debian 13. The Contacts app was not opened; the part of GNOME that syncs for it was tried                                                                                                                                                                                                           |
 | 7 | KDE                             | The same, with KDE PIM 26.12 on Arch Linux. The account was set up in the windows of KDE, and events were then changed by a small program, not in Merkuro or KOrganizer. It goes on after a restart of Altay, also after two in a row, and an event can be changed or deleted right after it was moved. The KDE of Debian 13 was not tried             |
-| 8 | Home and public server together | As two programs on one machine, with interruptions, a restore and a new pairing. Not yet on a rented server and over the internet                                                                                                                                                                                                                      |
-| 9 | The certificate                 | Getting and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                                                                      |
+| 8 | Home and public server together | As two services, set up word by word from the install guide, on a network of its own with a firewall, two different DNS answers, long and short interruptions, lost packets, sudden power off, and a public server that was lost for good. Also with the container images. Not yet on a rented server and over the internet                            |
+| 9 | The certificate                 | Getting it over port 80, renewing it while apps were at work, and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                |
 
 If you try one of these, a report in the
 [issues](https://github.com/alexindigo/altay/issues) helps, also when it works.

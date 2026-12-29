@@ -14,6 +14,7 @@ import {
   run,
   transaction,
 } from './database.ts';
+import { LastUse } from './last-use.ts';
 import {
   createNode,
   currentRun,
@@ -51,6 +52,7 @@ export class Store {
   readonly role: Role;
   readonly clock: () => number;
   readonly catchUps: CatchUps;
+  readonly lastUse = new LastUse();
   readonly #path: string;
   readonly #db: Database;
   readonly #reserve: Reserve;
@@ -82,6 +84,7 @@ export class Store {
     createFile(path);
     this.#db = this.#makingRoom(() => openWriter(path));
     try {
+      this.lastUse.connect(this.#db);
       migrate(this.#db, MIGRATIONS, clock());
       this.#makingRoom(() => transaction(this.#db, () => this.#begin()));
     } catch (error) {
@@ -169,12 +172,25 @@ export class Store {
     if (!this.#writing) throw new Error('not in a write');
     let result: T;
     try {
-      result = this.#transact(change, urgent);
+      // Not with the urgent ones: the reserve is not for this.
+      result = urgent
+        ? this.#transact(change, urgent)
+        : this.#withLastUse(change);
     } catch (error) {
       if (isConstraint(error)) this.#leaveTaken();
       throw error;
     }
     this.#tell();
+    return result;
+  }
+
+  #withLastUse<T>(change: () => T): T {
+    const result = this.#transact(() => {
+      const result = change();
+      this.lastUse.store(this.#db);
+      return result;
+    }, false);
+    this.lastUse.stored();
     return result;
   }
 
@@ -303,7 +319,7 @@ export class Store {
   /** For reads that outlive one call. The caller must close it. */
   openSnapshot(): { db: Database; close: () => void } {
     if (this.#closed) throw new Error('the store is closed');
-    const db = this.#idle.pop() ?? openReader(this.#path);
+    const db = this.#idle.pop() ?? this.#newReader();
     closingOnError(db, () => {
       run(db, 'BEGIN');
       readNode(db); // SQLite fixes the view at the first read.
@@ -324,6 +340,12 @@ export class Store {
     };
   }
 
+  #newReader(): Database {
+    const db = openReader(this.#path);
+    closingOnError(db, () => this.lastUse.connect(db));
+    return db;
+  }
+
   /** Takes no new work, and waits for the writes that have begun. Every call waits for the same end. */
   close(): Promise<void> {
     this.#closing ??= this.#close();
@@ -333,8 +355,18 @@ export class Store {
   async #close(): Promise<void> {
     this.#closed = true;
     await this.#last;
+    this.#storeLastUse();
     for (const db of this.#idle.splice(0)) db.close();
     this.#db.close();
+  }
+
+  #storeLastUse(): void {
+    if (this.lastUse.isEmpty) return;
+    try {
+      this.#withLastUse(() => {});
+    } catch {
+      // A full disk, or another process has taken over. The times are not worth a failure.
+    }
   }
 }
 

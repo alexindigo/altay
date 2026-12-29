@@ -727,6 +727,14 @@ export const scenarios: Record<string, () => Partial<Household>> = {
       },
     };
   },
+  'port-closed': () => ({
+    certificate: {
+      state: 'failed',
+      source: 'server',
+      reason: 'connection',
+      validUntil: Date.UTC(2027, 0, 4, 17),
+    },
+  }),
   'certificate-unreachable': () => ({
     certificate: {
       state: 'failed',

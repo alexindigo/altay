@@ -147,6 +147,26 @@ Deno.test('the pages see a failure, and until when the old one still works', asy
   assertEquals(certificate.view(false), { state: 'none' });
 });
 
+Deno.test('a renewal that fails is noticed soon, and the good certificate stays', async () => {
+  const world = new World();
+  const certificate = world.certificate();
+  const good = await authority.server({ dns: NAME });
+  world.state.wanted = { name: NAME, key: good.key, mode: 'production' };
+  world.deliver(good);
+  // As often while all is well as when something is wrong: Home hears of a failure only when it asks.
+  assert(await world.ask(certificate) <= 60_000);
+  assertEquals(certificate.view(true).state, 'ready');
+  world.status = { ...world.status, state: 'failed', error: 'connection' };
+  assert(await world.ask(certificate) <= 60_000);
+  assertEquals(certificate.view(true), {
+    state: 'failed',
+    source: 'server',
+    reason: 'connection',
+    validUntil: lifetime(good.cert).to,
+  });
+  assertEquals([certificate.credential, world.served], [good, [good]]);
+});
+
 Deno.test('certificate files are ready until they end', async () => {
   const world = new World();
   const credential = await authority.server({ dns: NAME });

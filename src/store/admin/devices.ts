@@ -112,12 +112,14 @@ type DeviceRow = Omit<MyDevice, 'lastSeen'> & {
   username: string;
 };
 
-const DEVICE = `SELECT d.device AS id, d.name, d.kind, d.seen AS lastSeen,
+const DEVICE = `SELECT d.device AS id, d.name, d.kind,
+    last_use(d.device, d.seen) AS lastSeen,
     p.id AS person, p.name AS personName, a.username
   FROM device_details d JOIN people p ON p.id = d.person
   JOIN accounts a ON a.id = p.id`;
 /** The ones seen last come first, and new ones before all others. */
-const LAST_SEEN = 'ORDER BY d.seen IS NOT NULL, d.seen DESC, d.name, d.device';
+const LAST_SEEN =
+  'ORDER BY lastSeen IS NOT NULL, lastSeen DESC, d.name, d.device';
 
 function toDevice(
   { person, personName, username, ...device }: DeviceRow,

@@ -1,5 +1,10 @@
 // Home and Facade as two whole programs: everything that a person does and sees, over real connections.
-import { assert, assertEquals, assertRejects } from '@std/assert';
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from '@std/assert';
 import { createServer } from 'node:https';
 import { createLinkCredential } from '#altay/net/certificate.ts';
 import { backUp, restore } from '#altay/program/backup.ts';
@@ -444,6 +449,66 @@ Deno.test('a database that was put back by hand waits for the admin, also after 
     assertEquals(await seen(home), all);
     assert(!(await devices(browser)).includes(lost));
   });
+});
+
+Deno.test('a renewal that fails is in the log once, and both go on with the good certificate', async () => {
+  await using house = new Household();
+  const { home: folder } = house;
+  await house.startFacade();
+  const { settings } = house.ca;
+  // It is due as soon as it is there, and then nobody can reach port 80 any more.
+  settings.days = 0.01;
+  settings.chain = (chain) => {
+    settings.failCheck = 'connection';
+    return chain;
+  };
+  const failures = () =>
+    house.facadeLog.filter((line) => line.includes(' certificate-failed '))
+      .map((line) => line.replace(/^\S+ /, ''));
+  await folder.run(async (home) => {
+    const browser = await setUp(home);
+    const body = { code: house.pairingCode(), address: FACADE_AT };
+    await browser.call('POST /server', { body });
+    await until(async () => {
+      const { certificate } = await browser.call('GET /server');
+      return certificate.state !== 'waiting';
+    }, 'the first certificate at Home');
+  });
+  await until(
+    () => Promise.resolve(failures().length > 0),
+    'the failure in the log',
+  );
+  const [line] = failures();
+  assert(line.startsWith('error certificate-failed error=connection '));
+  assertStringIncludes(
+    line,
+    'reason="The certificate service could not connect to port 80',
+  );
+  assertStringIncludes(line, ' validUntil=20');
+
+  await folder.run(async (home) => {
+    const browser = browserAt(home);
+    await browser.signIn('anna', PASSWORD);
+    const { validUntil, reason } = await until(async () => {
+      const { certificate } = await browser.call('GET /server');
+      return certificate.state === 'failed' && certificate;
+    }, 'the failure in the pages');
+    assertEquals(reason, 'connection');
+    assert(validUntil !== null && validUntil > Date.now());
+    for (const node of [house.near(home), house.away]) {
+      const { status } = await node.send('PROPFIND', '/dav/');
+      assertEquals(status, 401);
+    }
+  });
+  assertEquals(failures(), [line]);
+  // Whoever looks after a restart finds it too.
+  await house.stopFacade();
+  await house.startFacade();
+  await until(
+    () => Promise.resolve(failures().length > 1),
+    'the failure in the log after a restart',
+  );
+  assertEquals(failures(), [line, line]);
 });
 
 Deno.test('a Facade without a Home tells strangers nothing', async () => {
