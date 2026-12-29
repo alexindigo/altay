@@ -2,12 +2,18 @@
 // code does.
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { fromFileUrl } from '@std/path';
+import {
+  FACADE_AT,
+  FACADE_LINK_AT,
+  HOME_AT,
+  NEW_FACADE_AT,
+} from './network.ts';
 import metadata from '../../deno.json' with { type: 'json' };
 
 /** Those of the program, except that it reaches only this machine. */
 const PERMISSIONS = Object.entries({
   ...metadata.permissions.program,
-  net: ['127.0.0.1'],
+  net: [HOME_AT, FACADE_AT, FACADE_LINK_AT, NEW_FACADE_AT],
 }).map(([name, value]) =>
   Array.isArray(value) ? `--allow-${name}=${value}` : `--allow-${name}`
 );

@@ -1,5 +1,5 @@
 // Runs one node from its settings until the system asks it to stop.
-import type { Authority } from './authority.ts';
+import type { Authority, Names } from './authority.ts';
 import { startFacade } from './facade.ts';
 import { type Running, startHome } from './home.ts';
 import { createLog, divertConsole, kindOf, type Log } from './log.ts';
@@ -8,8 +8,8 @@ import { StartError } from './start-error.ts';
 
 const SIGNALS = ['SIGINT', 'SIGTERM'] as const;
 
-/** Returns the exit code. Only tests give it another authority. */
-export async function serve(authority: Authority = {}): Promise<number> {
+/** Returns the exit code. Only tests give it something of their own. */
+export async function serve(outside: Authority & Names = {}): Promise<number> {
   let log = createLog('info');
   try {
     const settings = await loadSettings();
@@ -17,8 +17,8 @@ export async function serve(authority: Authority = {}): Promise<number> {
     divertConsole(log);
     const stop = stopRequested();
     const running = settings.role === 'home'
-      ? await startHome(settings, log, authority)
-      : await startFacade(settings, log, authority);
+      ? await startHome(settings, log, outside)
+      : await startFacade(settings, log, outside);
     log.info('started', { role: settings.role, ...running.ports });
     await stop;
     return await finish(running, log);

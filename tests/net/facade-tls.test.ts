@@ -1,10 +1,6 @@
 // Everything of this folder together: a key from Home, a certificate from the (fake) authority, and the
 // same certificate served by the Facade and by Home.
 import { assertEquals } from '@std/assert';
-import {
-  decodePairingCode,
-  encodePairingCode,
-} from '#altay/net/pairing-code.ts';
 import { homeCredential } from '#altay/net/home-certificate.ts';
 import { enroll } from '#altay/net/link-client.ts';
 import { startPublicServer } from '#altay/net/public-server.ts';
@@ -24,10 +20,7 @@ offlineTest('Home and Facade serve one certificate for one name', async () => {
       },
     }, async (link) => {
       const secret = link.pairing.createSecret();
-      const code = decodePairingCode(
-        encodePairingCode({ ...link.peer, secret }),
-      )!;
-      await enroll(code, link.home, HOME);
+      await enroll({ ...link.peer, secret }, link.home, HOME);
       const home = link.client();
       await home.hello(emptyState());
       await home.call('putTls', request);

@@ -147,7 +147,8 @@ Deno.test('the setup needs its code, and works once', () => {
 Deno.test('any word can be a wrong pairing code', () => {
   const { call } = start('local');
   for (const code of ['constructor', 'toString', '__proto__']) {
-    assertThrows(() => call('POST /server', { code }), Refused, 'whole');
+    const body = { code, address: '203.0.113.7' };
+    assertThrows(() => call('POST /server', body), Refused, 'whole');
   }
 });
 

@@ -17,6 +17,8 @@ import {
 import {
   describeLink,
   describeMinutes,
+  linkNotice,
+  pairingWords,
   spans,
 } from '../../web/src/client/link.ts';
 import { formats, NOW } from './sample.ts';
@@ -156,6 +158,9 @@ Deno.test('the strip in words', () => {
 Deno.test('the link in words', () => {
   const up: Link = {
     state: 'up',
+    address: '203.0.113.7',
+    port: 8443,
+    unanswered: false,
     since: NOW - 11 * MINUTE,
     retrying: false,
     lastSync: NOW,
@@ -205,4 +210,51 @@ Deno.test('the link in words', () => {
   assertEquals(record?.lastSync, 'No sync since Home started');
   assertEquals([record?.from, record?.to], ['10:13 AM', '10:42 AM']);
   assertEquals(record?.someUnknown, true);
+});
+
+Deno.test('what is wrong with the link names the address when that can be the reason', () => {
+  const down = {
+    state: 'down',
+    address: '203.0.113.7',
+    port: 8443,
+    unanswered: true,
+    since: NOW,
+    retrying: false,
+    lastSync: NOW,
+    inSync: false,
+    problem: null,
+    clockDifference: 0,
+    minutes: pattern('d'),
+  } as const;
+  const about = (change: Partial<Link & { state: 'down' }>) => {
+    const notice = linkNotice({ ...down, ...change });
+    return notice &&
+      [notice.isAboutAddress, notice.text.includes('203.0.113.7, port 8443')];
+  };
+  assertEquals(linkNotice({ state: 'none' }), null);
+  assertEquals(about({}), [true, true]);
+  // The first try is still going on.
+  assertEquals(about({ unanswered: false }), null);
+  assertEquals(about({ unanswered: false, problem: 'wrong-server' }), [
+    true,
+    true,
+  ]);
+  assertEquals(about({ address: null, problem: 'no-address' }), [true, false]);
+  assertEquals(about({ problem: 'refused' }), [false, false]);
+});
+
+Deno.test('a pairing that finds nobody, or somebody else, says where it looked', () => {
+  for (const code of ['server_unreachable', 'wrong_server'] as const) {
+    const { text } = pairingWords(code, '203.0.113.7', 5232);
+    assertEquals(
+      text.includes('203.0.113.7, port 5232.') ||
+        text.includes('203.0.113.7, port 5232 '),
+      true,
+    );
+  }
+  assertEquals(
+    pairingWords('server_unreachable', '203.0.113.7', null).text
+      .startsWith('Home tried 203.0.113.7.'),
+    true,
+  );
 });

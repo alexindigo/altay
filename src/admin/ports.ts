@@ -16,8 +16,13 @@ export interface PublicServer {
   link(): LinkStatus | null;
   /** The one that apps get at home. */
   certificate(): Certificate;
-  /** Throws the `LinkError` or `LinkFailure` of `enroll`. Home is unchanged then. */
-  pair(code: PairingCode): Promise<void>;
+  /**
+   * `address`: what the admin typed. Throws an `AddressRefused`, or the `LinkError` or `LinkFailure` of `enroll`. Home is
+   * unchanged then.
+   */
+  pair(code: PairingCode, address: string): Promise<void>;
+  /** The same public server is somewhere else now. Throws an `AddressRefused`. `false` when none is paired. */
+  changeAddress(address: string): Promise<boolean>;
   /** Also works when the server does not answer. `isExposed`: replaces everything secret that it had. */
   unpair(isExposed: boolean): Promise<void>;
 }

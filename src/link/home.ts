@@ -85,6 +85,8 @@ export class HomeLink {
   #failures = 0;
   /** Between a failure and the next `hello` nobody has to wait for the link. */
   #pausing = false;
+  /** The address has changed in the present pause. */
+  #hasMoved = false;
   /** Ends the long poll that is open. */
   #poll: AbortController | null = null;
   #askSeen = 0;
@@ -144,6 +146,12 @@ export class HomeLink {
     this.#retry.ring();
   }
 
+  /** The transport leads to another address now. What was wrong at the old one is over. */
+  moved(): void {
+    this.#hasMoved = true;
+    this.retry();
+  }
+
   /** For the certificate calls of 8.6. Fails without a session. */
   call<Name extends 'getTls' | 'putTls'>(
     name: Name,
@@ -185,6 +193,7 @@ export class HomeLink {
       : reactTo(error, this.#failures);
     if (problem === 'failed') this.#report(error);
     this.#pausing = pause !== 0;
+    this.#hasMoved = false;
     // Before anybody is told, because that can already lead to `retry`.
     const over = pause === null
       ? this.#retry.next(signal)
@@ -201,8 +210,8 @@ export class HomeLink {
     if (this.#pausing) this.#needs.giveUp();
     await over;
     this.#pausing = false;
-    // The admin has acted, so what stopped the link may be over.
-    if (pause === null) {
+    // The admin has acted, so what stopped the link may be over. And nothing is known yet about another address.
+    if (pause === null || this.#hasMoved) {
       this.#set({
         stopped: false,
         problem: this.#standing,

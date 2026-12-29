@@ -21,10 +21,20 @@ async function follow(page: Page, steps: Screen['steps']): Promise<void> {
     await page.click('Sign in');
     return await page.sees('Sign-in is paused');
   }
-  if (steps === 'expired') {
-    await page.fill('Pairing code', 'expired');
+  if (steps === 'expired' || steps === 'unreachable') {
+    await page.fill('Pairing code', steps);
+    await page.fill('Address of the public server', '203.0.113.7');
     await page.click('Pair server');
-    return await page.sees('This code no longer works');
+    return await page.sees(
+      steps === 'expired'
+        ? 'This code no longer works'
+        : 'The public server does not answer',
+    );
+  }
+  if (steps === 'public-name') {
+    await page.fill('Address', 'sync.vale.example');
+    await page.click('Save address');
+    return await page.sees('This is the public name.');
   }
   if (steps === 'exposed') {
     await page.click('Somebody may have had access to it.');

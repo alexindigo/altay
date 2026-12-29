@@ -127,7 +127,8 @@ export async function startFacade(
   // Whoever can read the log owns this server, and may pair it.
   if (pairing.peer() === null) {
     const code = encodePairingCode({
-      url: `https://${name}:${forHome.port}`,
+      name, // Only shown. It cannot say where this server is: at home it leads to Home.
+      port: forHome.port,
       pin: pinOfCertificate(credential.cert),
       secret: pairing.createSecret(),
     });

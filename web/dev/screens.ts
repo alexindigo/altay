@@ -7,9 +7,15 @@ export type Screen = {
   as?: string;
   hash: string;
   /** What has to be done on the page to get there. */
-  steps?: 'sign-in' | 'code' | 'person' | 'expired' | 'exposed' | {
-    connect: 'iPhone' | 'Mac' | 'DAVx5' | 'Thunderbird';
-  };
+  steps?:
+    | 'sign-in'
+    | 'code'
+    | 'person'
+    | 'expired'
+    | 'unreachable'
+    | 'public-name'
+    | 'exposed'
+    | { connect: 'iPhone' | 'Mac' | 'DAVx5' | 'Thunderbird' };
   /** Not one of the pictures of the design. */
   extra?: boolean;
 };
@@ -140,6 +146,41 @@ export const screens: Screen[] = [
   screen('browsers', 'Signed-in browsers', '#/settings/browsers'),
   screen('backup', 'Backup', '#/settings/backup'),
   screen('about', 'About Altay', '#/settings/about'),
+  extra('x-no-answer', 'Public server does not answer', '#/server', 'down'),
+  extra(
+    'x-no-answer-long',
+    'Public server with a long name does not answer',
+    '#/server',
+    'no-answer-long',
+  ),
+  extra('x-no-address', 'No address yet', '#/server', 'no-address'),
+  extra('x-no-address-home', 'No address yet: overview', '#/', 'no-address'),
+  extra(
+    'x-wrong-server',
+    'Another server answers',
+    '#/server',
+    'wrong-server',
+  ),
+  extra(
+    'x-address',
+    'Address of the public server',
+    '#/server/address',
+    'everyday',
+  ),
+  extra(
+    'x-address-name',
+    'The public name is no address',
+    '#/server/address',
+    'everyday',
+    { steps: 'public-name' },
+  ),
+  extra(
+    'x-pair-no-answer',
+    'Pairing: no answer',
+    '#/server/pair',
+    'local',
+    { steps: 'unreachable' },
+  ),
   extra('x-restarted', 'Home was restarted, link down', '#/', 'restarted'),
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
   extra('x-false-marks', 'False information', '#/server', 'false-marks'),

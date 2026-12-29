@@ -24,8 +24,9 @@ export async function getOverHttp(
   port: number,
   host: string,
   path: string,
+  hostname = '127.0.0.1',
 ): Promise<{ status: number; text: string }> {
-  using connection = await Deno.connect({ hostname: '127.0.0.1', port });
+  using connection = await Deno.connect({ hostname, port });
   await connection.write(new TextEncoder().encode(
     `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`,
   ));

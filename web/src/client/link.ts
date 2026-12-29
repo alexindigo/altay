@@ -121,6 +121,16 @@ export const problemWords: Record<
     title: 'The public server does not accept this Home',
     text: 'Remove the pairing and pair a fresh public server.',
   },
+  'no-address': {
+    title: 'Home needs the address of the public server',
+    text:
+      'Home has only the public name, and in your home network that name leads to Home itself. Enter the address that you entered for it in the public DNS.',
+  },
+  'wrong-server': {
+    title: 'Another server answers',
+    text:
+      'It is not the public server that Home was paired with, so Home sends it nothing. Check the address. If you have set the public server up again, remove the pairing and pair it.',
+  },
   failed: {
     title: 'The link has stopped',
     text:
@@ -132,3 +142,67 @@ export const problemWords: Record<
       'It sent removals or changes in the name of Home that Home never made. Home did not use them. Somebody may have access to that machine: remove the pairing and pair a fresh public server.',
   },
 };
+
+type Paired = Exclude<Link, { state: 'none' }>;
+
+export type LinkNotice = {
+  title: string;
+  text: string;
+  /** Another address can be the answer. */
+  isAboutAddress: boolean;
+};
+
+/** Where Home connects, for people. `null` while it has no address. */
+export function placeWords(
+  { address, port }: Pick<Paired, 'address' | 'port'>,
+): string | null {
+  return address === null ? null : `${address}, port ${port}`;
+}
+
+/** What is wrong with the link, for the page of the public server. */
+export function linkNotice(link: Link): LinkNotice | null {
+  if (link.state === 'none') return null;
+  const { problem } = link;
+  const place = placeWords(link);
+  if (problem !== null) {
+    const isAboutAddress = problem === 'no-address' ||
+      problem === 'wrong-server';
+    const { title, text } = problemWords[problem];
+    return {
+      title,
+      text: problem === 'wrong-server'
+        ? `Home connects to ${place}. ${text}`
+        : text,
+      isAboutAddress,
+    };
+  }
+  if (!link.unanswered) return null;
+  return {
+    title: 'The public server does not answer',
+    text:
+      `Home tries ${place}. Check that the server is on, that Altay runs there, and that its firewall lets this port through. If it has a new address, change it here.`,
+    isAboutAddress: true,
+  };
+}
+
+/** Why pairing did not work, when it is about the way to the server. `port` is `null` when the code does not say it. */
+export function pairingWords(
+  code: 'server_unreachable' | 'wrong_server',
+  address: string,
+  port: number | null,
+): { title: string; text: string } {
+  const place = port === null ? address : `${address}, port ${port}`;
+  return code === 'wrong_server'
+    ? {
+      title: 'Another server answers at this address',
+      text:
+        `The server at ${place} did not make this code. Check the address, or get a fresh code from the public server.`,
+    }
+    : {
+      title: 'The public server does not answer',
+      text:
+        `Home tried ${place}. Check the address, that Altay runs there, and that the firewall of the server lets ${
+          port === null ? 'port 8443' : 'this port'
+        } through.`,
+    };
+}

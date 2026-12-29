@@ -112,6 +112,24 @@ async function rest(): Promise<void> {
   for (let i = 0; i < 30; i++) await idle();
 }
 
+Deno.test('a problem at one address is none of the next one', async () => {
+  const seen: (LinkStatus['problem'])[] = [];
+  await withHome(async ({ link, failWith }) => {
+    failWith('hello', new LinkFailure('wrong_peer'));
+    link.start();
+    await rest();
+    assertEquals(link.status.problem, 'wrong-server');
+    assertEquals(link.status.stopped, false);
+    failWith('hello', null);
+    seen.length = 0;
+    link.moved();
+    await rest();
+    // Not even while Home was saying hello again.
+    assertEquals([...new Set(seen)], [null]);
+    assertEquals(link.status.up, true);
+  }, ({ problem }) => seen.push(problem));
+});
+
 Deno.test('Home connects, exchanges everything and says so', async () => {
   await withHome(async ({ link, calls }) => {
     link.start();

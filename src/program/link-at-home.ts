@@ -14,6 +14,14 @@ import {
   type LinkStatus,
   type LinkTransport,
 } from '#altay/link/home.ts';
+import type { LookupFunction } from 'node:net';
+import {
+  AddressRefused,
+  isPublicName,
+  linkAddress,
+  placeOf,
+  urlOf,
+} from '#altay/net/link-address.ts';
 import { enroll, LinkClient } from '#altay/net/link-client.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import type { PairingCode } from '#altay/net/pairing-code.ts';
@@ -22,6 +30,7 @@ import { ownedCollections } from '#altay/store/admin/household.ts';
 import {
   changeHomeCertificate,
   linkCredential,
+  movePeer,
   pairedPeer,
   type Peer,
 } from '#altay/store/link/keep.ts';
@@ -39,6 +48,8 @@ const SHOWN: Record<LinkProblem, Shown | null> = {
   'facade-full': 'storage-full',
   'version': 'version',
   'refused': 'refused',
+  'no-address': 'no-address',
+  'wrong-server': 'wrong-server',
   'failed': 'failed',
   'false-marks': 'false-marks',
   // The overview says it, also without a Facade.
@@ -49,28 +60,35 @@ const SHOWN: Record<LinkProblem, Shown | null> = {
   'unexpected-rollback': null,
 };
 
+export type LinkAtHomeOptions = {
+  store: Store;
+  certificate: CertificateAtHome;
+  log: Log;
+  /** Where apps go. In the home network it leads to Home, so it is never the address of the Facade. */
+  publicName: string;
+  /** Does this address lead to Home itself? */
+  isHere?: (address: string) => Promise<boolean>;
+  lookup?: LookupFunction;
+  /** There may be something to do for `KeyChange`. */
+  onUnpaired?: () => void;
+};
+
 export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
   readonly #store: Store;
   readonly #links: LinkStore;
   readonly #certificate: CertificateAtHome;
   readonly #log: Log;
-  readonly #onUnpaired: () => void;
+  readonly #options: LinkAtHomeOptions;
   #running: Running | null = null;
   /** Pairing, unpairing and the end, one after the other. */
   #turn: Promise<unknown> = Promise.resolve();
 
-  /** `onUnpaired`: there may be something to do for `KeyChange`. */
-  constructor(
-    store: Store,
-    certificate: CertificateAtHome,
-    log: Log,
-    onUnpaired: () => void = () => {},
-  ) {
-    this.#store = store;
-    this.#onUnpaired = onUnpaired;
-    this.#links = new LinkStore(store);
-    this.#certificate = certificate;
-    this.#log = log;
+  constructor(options: LinkAtHomeOptions) {
+    this.#options = options;
+    this.#store = options.store;
+    this.#links = new LinkStore(options.store);
+    this.#certificate = options.certificate;
+    this.#log = options.log;
   }
 
   /** Goes on with the Facade of the last time, if there is one. */
@@ -89,12 +107,18 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
     return this.#certificate.view(this.#running !== null);
   }
 
-  pair(code: PairingCode): Promise<void> {
+  pair({ name, port, pin, secret }: PairingCode, typed: string): Promise<void> {
     return this.#next(async () => {
       if (this.#running !== null) throw new LinkError('paired');
+      const url = urlOf({ address: await this.#usable(typed, name), port });
       const own = await linkCredential(this.#store);
       const id = this.#store.look((db) => readNode(db).node);
-      const { node, peer } = await enroll(code, own, id);
+      const { node, peer } = await enroll(
+        { url, pin, secret },
+        own,
+        id,
+        this.#options.lookup,
+      );
       const wanted = await this.#certificate.newRequest();
       await this.#links.pair(
         { ...peer, node },
@@ -103,6 +127,32 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
       this.#log.info('paired');
       await this.#connect({ ...peer, node });
     });
+  }
+
+  /** Returns when Home has tried the new address once, so that whoever changed it sees what came of it. */
+  async changeAddress(typed: string): Promise<boolean> {
+    const running = await this.#next(async () => {
+      if (this.#running === null) return null;
+      const address = await this.#usable(typed);
+      const url = movePeer(
+        this.#store,
+        (peer) => urlOf({ address, port: placeOf(peer.url).port }),
+      );
+      if (url === null) return null;
+      this.#log.info('address-changed');
+      this.#running.move(url);
+      return this.#running;
+    });
+    await running?.tried();
+    return running !== null;
+  }
+
+  /** What the admin typed, if it can lead to a Facade. The pin decides later whether it is the right one. */
+  async #usable(typed: string, nameInCode = ''): Promise<string> {
+    const { publicName, isHere } = this.#options;
+    const address = linkAddress(typed, [publicName, nameInCode]);
+    if (await isHere?.(address)) throw new AddressRefused('itself');
+    return address;
   }
 
   unpair(isExposed: boolean): Promise<void> {
@@ -122,7 +172,7 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
       }
       this.#certificate.forget();
       this.#log.info('unpaired');
-      this.#onUnpaired();
+      this.#options.onUnpaired?.();
     });
   }
 
@@ -166,9 +216,17 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
 
   async #connect(peer: Peer): Promise<void> {
     const credential = await linkCredential(this.#store);
+    const { publicName, lookup } = this.#options;
+    // A pairing from before the link had an address of its own, or a name that has become the public one.
+    const isUnknown = isPublicName(placeOf(peer.url).address, publicName);
+    const url = isUnknown ? null : peer.url;
     this.#running = new Running(
       this.#links,
-      new LinkClient(peer, credential),
+      new LinkClient({ url, pin: peer.pin }, credential, lookup),
+      {
+        address: url === null ? null : placeOf(url).address,
+        port: placeOf(peer.url).port,
+      },
       this.#certificate,
       this.#log,
     );
@@ -181,6 +239,9 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
   }
 }
 
+/** Where Home connects. `address` is `null` while it has none for the link. */
+type Where = Pick<View, 'address' | 'port'>;
+
 /** One pairing, from its start to its end. */
 class Running {
   readonly #link: HomeLink;
@@ -192,14 +253,23 @@ class Running {
   /** Ends the pause before the next question about the certificate. */
   #wake: () => void = () => {};
   #isTrying = false;
+  /** The last try ended without any answer. */
+  #isUnanswered = false;
+  #where: Where;
+  /** Since the last move: whether anything came of it. */
+  #outcome = Promise.withResolvers<void>();
+  readonly #client: LinkClient;
   #last = { up: false, problem: null as LinkProblem | null };
 
   constructor(
     store: LinkStore,
-    client: LinkTransport,
+    client: LinkClient,
+    where: Where,
     certificate: CertificateAtHome,
     log: Log,
   ) {
+    this.#client = client;
+    this.#where = where;
     this.#certificate = certificate;
     this.#log = log;
     this.#link = new HomeLink({
@@ -222,6 +292,8 @@ class Running {
       this.status;
     return {
       state: up ? 'up' : 'down',
+      ...this.#where,
+      unanswered: !up && this.#isUnanswered,
       since,
       retrying: !up && this.#isTrying,
       lastSync: lastExchange,
@@ -236,10 +308,25 @@ class Running {
     this.#link.retry();
   }
 
+  /** The same Facade at another address. */
+  move(url: string): void {
+    this.#where = placeOf(url);
+    this.#client.move(url);
+    this.#isUnanswered = false;
+    this.#outcome = Promise.withResolvers();
+    this.#link.moved();
+  }
+
+  /** Resolves when the link is up at the present address, or when it is known why not. */
+  tried(): Promise<void> {
+    return this.#outcome.promise;
+  }
+
   async close(): Promise<void> {
     this.#stop.abort();
     this.#wake();
     await this.#link.close();
+    this.#outcome.resolve();
     await this.#asking;
   }
 
@@ -256,7 +343,14 @@ class Running {
     return {
       hello: (state, signal) => {
         this.#isTrying = true;
-        return watch(client.hello(state, signal));
+        return watch(client.hello(state, signal)).then((answer) => {
+          this.#isUnanswered = false;
+          return answer;
+        }, (error) => {
+          this.#isUnanswered = error instanceof LinkFailure &&
+            error.reason === 'unreachable';
+          throw error;
+        });
       },
       call: (name, request, signal) =>
         watch(client.call(name, request, signal)),
@@ -267,6 +361,7 @@ class Running {
     this.#history.note(up ? 'up' : 'down', Date.now());
     const last = this.#last;
     this.#last = { up, problem };
+    if (up || problem !== null || this.#isUnanswered) this.#outcome.resolve();
     if (up && !last.up) {
       this.#log.info('link-up');
       this.#wake();

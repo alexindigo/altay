@@ -1,6 +1,7 @@
 // The main tasks from start to end, as a person does them.
 import { assert, assertEquals } from '@std/assert';
 import { PASSWORD, SETUP_CODE } from '../../../web/dev/home.ts';
+import { encodePairingCode } from '../../../src/net/pairing-code.ts';
 import type { Page } from './chromium.ts';
 import { type Start, withWorld } from './world.ts';
 
@@ -490,6 +491,7 @@ Deno.test('tasks', async (t) => {
       hash: '#/server/pair',
     }, async (page) => {
       await page.fill('Pairing code', 'x'.repeat(200));
+      await page.fill('Address of the public server', '203.0.113.7');
       await page.hold();
       await page.click('Pair server');
       await page.click('People');
@@ -689,22 +691,42 @@ Deno.test('tasks', async (t) => {
       await page.click('Pair a public server');
       await page.fill('Pairing code', 'short');
       await page.click('Pair server');
+      await page.sees('Fill this in.');
+      await page.fill('Address of the public server', '203.0.113.7');
+      await page.click('Pair server');
       await page.sees('This is not a whole pairing code.');
       await page.fill('Pairing code', 'taken');
       await page.click('Pair server');
       await page.sees('It belongs to another Home');
       await page.fill('Pairing code', 'unreachable');
       await page.click('Pair server');
-      await page.sees('The public server does not answer.');
+      await page.sees('The public server does not answer');
+      await page.sees('Home tried 203.0.113.7.');
+      await page.fill('Pairing code', 'another-server');
+      await page.click('Pair server');
+      await page.sees('Another server answers at this address');
       assertEquals(
         await page.evaluate(`document.querySelector('[name=code]').value`),
-        'unreachable',
+        'another-server',
       );
-      await page.fill('Pairing code', 'x'.repeat(200));
+      // A real one, with line breaks as from a terminal.
+      const code = encodePairingCode({
+        name: 'sync.vale.example',
+        port: 8443,
+        pin: `${'A'.repeat(43)}=`,
+        secret: 'a'.repeat(32),
+      });
+      await page.fill('Pairing code', code);
+      await page.sees('This code is from sync.vale.example.');
+      await page.fill('Address of the public server', 'sync.vale.example');
+      await page.click('Pair server');
+      await page.sees('This is the public name.');
+      await page.fill('Address of the public server', '2001:DB8::7');
       await page.click('Pair server');
       await page.title('Public server');
       await page.sees('Waiting for the certificate');
       await page.sees('No sync since Home started');
+      await page.sees('2001:db8::7, port 8443');
       await page.click('Remove server');
       await page.click(
         'I understand that changes still waiting to reach Home will be lost.',
@@ -712,6 +734,41 @@ Deno.test('tasks', async (t) => {
       await page.click('Remove public server');
       await page.title('Overview');
       await page.sees('Home only');
+    });
+
+    await task('tell Home the new address of the public server', {
+      scenario: 'down',
+      hash: '#/server',
+    }, async (page) => {
+      await page.sees('The public server does not answer');
+      await page.sees('Home tries 203.0.113.7, port 8443.');
+      await page.click('Change address');
+      await page.title('Address of the public server');
+      assertEquals(
+        await page.evaluate(`document.querySelector('[name=address]').value`),
+        '203.0.113.7',
+      );
+      await page.fill('Address', 'https://203.0.113.9/');
+      await page.click('Save address');
+      await page.sees('without https:// and without a port');
+      await page.fill('Address', '203.0.113.9');
+      await page.click('Save address');
+      await page.title('Public server');
+      await page.sees('203.0.113.9, port 8443');
+      assertEquals(await page.has('The public server does not answer'), false);
+    });
+
+    await task('tell Home where the public server is, for the first time', {
+      scenario: 'no-address',
+    }, async (page) => {
+      await page.sees('Home needs the address of the public server');
+      await page.click('Public server');
+      await page.click('Enter address');
+      await page.title('Address of the public server');
+      await page.fill('Address', 'vps.example.com');
+      await page.click('Save address');
+      await page.title('Public server');
+      await page.sees('vps.example.com, port 8443');
     });
 
     await task('see that a removed server still knows keys', {

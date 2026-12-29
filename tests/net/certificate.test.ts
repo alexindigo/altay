@@ -15,7 +15,6 @@ import {
   createLinkCredential,
   createPrivateKeyPem,
   derSignature,
-  isPin,
   peerPin,
   pem,
   pinOf,
@@ -26,6 +25,7 @@ import {
   signed,
   spkiOf,
 } from '#altay/net/certificate.ts';
+import { isPin } from '#altay/net/pairing-code.ts';
 import {
   type Bytes,
   generalizedTime,

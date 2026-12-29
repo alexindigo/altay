@@ -43,7 +43,7 @@ import type { Administration, Visitor } from './administration.ts';
 import { endedCookie, sessionCookie } from './browser.ts';
 import type { Call, Route, RouteName } from './handler.ts';
 import { isReady, viewOverview, viewServer } from './overview.ts';
-import { pairServer, unpairServer } from './pairing.ts';
+import { moveServer, pairServer, unpairServer } from './pairing.ts';
 import { Refusal } from './refusal.ts';
 import * as shapes from './shapes.ts';
 import type { DeviceList, Recovery, Routes, Server } from './types.ts';
@@ -332,11 +332,15 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
 
   'GET /server': admin(nothing, ({ home }) => Promise.resolve(serverOf(home))),
   'POST /server': creates(
-    admin(shapes.pairingCode, async ({ home, body }) => {
-      await pairServer(home.server, body.code);
+    admin(shapes.pairServer, async ({ home, body }) => {
+      await pairServer(home.server, body);
       return serverOf(home);
     }),
   ),
+  'PUT /server/address': admin(shapes.serverAddress, async ({ home, body }) => {
+    await moveServer(home.server, body.address);
+    return serverOf(home);
+  }),
   'DELETE /server': admin(shapes.removeServer, async ({ home, body }) => {
     await unpairServer(home.server, body);
     return serverOf(home);

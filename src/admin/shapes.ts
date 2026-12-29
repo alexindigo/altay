@@ -17,11 +17,12 @@ import type {
   NewDevice,
   NewPassword,
   NewPerson,
-  PairingCode,
+  PairServer,
   PersonChange,
   RemovePerson,
   RemoveServer,
   RestoreVersion,
+  ServerAddress,
   Settings,
   Setup,
   SetupCode,
@@ -80,7 +81,8 @@ export const restoreVersion = object<RestoreVersion>({
   version: any,
   seen: list(any),
 });
-export const pairingCode = object<PairingCode>({ code: any });
+export const pairServer = object<PairServer>({ code: any, address: any });
+export const serverAddress = object<ServerAddress>({ address: any });
 const yesOrNo: Shape<boolean> = (value) => {
   if (typeof value !== 'boolean') throw new BadShape();
   return value;

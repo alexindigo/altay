@@ -26,11 +26,18 @@ const MESSAGES: Record<ErrorCode, string> = {
   collection_removed: 'Its calendar or address book was removed.',
   no_certificate: 'Apps cannot connect until Home has a valid certificate.',
   bad_pairing_code: 'This is not a whole pairing code.',
+  bad_address:
+    'Enter an IP address or a name, without https:// and without a port.',
+  public_name:
+    'This is the public name. In your home network it leads to Home. Enter the address of the public server.',
+  own_address:
+    'This address leads to Home itself. Enter the address of the public server.',
   pairing_expired: 'This code no longer works. Get a new one.',
   server_taken: 'This public server is paired with another Home.',
   already_paired: 'Home has a public server already.',
   not_paired: 'Home has no public server.',
   server_unreachable: 'The public server does not answer.',
+  wrong_server: 'Another server answers at this address.',
   server_version: 'The public server runs a version that does not fit.',
   not_ready: 'The restore is not finished yet.',
   paused: 'Too many wrong tries. Wait before you try again.',

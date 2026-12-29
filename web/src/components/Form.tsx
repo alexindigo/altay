@@ -247,7 +247,12 @@ export function Field(
   );
 }
 
-export function LongField(props: Labelled & { placeholder?: string }) {
+export function LongField(
+  props: Labelled & {
+    placeholder?: string;
+    onInput?(value: string): void;
+  },
+) {
   return (
     <Labels
       {...props}
@@ -261,6 +266,7 @@ export function LongField(props: Labelled & { placeholder?: string }) {
           autocapitalize='none'
           spellcheck='false'
           placeholder={props.placeholder}
+          onInput={(event) => props.onInput?.(event.currentTarget.value)}
           aria-invalid={ids.invalid}
           aria-describedby={ids.described}
         />

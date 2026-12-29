@@ -11,8 +11,12 @@ export type LinkProblem =
   | 'home-full'
   /** One of the two programs has to be updated. */
   | 'version'
-  /** The Facade does not accept this Home, or it is another one: pair again. */
+  /** The Facade does not accept this Home any more: pair again. */
   | 'refused'
+  /** Home knows only the public name, which leads to itself. The admin has to say where the Facade is (amendment 31). */
+  | 'no-address'
+  /** Another server answers at the address. Tried again, because a name can lead to the right one later. */
+  | 'wrong-server'
   /** Something that makes no sense, on either side. */
   | 'failed'
   /** The Facade has collections that Home cannot open. The admin has to agree to lose them (10.1). */
@@ -76,8 +80,16 @@ export function reactTo(error: unknown, failures: number): Reaction {
     }
   }
   if (error instanceof LinkFailure) {
-    if (error.reason === 'wrong_peer') return stop('refused');
-    return again(error.reason === 'unreachable' ? null : 'failed');
+    switch (error.reason) {
+      case 'no_address':
+        return stop('no-address');
+      case 'wrong_peer':
+        return again('wrong-server');
+      case 'unreachable':
+        return again(null);
+      default:
+        return again('failed');
+    }
   }
   if (error instanceof StartAgain) return startAgain(failures);
   if (error instanceof UnexpectedRollback) return again('unexpected-rollback');

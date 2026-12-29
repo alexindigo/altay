@@ -6,10 +6,11 @@ import { readSettings } from '#altay/program/settings.ts';
 import { openStore } from '#altay/program/store.ts';
 import { createAuthority } from '../net/acme/fake-ca.ts';
 import type { Store } from '#altay/store/store.ts';
+import { HOME_AT, HomeDns, NAME } from './network.ts';
 import { addFirstPerson, type FirstPerson } from './first-person.ts';
 import type { Login } from './people.ts';
 
-export const NAME = 'sync.example.org';
+export { NAME };
 
 export const authority = await createAuthority();
 export const pair = await authority.server({ ip: [127, 0, 0, 1] });
@@ -40,6 +41,7 @@ export class HomeFolder implements AsyncDisposable {
   readonly data = `${this.dir}/data`;
   readonly environment: Record<string, string>;
   person: FirstPerson | null = null;
+  readonly dns = new HomeDns();
   /** Nobody is there. A test that needs an authority starts one on this machine: the real one is never asked. */
   authority: Authority = {
     directories: { production: NOWHERE, staging: NOWHERE },
@@ -53,11 +55,11 @@ export class HomeFolder implements AsyncDisposable {
     this.environment = {
       ALTAY_DATA: this.data,
       ALTAY_NAME: NAME,
-      ALTAY_HTTPS_BIND: '127.0.0.1',
+      ALTAY_HTTPS_BIND: HOME_AT,
       ALTAY_HTTPS_PORT: '0',
       ALTAY_HTTPS_CERTIFICATE: certificate,
       ALTAY_HTTPS_KEY: key,
-      ALTAY_HTTP_BIND: '127.0.0.1',
+      ALTAY_HTTP_BIND: HOME_AT,
       ALTAY_HTTP_PORT: '0',
       ALTAY_LOG_LEVEL: 'debug',
     };
@@ -84,7 +86,10 @@ export class HomeFolder implements AsyncDisposable {
       environment: this.environment,
     });
     const log = createLog(settings.log.level, (line) => lines.push(line));
-    await using running = await startHome(settings, log, this.authority);
+    await using running = await startHome(settings, log, {
+      ...this.authority,
+      lookup: this.dns.lookup,
+    });
     using client = Deno.createHttpClient({ caCerts: [authority.root] });
     const { ports } = running;
     await work({

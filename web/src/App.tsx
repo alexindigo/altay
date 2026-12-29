@@ -46,7 +46,7 @@ import {
   ViewPerson,
 } from './pages/people.tsx';
 import { RecoveryPage, Repair } from './pages/recovery.tsx';
-import { Pair, ServerPage, Unpair } from './pages/server.tsx';
+import { Pair, ServerAddress, ServerPage, Unpair } from './pages/server.tsx';
 import {
   About,
   Backup,
@@ -129,6 +129,8 @@ function Page(props: { route: Route }) {
       return <ServerPage />;
     case 'pair':
       return <Pair />;
+    case 'serverAddress':
+      return <ServerAddress />;
     case 'unpair':
       return <Unpair />;
     case 'unpairExposed':

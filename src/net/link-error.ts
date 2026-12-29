@@ -55,10 +55,12 @@ export function linkErrorOf(
 }
 
 export type LinkFailureReason =
-  /** The peer shows another key than the pinned one. Stop and tell the admin. */
+  /** Another server answers: it shows another key than the pinned one. Nothing was sent to it. */
   | 'wrong_peer'
   /** No connection, or it broke, or it took too long. Try again later. */
   | 'unreachable'
+  /** Home has no address for the link yet, only the public name. */
+  | 'no_address'
   /** The answer is not what the protocol says. */
   | 'bad_answer';
 

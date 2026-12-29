@@ -24,6 +24,7 @@ const patterns = {
   unreadable: '/unreadable/:id',
   server: '/server',
   pair: '/server/pair',
+  serverAddress: '/server/address',
   unpair: '/server/remove',
   unpairExposed: '/server/remove/exposed',
   recovery: '/recovery',

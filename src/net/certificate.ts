@@ -42,9 +42,6 @@ export function pinOf(key: KeyObject): string {
   return createHash('sha256').update(spki).digest('base64');
 }
 
-export const isPin = (value: unknown): value is string =>
-  typeof value === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(value);
-
 export function samePin(a: string, b: string): boolean {
   const [left, right] = [Buffer.from(a), Buffer.from(b)];
   return left.length === right.length && timingSafeEqual(left, right);

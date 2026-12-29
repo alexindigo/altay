@@ -28,6 +28,8 @@ export class FakeServer implements PublicServer {
   status: LinkStatus | null = null;
   state: Certificate;
   readonly paired: PairingCode[] = [];
+  /** What was typed, at each pairing and each change. */
+  readonly addresses: string[] = [];
   /** What was said at each unpairing. */
   readonly exposed: boolean[] = [];
   problem: Error | null = null;
@@ -45,11 +47,20 @@ export class FakeServer implements PublicServer {
     return this.state;
   }
 
-  async pair(code: PairingCode): Promise<void> {
+  async pair(code: PairingCode, address: string): Promise<void> {
     if (this.problem !== null) throw this.problem;
     this.paired.push(code);
+    this.addresses.push(address);
     await this.node.pair();
     this.status = linkUp(this.node.clock.time);
+  }
+
+  changeAddress(address: string): Promise<boolean> {
+    if (this.problem !== null) return Promise.reject(this.problem);
+    if (this.status === null) return Promise.resolve(false);
+    this.addresses.push(address);
+    this.status = { ...this.status, address };
+    return Promise.resolve(true);
   }
 
   async unpair(isExposed: boolean): Promise<void> {
@@ -63,6 +74,9 @@ export class FakeServer implements PublicServer {
 export function linkUp(now: number): LinkStatus {
   return {
     state: 'up',
+    address: '203.0.113.7',
+    port: 8443,
+    unanswered: false,
     since: now,
     retrying: false,
     lastSync: now,

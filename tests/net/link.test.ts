@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { connect } from 'node:tls';
 import {
   createLinkCredential,
+  type Credential,
   pinOfCertificate,
 } from '#altay/net/certificate.ts';
 import { MAX_BODY_BYTES, MAX_ENROLL_BYTES } from '#altay/net/link-calls.ts';
@@ -19,18 +20,24 @@ import {
   enroll,
   LinkClient,
 } from '#altay/net/link-client.ts';
+import { placeOf, urlOf } from '#altay/net/link-address.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import {
   linkTarget,
   queryInput,
+  startLinkServer,
   STRANGERS_PER_ADDRESS,
 } from '#altay/net/link-server.ts';
+import { Pairing } from '#altay/net/pairing.ts';
 import type { LinkPeer } from '#altay/net/pairing-code.ts';
+import { HomeDns, NAME } from '../program/network.ts';
 import {
+  defaults,
   emptyState,
   FACADE,
   type Fixture,
   HOME,
+  MemoryPairingStore,
   raw,
   RUN,
   withLink,
@@ -371,9 +378,10 @@ Deno.test('an answer is not given to a Home that was unpaired meanwhile', async 
 /** A Facade that answers in an order of the test's choice. */
 async function withScript(
   answer: (path: string) => Promise<[status: number, body: unknown]>,
-  run: (client: LinkClient) => Promise<void>,
+  run: (client: LinkClient, url: string) => Promise<void>,
+  key?: Credential,
 ) {
-  const facade = await createLinkCredential();
+  const facade = key ?? await createLinkCredential();
   const server = createServer(
     { ...facade, minVersion: 'TLSv1.3' },
     async (request, response) => {
@@ -390,7 +398,7 @@ async function withScript(
     pin: pinOfCertificate(facade.cert),
   };
   try {
-    await run(new LinkClient(peer, await createLinkCredential()));
+    await run(new LinkClient(peer, await createLinkCredential()), peer.url);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -451,6 +459,78 @@ Deno.test('a refusal from an ended session does not count either', async () => {
     assertEquals(await call, 'hello_needed');
     await next;
   });
+});
+
+Deno.test('after a move nothing from the old address counts', async () => {
+  const facade = await createLinkCredential();
+  const arrived = Promise.withResolvers<void>();
+  await withScript((path) =>
+    Promise.resolve(
+      path === 'hello' ? [200, helloAnswer('b')] : [507, {
+        error: 'storage_full',
+      }],
+    ), async (_, url) => {
+    await withScript(() => {
+      arrived.resolve();
+      return new Promise(() => {}); // It never answers.
+    }, async (client) => {
+      const old = refused(client.hello(emptyState()));
+      await arrived.promise;
+      client.move(url);
+      assertEquals(await refused(client.call('getTls', {})), 'hello_needed');
+      assertEquals(await old, 'hello_needed');
+      assertEquals((await client.hello(emptyState())).session, 'b'.repeat(26));
+      assertEquals(await refused(client.call('getTls', {})), 'storage_full');
+    }, facade);
+  }, facade);
+});
+
+Deno.test('without an address nothing is sent, until there is one', async () => {
+  await withLink({ paired: true }, async ({ peer, home }) => {
+    const client = new LinkClient({ ...peer, url: null }, home);
+    assertEquals(await refused(client.hello(emptyState())), 'no_address');
+    client.move(peer.url);
+    await client.hello(emptyState());
+  });
+});
+
+Deno.test('the address can be a name, and `lookup` says where it leads', async () => {
+  await withLink({}, async ({ peer, pairing, home, store }) => {
+    const { port } = placeOf(peer.url);
+    const dns = new HomeDns();
+    const code = { ...peer, secret: pairing.createSecret() };
+    const at = (address: string) => ({
+      ...code,
+      url: urlOf({ address, port }),
+    });
+    const nowhere = enroll(at('no.example.org'), home, HOME, dns.lookup);
+    assertEquals(await refused(nowhere), 'unreachable');
+    await enroll(at(NAME), home, HOME, dns.lookup);
+    assertEquals(store.state.peer?.node, HOME);
+    assertEquals(dns.asked, ['no.example.org', NAME]);
+  });
+});
+
+Deno.test('the link works over IPv6', async () => {
+  const facade = await createLinkCredential();
+  const home = await createLinkCredential();
+  const pairing = new Pairing(new MemoryPairingStore(), FACADE);
+  const server = await startLinkServer({
+    hostname: '::1',
+    port: 0,
+    credential: facade,
+    pairing,
+    handlers: defaults,
+  });
+  try {
+    const url = urlOf({ address: '::1', port: server.port });
+    const pin = pinOfCertificate(facade.cert);
+    const secret = pairing.createSecret();
+    const { peer } = await enroll({ url, pin, secret }, home, HOME);
+    await new LinkClient(peer, home).hello(emptyState());
+  } finally {
+    await server.close();
+  }
 });
 
 Deno.test('an answer that is none does not leave the call waiting', async () => {

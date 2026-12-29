@@ -13,6 +13,7 @@ import { rows } from '#altay/store/database.ts';
 import { readNode } from '#altay/store/log.ts';
 import {
   linkCredential,
+  movePeer,
   pairedPeer,
   StoredCertificate,
   StoredHomeCertificate,
@@ -107,6 +108,13 @@ Deno.test('pairing Home begins a log and shares nothing; unpairing ends both', a
   assertEquals(link.outgoing(null), 'full-needed');
   await node.restart();
   assertEquals(pairedPeer(node.store), PEER);
+  // Another address is still the same pairing.
+  const url = 'https://203.0.113.7:8444';
+  const before = await logged();
+  assertEquals(movePeer(node.store, () => url), url);
+  assertEquals(pairedPeer(node.store), { ...PEER, url });
+  assertEquals(await logged(), before);
+  movePeer(node.store, () => PEER.url);
   const { cert } = await linkCredential(node.store);
   // What belongs to it fails or happens together with it.
   const fails = () => {
@@ -118,5 +126,6 @@ Deno.test('pairing Home begins a log and shares nothing; unpairing ends both', a
   await new LinkStore(node.store).unpair();
   assert((await linkCredential(node.store)).cert !== cert);
   assertEquals(pairedPeer(node.store), null);
+  assertEquals(movePeer(node.store, () => url), null);
   assertEquals([await shared(), await logged()], [[true, true, true], 0]);
 });

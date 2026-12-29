@@ -142,12 +142,17 @@ Deno.test('requireProtocol', () => {
 
 Deno.test('a pairing code survives copying with line breaks', () => {
   const value = {
-    url: 'https://facade.example:8443',
+    name: 'facade.example',
+    port: 8443,
     pin: PIN,
     secret: WRONG,
   };
   const text = encodePairingCode(value);
-  assertEquals(JSON.parse(atob(text)), value);
+  assertEquals(JSON.parse(atob(text)), {
+    url: 'https://facade.example:8443',
+    pin: PIN,
+    secret: WRONG,
+  });
   assertEquals(
     decodePairingCode(` ${text.slice(0, 40)}\r\n ${text.slice(40)}\n`),
     value,

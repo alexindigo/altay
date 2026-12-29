@@ -85,7 +85,8 @@ async function targets(
     ]),
     '/unreadable/:edit': one([`${newId()}.1`]),
     '/unreadable/:edit/checked': one([`${newId()}.1`]),
-    'POST /server': one([], { code: 'x' }),
+    'POST /server': one([], { code: 'x', address: '203.0.113.7' }),
+    'PUT /server/address': one([], { address: '203.0.113.7' }),
     'DELETE /server': one([], { exposed: false }),
     'PUT /settings': one([], { conflictDays: 1 }),
     'POST /recovery/accept-loss': one([], { collections: [] }),
@@ -125,7 +126,7 @@ Deno.test('the table of who may ask is the one of the types', () => {
       : 'admin';
     assertEquals(ROUTES[name].who, expected, name);
   }
-  assertEquals(names.length, 47);
+  assertEquals(names.length, 48);
 });
 
 Deno.test('every route has its file, and there are no others', () => {

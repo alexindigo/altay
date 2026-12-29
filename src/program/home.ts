@@ -11,9 +11,10 @@ import { startPublicServer } from '#altay/net/public-server.ts';
 import { replaceKey } from '#altay/store/admin/collections.ts';
 import { StoredHomeCertificate } from '#altay/store/link/keep.ts';
 import { StoreVault } from '#altay/store/vault.ts';
-import type { Authority } from './authority.ts';
+import type { Authority, Names } from './authority.ts';
 import { CertificateAtHome } from './certificate-at-home.ts';
 import { CertificateFiles } from './certificate-files.ts';
+import { Itself } from './itself.ts';
 import { KeyChange } from './key-change.ts';
 import { LinkAtHome } from './link-at-home.ts';
 import { kindOf, type Log } from './log.ts';
@@ -38,7 +39,7 @@ export type Running = AsyncDisposable & {
 export async function startHome(
   settings: Settings,
   log: Log,
-  { directories = DIRECTORIES, roots }: Authority = {},
+  { directories = DIRECTORIES, roots, lookup }: Authority & Names = {},
 ): Promise<Running> {
   await using parts = new AsyncDisposableStack();
   const store = openStore(settings, parts);
@@ -76,8 +77,17 @@ export async function startHome(
     onReplaced: () => keys.wake(),
   });
   if (certificate.credential === null) log.warning('no-certificate');
+  const itself = new Itself(lookup);
   const link = parts.use(
-    new LinkAtHome(store, certificate, log, () => keys.wake()),
+    new LinkAtHome({
+      store,
+      certificate,
+      log,
+      publicName: name,
+      isHere: (address) => itself.isAt(address),
+      lookup,
+      onUnpaired: () => keys.wake(),
+    }),
   );
   const cleanUp = parts.adopt(
     startCleanUp(store, {
@@ -116,12 +126,15 @@ export async function startHome(
       hostname: http.bind,
       port: http.port,
       handler: logged(
-        withHealth(() => readable(store), unencrypted(web), report),
+        itself.watching(
+          withHealth(() => readable(store), unencrypted(web), report),
+        ),
         log,
       ),
       report,
     }),
   );
+  itself.port = plain.port;
   const ports = { https: apps.port, http: plain.port };
   keys.start();
   await link.start();

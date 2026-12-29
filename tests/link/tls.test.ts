@@ -66,13 +66,15 @@ class Ends implements AsyncDisposable {
   /** The admin copies the code from the Facade to Home. */
   async pair(): Promise<void> {
     const { cert } = await linkCredential(this.facade.store);
-    const code = decodePairingCode(encodePairingCode({
-      url: `https://127.0.0.1:${this.server!.port}`,
+    const { port, pin, secret } = decodePairingCode(encodePairingCode({
+      name: 'sync.example.org',
+      port: this.server!.port,
       pin: pinOfCertificate(cert),
       secret: this.pairing.createSecret(),
     }))!;
     const own = await linkCredential(this.home.store);
-    const { node, peer } = await enroll(code, own, HOME);
+    const url = `https://127.0.0.1:${port}`;
+    const { node, peer } = await enroll({ url, pin, secret }, own, HOME);
     await new LinkStore(this.home.store).pair({ ...peer, node });
   }
 

@@ -51,7 +51,7 @@ export const emptyPage = (): AllPage => ({
   next: null,
 });
 
-const defaults: LinkHandlers = {
+export const defaults: LinkHandlers = {
   hello: () => ({ filled: false, ...emptyState() }),
   changes: () => ({ entries: [], through: null, head: null, ask: 0 }),
   push: () => ({ processed: null }),
