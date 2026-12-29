@@ -1,14 +1,12 @@
 import { assertEquals } from '@std/assert';
 import type { Link, Minute } from '../../src/admin/types.ts';
-import {
-  accessWords,
-  capital,
-  grantable,
-  losers,
-} from '../../web/src/client/access.ts';
+import { accessWords, grantable, losers } from '../../web/src/client/access.ts';
 import { colorChoices, dotLook } from '../../web/src/client/colors.ts';
 import {
+  capital,
   collectionNoun,
+  contentsIcon,
+  contentsName,
   createFormats,
   duration,
   firstName,
@@ -75,8 +73,22 @@ Deno.test('names and lists', () => {
   assertEquals(initials(''), '');
   assertEquals(listOf([]), '');
   assertEquals(listOf(['a', 'b', 'c']), 'a, b and c');
-  assertEquals(collectionNoun('tasks'), 'calendar');
-  assertEquals(collectionNoun('contacts'), 'address book');
+});
+
+Deno.test('a collection is called by everything that it is for', () => {
+  assertEquals(contentsName(['events']), 'Events');
+  assertEquals(contentsName(['tasks']), 'Tasks');
+  assertEquals(contentsName(['events', 'tasks']), 'Events and tasks');
+  assertEquals(
+    contentsName(['events', 'tasks', 'notes']),
+    'Events, tasks and notes',
+  );
+  assertEquals(contentsName(['contacts']), 'Address book');
+  assertEquals(collectionNoun(['events', 'tasks']), 'calendar');
+  assertEquals(collectionNoun(['contacts']), 'address book');
+  assertEquals(contentsIcon(['tasks']), 'tasks');
+  assertEquals(contentsIcon(['events', 'tasks']), 'calendars');
+  assertEquals(contentsIcon(['contacts']), 'book');
 });
 
 Deno.test('colors: known, chosen in an app, and nonsense', () => {
@@ -96,7 +108,7 @@ Deno.test('access that can be given again', () => {
       id: 'c',
       name: 'C',
       color: null,
-      contents: 'events' as const,
+      contents: ['events' as const],
     },
   };
   const from = (
@@ -190,7 +202,7 @@ Deno.test('the link in words', () => {
     NOW,
     formats,
   );
-  assertEquals(record?.lastSync, 'No sync yet');
+  assertEquals(record?.lastSync, 'No sync since Home started');
   assertEquals([record?.from, record?.to], ['10:13 AM', '10:42 AM']);
   assertEquals(record?.someUnknown, true);
 });

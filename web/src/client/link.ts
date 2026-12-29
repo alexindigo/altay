@@ -71,7 +71,7 @@ export function describeLink(
   const at = (index: number) => formats.time(start + index * MINUTE);
   const record = {
     lastSync: link.lastSync === null
-      ? 'No sync yet'
+      ? 'No sync since Home started'
       : `Last sync ${formats.moment(link.lastSync, now)}`,
     from: at(0),
     to: at(link.minutes.length - 1),

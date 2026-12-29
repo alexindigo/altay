@@ -37,7 +37,7 @@ Deno.test('the access of a device in one line', () => {
     id: name,
     name,
     color: null,
-    contents: 'events',
+    contents: ['events'],
     access,
     owned: false,
   });

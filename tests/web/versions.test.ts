@@ -63,6 +63,9 @@ Deno.test('a title is always there', () => {
     itemTitle({ ...item([five]), title: '  ' }),
     'Event without a title',
   );
+  // Its calendar has events as well.
+  const task = { ...item([five]), title: null, kind: 'task' as const };
+  assertEquals(itemTitle(task), 'Task without a title');
 });
 
 Deno.test('the large words are what tells the versions apart', () => {

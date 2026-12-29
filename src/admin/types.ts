@@ -202,15 +202,21 @@ export type Browser = {
 /** `#rrggbb` in lower case. Apps can choose any color, not only the ones that the pages offer. */
 export type Color = string;
 
-/** A calendar has events or tasks, never both. An address book has contacts. */
-export type Contents = 'events' | 'tasks' | 'contacts';
+/**
+ * What a collection is for. An address book has contacts. A calendar that an app made can be for several kinds, so
+ * collections have a list: at least one, in this order. `notes` are journal entries.
+ */
+export type Contents = 'events' | 'tasks' | 'notes' | 'contacts';
+
+/** The pages make calendars for one kind only, because some apps cannot show more. */
+export type NewContents = Exclude<Contents, 'notes'>;
 
 /** What one person or one device may use. */
 export type AccessRow = {
   id: Id;
   name: string;
   color: Color | null;
-  contents: Contents;
+  contents: Contents[];
   access: Access;
   /** It belongs to this person. */
   owned: boolean;
@@ -220,7 +226,7 @@ export type CollectionRef = {
   id: Id;
   name: string;
   color: Color | null;
-  contents: Contents;
+  contents: Contents[];
 };
 
 export type Collection = CollectionRef & {
@@ -242,7 +248,7 @@ export type NewCollection = {
   name: string;
   color: Color;
   owner: Id;
-  contents: Contents;
+  contents: NewContents;
 };
 
 export type CollectionChange = { name?: string; color?: Color };
@@ -408,7 +414,10 @@ export type Link =
     since: Timestamp;
     /** Only while it is `down`: Home is trying to connect just now. `false` between two tries. */
     retrying: boolean;
-    /** The last completed exchange, also while the link is down. */
+    /**
+     * The last completed exchange, also while the link is down. `null`: none since Home started. It does not remember
+     * whether there was one before.
+     */
     lastSync: Timestamp | null;
     /** As far as Home knows, nothing waits in either direction. */
     inSync: boolean;
@@ -476,9 +485,12 @@ export type RemoveServer = { exposed: boolean };
 
 // Conflicts and history
 
-/** An event, a task or a contact. `id` is good for a URL and means nothing else. */
+export type ItemKind = 'event' | 'task' | 'note' | 'contact';
+
+/** `id` is good for a URL and means nothing else. */
 export type ItemRef = {
   id: string;
+  kind: ItemKind;
   /** Of the version shown now, or of the last one before it was deleted. `null` when it has none. */
   title: string | null;
   /** The first day of an event, or the due day of a task. */
@@ -672,7 +684,7 @@ export type Restored = {
 export type LostCollection = {
   id: Id;
   name: string | null;
-  contents: Contents | null;
+  contents: Contents[] | null;
 };
 
 /** The two servers disagreed about one device and one collection. Granting again is route 31, for the person. */

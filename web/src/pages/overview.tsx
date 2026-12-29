@@ -33,7 +33,7 @@ const text = {
   down:
     'Home still works. Phones can send edits, but some calendars may not refresh until the link returns.',
   later: 'Altay will retry automatically.',
-  asking: 'Altay waits for your answer below.',
+  asking: 'Altay waits for your answer above.',
   trying: 'Altay is trying to reach the public server now.',
   notice: 'What might I notice?',
   noticeText:
@@ -206,35 +206,37 @@ export function OverviewPage() {
   const overview = useResource((call) => call('GET /overview'), { live: true });
   return (
     <Ready of={overview}>
-      {(data) => (
-        <>
-          <Heading title={text.title}>
-            <span class='dateline'>{app.formats.heading(data().now)}</span>
-          </Heading>
-          <LinkStatus
-            overview={data()}
-            isAsking={data().attention.some(({ kind }) =>
-              kind === 'unexpected-restore'
-            )}
-          />
-          <Needs overview={data()} />
-          <Section
-            title={text.recent}
-            tool={data().devices.length
-              ? (
-                <Link to={address('devices')} after='next'>
-                  {text.allDevices}
-                </Link>
-              )
-              : undefined}
-          >
-            <Show when={data().devices.length} fallback={<NoDevices />}>
-              <Roster devices={rosterOf(data().devices, app)} />
+      {(data) => {
+        const isAsking = () =>
+          data().attention.some(({ kind }) => kind === 'unexpected-restore');
+        return (
+          <>
+            <Heading title={text.title}>
+              <span class='dateline'>{app.formats.heading(data().now)}</span>
+            </Heading>
+            <Show when={isAsking()}>
+              <RestoreQuestion />
             </Show>
-          </Section>
-          <Household people={data().people} />
-        </>
-      )}
+            <LinkStatus overview={data()} isAsking={isAsking()} />
+            <Needs overview={data()} />
+            <Section
+              title={text.recent}
+              tool={data().devices.length
+                ? (
+                  <Link to={address('devices')} after='next'>
+                    {text.allDevices}
+                  </Link>
+                )
+                : undefined}
+            >
+              <Show when={data().devices.length} fallback={<NoDevices />}>
+                <Roster devices={rosterOf(data().devices, app)} />
+              </Show>
+            </Section>
+            <Household people={data().people} />
+          </>
+        );
+      }}
     </Ready>
   );
 }
@@ -283,7 +285,10 @@ function LinkStatus(props: {
   );
 }
 
-/** Until it is answered the link waits. "No" leads to the removal of the public server, which can still be cancelled. */
+/**
+ * Until it is answered the link waits, so it comes before everything else. "No" leads to the removal of the public
+ * server, which can still be cancelled.
+ */
 function RestoreQuestion() {
   const app = useApplication();
   const go = useGo();
@@ -318,6 +323,7 @@ function RestoreQuestion() {
   );
 }
 
+/** Everything but the question about a restore, which has its own place. */
 function Needs(props: { overview: Overview }) {
   const { formats } = useApplication();
   const more = () =>
@@ -338,9 +344,7 @@ function Needs(props: { overview: Overview }) {
     >
       <For each={props.overview.attention}>
         {(attention) => {
-          if (attention.kind === 'unexpected-restore') {
-            return <RestoreQuestion />;
-          }
+          if (attention.kind === 'unexpected-restore') return null;
           const words = attentionWords(attention, formats);
           return (
             <Notice

@@ -455,6 +455,14 @@ Deno.test('calendars from start to end', async () => {
     'Jun Vale',
     [],
   ]);
+  assertEquals(made.contents, ['tasks']);
+  const listed = await browser.call('GET /collections');
+  assertEquals(listed.find(({ id }) => id === made.id)?.contents, ['tasks']);
+  // Only apps make a calendar for several kinds.
+  for (const contents of [['events', 'tasks'], 'notes']) {
+    const body = { name: 'x', color: '#ac468b', owner: jun.id, contents };
+    await browser.refused('POST /collections', 'bad_request', { body });
+  }
   const at = { path: [made.id] };
   await browser.call('PATCH /collections/:id', {
     ...at,

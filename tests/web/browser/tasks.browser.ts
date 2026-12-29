@@ -220,6 +220,24 @@ Deno.test('tasks', async (t) => {
       );
     });
 
+    await task('a calendar for several kinds names all of them', {
+      scenario: 'mixed',
+      hash: '#/calendars',
+    }, async (page) => {
+      await page.sees('Events and tasks / Mara Vale');
+      await page.sees('Events, tasks and notes / Jun Vale');
+      await page.click('Manage Garden');
+      await page.title('Garden');
+      await page.sees('Events and tasks');
+      await page.sees('View and change events and tasks');
+      await page.evaluate(`location.hash = '#/conflicts'`);
+      await page.click('Compare Order seeds');
+      await page.sees('Your choice replaces the whole task for everyone');
+      await page.evaluate(`location.hash = '#/history/note'`);
+      await page.title('Note history');
+      await page.sees('Note without a title');
+    });
+
     await task('make, rename and remove a calendar', {
       hash: '#/calendars/new',
     }, async (page) => {
@@ -493,6 +511,12 @@ Deno.test('tasks', async (t) => {
       await page.sees('Altay shows 5:00 PM because Home recorded');
       await page.sees('The server clocks differ by 2 minutes');
       await page.click('Restore 4:00 PM');
+      await page.title('Conflict settled');
+      assertEquals(await page.focused(), 'Conflict settled');
+      assertEquals(
+        await page.evaluate('document.title'),
+        'Conflict settled / Altay',
+      );
       await page.sees('This conflict is settled');
       await page.sees('Everyone gets 4:00 PM on their next sync.');
       await page.click('View history');
@@ -680,7 +704,7 @@ Deno.test('tasks', async (t) => {
       await page.click('Pair server');
       await page.title('Public server');
       await page.sees('Waiting for the certificate');
-      await page.sees('No sync yet');
+      await page.sees('No sync since Home started');
       await page.click('Remove server');
       await page.click(
         'I understand that changes still waiting to reach Home will be lost.',
@@ -774,6 +798,27 @@ Deno.test('tasks', async (t) => {
       await page.fill('Current web password', 'first');
       await page.click('Change password');
       await page.sees('Your web password was changed.');
+    });
+
+    await task('a restore that Home does not know is asked about first', {
+      scenario: 'asked',
+    }, async (page) => {
+      for (const phone of [false, true]) {
+        await page.show({ phone });
+        await page.sees('Did you restore Home?');
+        await page.sees('Altay waits for your answer above.');
+        const order = await page.evaluate<string[]>(
+          `[...document.querySelectorAll('h1, .notice, .status')].slice(0, 3).map((el) => el.className || el.tagName)`,
+        );
+        assertEquals(order, ['H1', 'notice warn', 'panel status']);
+        // Without scrolling, with both answers.
+        assert(
+          await page.evaluate(
+            `scrollY === 0 && document.querySelector('.notice').getBoundingClientRect().bottom <= innerHeight`,
+          ),
+        );
+        assertEquals(await page.has('Nothing needs attention'), false);
+      }
     });
 
     await task('a restore that Home does not know: yes', {
