@@ -129,6 +129,11 @@ Tasks need an app of their own, such as OpenTasks.
 - **Changes by others arrive only every 4 hours.** Your own go out by
   themselves. Set a shorter interval in the settings of the account, or use
   **Synchronize now**.
+- **While the internet connection of your home is down, DAVx5 does not sync, not
+  even with Altay in the same network.** Android then takes the network for
+  unusable, and DAVx5 waits until it is back, without a message. **Synchronize
+  now** does nothing either. Your changes stay on the phone and go out
+  afterwards. Altay cannot change this.
 - A calendar that is new, or shared with you again, needs **Refresh list**, and
   then its switch.
 - **A calendar that was removed, or is not shared with you any more, stays on
@@ -157,6 +162,10 @@ Tasks need an app of their own, such as OpenTasks.
   again, and it asks for the password again.
 - "An error has occurred" when you save can mean that Altay could not be
   reached. Thunderbird keeps the change and sends it later.
+- After a time without a connection, Thunderbird can ask about your own change:
+  "This item has recently been changed on the server". It then had sent the
+  change twice, and the first one is saved. **Discard my changes and reload**
+  shows it.
 - A calendar that was removed at Home stays in the list with its events, also
   after Thunderbird was started again. Remove it there by hand.
 - **If you may no longer change a calendar, your next change there is gone**,
@@ -335,6 +344,9 @@ Both servers go on alone. Nothing is lost, and Home tries again by itself.
 | 4 | **Removing a device or taking access away**             | Works at home at once. **Away, the device can still connect** until the connection is back              |
 | 5 | A phone that has already seen something newer elsewhere | Its refresh waits, so that nothing goes backwards. It can still send changes. Not every app can do this |
 
+If it is the internet connection of your home that is down, DAVx5 at home waits
+too: see [Android with DAVx5](#android-with-davx5).
+
 If Home is off, phones away go on with the public server. Phones at home have to
 wait, because at home the name leads to Home.
 
@@ -409,6 +421,17 @@ gone, also from the phones after their next refresh.
 Meanwhile Home goes on with the last certificate until it ends. After that, apps
 cannot connect at home either, until there is a new public server or a
 [certificate of your own](INSTALL.md#1-before-you-start).
+
+### The certificate could not be renewed
+
+The overview says so within a minute or two. Your phones notice nothing: both
+servers go on with the certificate that they have, and the page says until when
+it works. That is normally about 30 days.
+
+Most often the public name does not lead to the public server any more, or its
+port 80 is closed. The page and the log of the public server say what the
+certificate service met. When that is corrected, Altay gets a new certificate by
+itself, normally within a day.
 
 ### The disk is full
 

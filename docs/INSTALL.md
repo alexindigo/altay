@@ -105,9 +105,12 @@ install -m 0644 deploy/systemd/altay.toml /etc/altay/altay.toml
 install -m 0644 deploy/systemd/altay.service /etc/systemd/system/altay.service
 ```
 
-Set `name`, `certificate` and `key` in `/etc/altay/altay.toml`. The user `altay`
-must be able to read both files, and they cannot be under `/home` or `/root`,
-which the service does not see. Then:
+Set `name` in `/etc/altay/altay.toml`. If a Facade will get the certificate,
+leave `certificate` and `key` empty: they are only for Home without a Facade.
+
+Without a Facade, set them to your certificate files. The user `altay` must be
+able to read both files, and they cannot be in a folder under `/home` or
+`/root`, which the service does not see. Then:
 
 ```sh
 systemctl daemon-reload
@@ -232,7 +235,8 @@ with a clock that is right.
    Altay runs there.
 5. **Wait for the certificate.** Home asks the Facade for one, and both use it.
    By pairing you accept the terms of Let's Encrypt. When the pages say that the
-   certificate is ready, open them with `https://` and add your devices.
+   certificate is ready, open them with `https://` and add your devices. If it
+   does not come, the pages and the log of the Facade say why.
 
 The calendars and contacts on the disk of the Facade are encrypted, and it can
 open the data of a person only while one of their devices is asking. Do not make
@@ -456,6 +460,10 @@ The codes of the first setup and of the pairing are the only secrets in it.
 
 The log of a Facade says `paired` when a Home was paired, `link-up` when Home is
 connected, and `link-down` one to two minutes after the connection has ended.
+`certificate-ready` means that it has a certificate. When it cannot get or renew
+one, it says `certificate-failed` with the reason, once and not at every try,
+and `validUntil` if an older certificate still works. It tries again by itself,
+normally within a day.
 
 ## 11. Known limits
 
@@ -477,6 +485,9 @@ connected, and `link-down` one to two minutes after the connection has ended.
   changes.
 - After each restart of Altay, every app lists its calendars once in full. It
   does not download unchanged items.
+- When a device or a browser was last at home is written to the disk only with
+  the next change that somebody makes, or when Altay is stopped. After a power
+  cut the pages can show an earlier time, until the device comes again.
 - One data folder is for one running Altay. A second one does not start.
 - Do not put Altay behind a proxy that ends HTTPS: the proxy would see the
   passwords, and Altay could not tell apps apart by their address.
