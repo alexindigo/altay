@@ -2061,3 +2061,31 @@ Deno.test('78 an unverified edit hides another event, below a newer version', ()
   bothShow(w, 'a', last);
   settled(w);
 });
+
+Deno.test('79 a node cleans up what named its next positions, the other not yet', () => {
+  for (const role of ['home', 'facade'] as Role[]) {
+    const { w, h, f } = apartClearing();
+    w.setLink(true);
+    w.calm();
+    const { run, s } = w.node(role);
+    const next = Array.from(
+      { length: 90 },
+      (_, i) => `${run}.${s.seq + 2 + i}`,
+    );
+    w.facade.forge(f.device, P, 'x', [], next);
+    w.calm();
+    syncAll(w);
+    erase(w, role === 'home' ? h : f, 'x');
+    w.calm();
+    w.jump(181);
+    w.calm();
+    w.cleanUp(role);
+    w.calm();
+    check(heldRevs(w, role, 'x').length === 0, 'nothing was cleaned up', w);
+    const made = put(w, role === 'home' ? h : f, 'new');
+    check(!next.includes(made), 'named', w);
+    w.calm();
+    bothShow(w, 'new', made);
+    settled(w);
+  }
+});

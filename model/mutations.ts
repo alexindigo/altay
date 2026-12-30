@@ -67,6 +67,7 @@ const RULES: Readonly<Record<number, string>> = {
   74: 'the days of the history count only from what replaces a version',
   75: 'what a mark names later counts from the cleared version too',
   76: 'a new version gets a position that a forged one names',
+  77: 'a node forgets which positions a version named that it cleaned up',
 };
 
 const LIMIT = 60_000;
@@ -427,6 +428,31 @@ function lastOfHidden(mutation: Mutation): World {
   return w;
 }
 
+/** Home cleans up a version that names its next positions, the Facade not yet. */
+function cleanedByOne(mutation: Mutation): World {
+  const w = begin(mutation, true);
+  const [h, f] = w.phones;
+  w.edit(h, 'p0', 'x');
+  w.sync(h, 'p0');
+  w.calm();
+  const { run, s } = w.home;
+  const next = Array.from({ length: 90 }, (_, i) => `${run}.${s.seq + 2 + i}`);
+  w.facade.forge(f.device, 'p0', 'x', [], next);
+  w.calm();
+  w.sync(h, 'p0');
+  w.erase(h, 'p0', 'x');
+  w.sync(h, 'p0');
+  w.calm();
+  w.jump(181);
+  w.calm();
+  w.cleanUp('home');
+  w.calm();
+  w.edit(h, 'p0', 'new');
+  w.sync(h, 'p0');
+  w.settle();
+  return w;
+}
+
 /** Fixed sequences for what random steps hardly ever hit. */
 const FIXED: Readonly<Record<number, (mutation: Mutation) => World>> = {
   18: backupDuringImport,
@@ -442,6 +468,7 @@ const FIXED: Readonly<Record<number, (mutation: Mutation) => World>> = {
   71: lastOfHidden,
   74: namedBeforeWritten,
   75: namedBeforeWritten,
+  77: cleanedByOne,
 };
 
 for (const [key, rule] of Object.entries(RULES)) {

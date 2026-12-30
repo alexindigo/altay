@@ -298,6 +298,7 @@ export class Node {
     this.split = null;
     this.touched.clear();
     this.marks.clear();
+    this.cleanedNames.clear();
     this.start();
   }
 
@@ -352,6 +353,12 @@ export class Node {
   }
 
   /**
+   * What the versions named that this node has cleaned up since its run began.
+   * The peer can still have them. Nobody can have named a run before it began.
+   */
+  private readonly cleanedNames = new Set<Position>();
+
+  /**
    * 7.1: a new revision gets no position that something in its collection names
    * already, or it would count as replaced. A forged one can name those that a
    * node will use later. The steps become longer, as it can name very many.
@@ -359,7 +366,9 @@ export class Node {
   private skipNamed(id: string): void {
     if (!this.skips || this.mutation === 76) return;
     const marks = this.marksIn(id);
-    for (let step = 1; marks.has(`${this.run}.${this.s.seq + 1}`); step *= 2) {
+    const isNamed = (rev: Position) =>
+      marks.has(rev) || this.cleanedNames.has(rev);
+    for (let step = 1; isNamed(`${this.run}.${this.s.seq + 1}`); step *= 2) {
       this.s.seq += step;
     }
   }
@@ -1774,6 +1783,10 @@ export class Node {
     for (const [name, list] of [...names]) {
       const kept = list.filter((r) => !gone.has(r.rev));
       if (kept.length === list.length) continue;
+      for (const { rev, replaces } of list) {
+        if (!gone.has(rev) || this.mutation === 77) continue;
+        for (const p of replaces) this.cleanedNames.add(p);
+      }
       if (kept.length > 0) names.set(name, kept);
       else {
         names.delete(name);
