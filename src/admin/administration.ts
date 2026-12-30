@@ -383,7 +383,7 @@ export class Administration {
     const typed = name?.trim() ? cleanName(name) : null;
     const device = { person, kind, name: typed };
     const made = await addDevice(this.store, device).catch(this.#busy);
-    return await this.#handOut(made, address);
+    return this.#handOut(made, address);
   }
 
   /** `person`: only if the device is theirs. `null` for the admin. */
@@ -392,7 +392,7 @@ export class Administration {
     const made = await replaceDevice(this.store, id, person)
       .catch(this.#busy);
     this.profiles.dropDevice(id);
-    return await this.#handOut(made, address);
+    return this.#handOut(made, address);
   }
 
   /** Home does not have the password any more, so whoever still has it sends it. */
@@ -402,9 +402,11 @@ export class Administration {
     { password }: RenewProfile,
   ): Promise<Profile> {
     const address = this.#requireReady();
-    const device = this.store.look((db) => deviceOf(db, id, person));
-    const phrase = await phraseOf(this.store, device, password)
+    const find = () => this.store.look((db) => deviceOf(db, id, person));
+    const phrase = await phraseOf(this.store, find(), password)
       .catch(this.#busy);
+    // Again: it can have been removed while its password was checked.
+    const device = find();
     if (phrase === null) throw invalid('password');
     const profile = this.#keepProfile(device, phrase, address);
     if (profile === null) throw new Refusal('not_found');
@@ -425,13 +427,11 @@ export class Administration {
   }
 
   /** The only time that the password leaves Home. */
-  async #handOut(
+  #handOut(
     { id, password }: { id: Id; password: string },
     address: Address,
-  ): Promise<DeviceSetup> {
-    const device = await this.store.read((db) =>
-      Promise.resolve(deviceIn(db, id))
-    );
+  ): DeviceSetup {
+    const device = this.store.look((db) => deviceIn(db, id));
     return {
       device,
       password,
@@ -440,7 +440,10 @@ export class Administration {
     };
   }
 
-  /** `null` for apps that cannot use one. */
+  /**
+   * `null` for apps that cannot use one. The device must have been read just now, with nothing awaited since: whoever
+   * removes it later also drops the profile.
+   */
   #keepProfile(
     { id, name, kind, person }: Device,
     password: string,

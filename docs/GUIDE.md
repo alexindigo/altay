@@ -78,10 +78,11 @@ do not matter.
 
 **The page was closed too early, or the password is lost?** Open the device. As
 long as it never connected, its page says so and has **Set up again**: the
-device gets a new password, and the old one stops working. With a public server,
-Home does not hear of a phone that connects only there. So the page asks first,
-because such a phone stops syncing until you have set it up again. A device that
-Home has seen has to be removed and added again.
+device gets a new password, and the old one stops working, at the public server
+as soon as Home reaches it. Home does not hear of a phone that connects only to
+the public server. So the page asks first, because such a phone stops syncing
+until you have set it up again. A device that Home has seen has to be removed
+and added again.
 
 A device can be added only when Altay has a name and a valid certificate.
 

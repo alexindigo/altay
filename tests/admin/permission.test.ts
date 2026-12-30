@@ -115,6 +115,8 @@ async function targets(
     'Surprise',
     device,
     profile,
+    // The code alone would be enough.
+    profile.slice(3),
     session.id,
     setup.password,
     web.node.dir,

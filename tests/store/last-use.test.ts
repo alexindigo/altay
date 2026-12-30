@@ -107,11 +107,14 @@ Deno.test('the first time does not wait for the turn of another write', async ()
     isLate = true;
     end.resolve();
   }, 10_000);
-  await login(node, phone);
-  clearTimeout(patience);
-  assertEquals([isLate, await onDisk(node)], [false, node.clock.time]);
-  end.resolve();
-  await writing;
+  try {
+    await login(node, phone);
+    assertEquals([isLate, await onDisk(node)], [false, node.clock.time]);
+  } finally {
+    clearTimeout(patience);
+    end.resolve();
+    await writing;
+  }
 });
 
 Deno.test('a device that connects while its new password is made keeps the old one', async () => {
