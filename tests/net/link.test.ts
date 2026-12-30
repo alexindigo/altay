@@ -4,6 +4,7 @@ import {
   assertInstanceOf,
   assertRejects,
 } from '@std/assert';
+import type { ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { connect } from 'node:tls';
@@ -17,10 +18,15 @@ import {
   callDeadline,
   connectPinned,
   enroll,
+  exchange,
   LinkClient,
 } from '#altay/net/link-client.ts';
 import { placeOf, urlOf } from '#altay/net/link-address.ts';
-import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
+import {
+  type LinkEnding,
+  LinkError,
+  LinkFailure,
+} from '#altay/net/link-error.ts';
 import {
   linkTarget,
   queryInput,
@@ -867,4 +873,99 @@ Deno.test('deadlines leave room for a page and for the wait', () => {
   assertEquals(callDeadline('merge'), 300_000);
   assertEquals(answerDeadline('changes', 30), 60_000);
   assertEquals(answerDeadline('merge'), 300_000);
+});
+
+Deno.test('a failure says how far the call came', async (t) => {
+  const facade = await createLinkCredential();
+  const home = await createLinkCredential();
+  const pin = pinOfCertificate(facade.cert);
+  const soon = () => AbortSignal.timeout(300);
+  const endOf = async (work: Promise<unknown>) => {
+    const error = await assertRejects(() => work, LinkFailure);
+    assertEquals(error.reason, 'unreachable');
+    return error.message;
+  };
+  const says = (ending: LinkEnding) =>
+    new LinkFailure('unreachable', ending).message;
+  const at = (port: number) => ({ url: `https://127.0.0.1:${port}`, pin });
+
+  await t.step('the name leads nowhere', async () => {
+    const peer = { ...at(1), url: 'https://no.example.org:1' };
+    const { lookup } = new HomeDns();
+    const work = connectPinned(peer, home, soon(), lookup);
+    assertEquals(await endOf(work), says('no_address_found'));
+  });
+  await t.step('nobody listens', async () => {
+    const listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
+    const { port } = listener.addr;
+    listener.close();
+    const work = connectPinned(at(port), home, soon());
+    assertEquals(await endOf(work), says('refused'));
+  });
+  await t.step('a connection, and then silence', async () => {
+    using listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
+    const accepted = listener.accept();
+    const work = connectPinned(at(listener.addr.port), home, soon());
+    assertEquals(await endOf(work), says('silent'));
+    (await accepted).close();
+  });
+  await t.step('a connection that breaks', async () => {
+    using listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
+    void listener.accept().then((one) => one.close());
+    const work = connectPinned(
+      at(listener.addr.port),
+      home,
+      AbortSignal.timeout(10_000),
+    );
+    assertEquals(await endOf(work), says('broken'));
+  });
+  const call = { method: 'GET', path: 'all' };
+  /** A Facade that does this with every request. */
+  const withServer = async (
+    answer: (response: ServerResponse) => void,
+    work: (port: number) => Promise<void>,
+  ) => {
+    const server = createServer({ ...facade, minVersion: 'TLSv1.3' });
+    server.on('request', (_request, response) => answer(response));
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve())
+    );
+    try {
+      await work((server.address() as AddressInfo).port);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  };
+  await t.step('the connection breaks within the answer', async () => {
+    const half = (response: ServerResponse) => {
+      response.writeHead(200, { 'content-length': 100 });
+      response.write('{"half":', () => response.destroy());
+    };
+    await withServer(half, async (port) => {
+      const work = exchange(at(port), home, { ...call, deadline: 10_000 });
+      assertEquals(await endOf(work), says('broken'));
+    });
+  });
+  await t.step('the call is sent, and no answer comes', async () => {
+    await withServer(() => {}, async (port) => {
+      for (
+        const limit of [
+          { deadline: 1_000 },
+          { deadline: 10_000, answerWithin: 1_000 },
+        ]
+      ) {
+        const work = exchange(at(port), home, { ...call, ...limit });
+        assertEquals(await endOf(work), says('no_answer'));
+      }
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(), 300);
+      const work = exchange(at(port), home, {
+        ...call,
+        deadline: 10_000,
+        signal: stop.signal,
+      });
+      assertEquals(await endOf(work), says('given_up'));
+    });
+  });
 });

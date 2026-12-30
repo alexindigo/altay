@@ -1,4 +1,5 @@
 // What Home does after a failure. See the table in section 8.4 of the Home-Facade API.
+import type { CallName } from '#altay/net/link-calls.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import { UnexpectedRollback } from '#altay/store/link/exchange.ts';
 import { FalsePositionError } from '#altay/store/link/link-store.ts';
@@ -33,6 +34,32 @@ export type LinkProblem =
    */
   | 'unexpected-rollback';
 
+/** Why the link is down, for the log. */
+export type Cause = {
+  /** The call that failed. `null` when something else did. */
+  call: CallName | null;
+  /** Milliseconds from the call to its end. */
+  waited: number;
+  /** Fixed words, never content or names. */
+  end: string;
+};
+
+/** How a session ended, in words. */
+export function endOf(error: unknown): string {
+  if (
+    error instanceof LinkError || error instanceof LinkFailure ||
+    error instanceof StartAgain
+  ) return error.message;
+  if (error instanceof StorageFullError) return 'no space left at Home';
+  if (error instanceof UnexpectedRollback) {
+    return 'the Facade says that Home was rolled back';
+  }
+  if (error instanceof FalsePositionError) {
+    return 'the Facade has something that only Home can give';
+  }
+  return 'something failed at Home itself';
+}
+
 export type Reaction = {
   problem: LinkProblem | null;
   /** Milliseconds until the next `hello`. `null`: not before the admin acts. */
@@ -49,6 +76,9 @@ export function pauseAfter(failures: number): number {
 /** The session must begin again at `hello`, and nothing is wrong. */
 export class StartAgain extends Error {
   override name = 'StartAgain';
+  constructor() {
+    super('both have to begin again');
+  }
 }
 
 /** `failures` counts this one. */

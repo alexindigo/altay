@@ -7,7 +7,7 @@ import { isIP, type LookupFunction } from 'node:net';
 import { connect, type TLSSocket } from 'node:tls';
 import type { Cut, Id } from '#altay/contract/ids.ts';
 import type { State } from '#altay/contract/revision.ts';
-import { readJson } from './body.ts';
+import { BodyProblem, readJson } from './body.ts';
 import { type Credential, peerPin, samePin } from './certificate.ts';
 import {
   type CallName,
@@ -22,7 +22,12 @@ import {
   type ResponseOf,
   SESSION_HEADER,
 } from './link-calls.ts';
-import { LinkError, linkErrorOf, LinkFailure } from './link-error.ts';
+import {
+  type LinkEnding,
+  LinkError,
+  linkErrorOf,
+  LinkFailure,
+} from './link-error.ts';
 import { placeOf } from './link-address.ts';
 import { isPin, linkOrigin, type LinkPeer } from './pairing-code.ts';
 import { nullable, object } from './shape.ts';
@@ -55,6 +60,28 @@ export function answerDeadline(name: CallName | 'enroll', wait = 0): number {
   return name === 'changes' ? wait * 1000 + SHORT_MS : callDeadline(name);
 }
 
+const unreachable = (ending: LinkEnding) =>
+  new LinkFailure('unreachable', ending);
+
+/** The time was over, and nobody gave the call up. */
+const isLate = ({ reason }: AbortSignal) =>
+  reason instanceof DOMException && reason.name === 'TimeoutError';
+
+/** Why there is no secure connection. `isOpen`: the other side has accepted one. */
+export function connectEnding(
+  isOpen: boolean,
+  signal: AbortSignal,
+  error?: unknown,
+): LinkEnding {
+  if (signal.aborted && !isLate(signal)) return 'given_up';
+  if (isOpen) return signal.aborted ? 'silent' : 'broken';
+  const { code } = (error ?? {}) as { code?: unknown };
+  if (code === 'ECONNREFUSED') return 'refused';
+  return code === 'ENOTFOUND' || code === 'EAI_AGAIN'
+    ? 'no_address_found'
+    : 'no_connection';
+}
+
 /** Connects, and returns the connection only if the peer owns the pinned key. */
 export function connectPinned(
   peer: LinkPeer,
@@ -64,7 +91,10 @@ export function connectPinned(
 ): Promise<TLSSocket> {
   const { address: host, port } = placeOf(peer.url);
   return new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(new LinkFailure('unreachable'));
+    if (signal.aborted) {
+      return reject(unreachable(connectEnding(false, signal)));
+    }
+    let isOpen = false;
     const socket = connect({
       host,
       port,
@@ -88,10 +118,12 @@ export function connectPinned(
         reject(error);
       } else resolve(socket);
     };
-    const broken = () => settle(new LinkFailure('unreachable'));
+    const broken = (error?: unknown) =>
+      settle(unreachable(connectEnding(isOpen, signal, error)));
     signal.addEventListener('abort', broken, { once: true });
     socket.on('error', broken);
     socket.on('close', broken);
+    socket.once('connect', () => isOpen = true);
     socket.once('secureConnect', () => {
       const pin = peerPin(socket.getPeerCertificate()?.raw);
       settle(
@@ -143,16 +175,29 @@ export async function exchange(
   );
   const stop = () => socket.destroy();
   signal.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(stop, options.answerWithin ?? options.deadline);
+  let isOverdue = false;
+  const timer = setTimeout(() => {
+    isOverdue = true;
+    stop();
+  }, options.answerWithin ?? options.deadline);
+  const broken = () =>
+    unreachable(
+      isOverdue || isLate(signal)
+        ? 'no_answer'
+        : signal.aborted
+        ? 'given_up'
+        : 'broken',
+    );
   try {
-    if (signal.aborted) throw new LinkFailure('unreachable');
-    const message = await send(peer, socket, options);
+    if (signal.aborted) throw broken();
+    const message = await send(peer, socket, options, broken);
     clearTimeout(timer);
     let body: unknown;
     try {
       body = await readJson(message, MAX_BODY_BYTES);
-    } catch {
-      throw new LinkFailure(signal.aborted ? 'unreachable' : 'bad_answer');
+    } catch (error) {
+      const isCut = error instanceof BodyProblem && error.reason === 'broken';
+      throw signal.aborted || isCut ? broken() : new LinkFailure('bad_answer');
     }
     if (message.statusCode === 200) return body;
     throw linkErrorOf(
@@ -170,6 +215,7 @@ function send(
   peer: LinkPeer,
   socket: TLSSocket,
   { method, path, body, session }: Exchange,
+  failure: () => LinkFailure,
 ): Promise<IncomingMessage> {
   const bytes = body === undefined
     ? null
@@ -191,7 +237,7 @@ function send(
           : {}),
       },
     }, resolve);
-    const broken = () => reject(new LinkFailure('unreachable'));
+    const broken = () => reject(failure());
     request.on('error', broken);
     // Some answers, such as 101, give neither a response nor an error.
     socket.once('close', broken);

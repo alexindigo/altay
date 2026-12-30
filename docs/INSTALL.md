@@ -462,8 +462,21 @@ A wrong or unknown setting stops the start, and the log names all of them at
 once. The log never has names of people, calendars or files, and no passwords.
 The codes of the first setup and of the pairing are the only secrets in it.
 
-The log of a Facade says `paired` when a Home was paired, `link-up` when Home is
-connected, and `link-down` one to two minutes after the connection has ended.
+Both logs say `link-up` when data passes between Home and the Facade, and
+`link-down` when it no longer does: once for each outage, and not at every try.
+`link-up` then says with `after` how long it took.
+
+| # | Log of | `link-down` says                                                                                                             |
+| - | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| 1 | Home   | Which call failed (`call`), how long Home waited for it (`waited`) and how it ended (`end`)                                  |
+| 2 | Facade | One to two minutes after the last call: how long nothing came (`waited`), and whether Home at least still said hello (`end`) |
+
+For example, `a connection was made, but nothing came back on it` means that
+something between the two machines, such as a router or a firewall, let the
+connection begin and then lost what was sent. Altay goes on trying by itself, at
+least once a minute.
+
+The log of a Facade also says `paired` when a Home was paired.
 `certificate-ready` means that it has a certificate. When it cannot get or renew
 one, it says `certificate-failed` with the reason, once and not at every try,
 and `validUntil` if an older certificate still works. It tries again by itself,

@@ -64,10 +64,30 @@ export type LinkFailureReason =
   /** The answer is not what the protocol says. */
   | 'bad_answer';
 
-/** The call got no usable answer. It may or may not have had an effect. */
+/** How far a call came that got no answer. For the log, so that whoever reads it knows where to look. */
+const endings = {
+  no_address_found: 'the address of this name was not found',
+  no_connection: 'no connection could be made',
+  refused: 'the connection was refused',
+  silent: 'a connection was made, but nothing came back on it',
+  broken: 'the connection broke',
+  no_answer: 'the call was sent, but no answer came',
+  given_up: 'Home gave the call up',
+} as const;
+
+export type LinkEnding = keyof typeof endings;
+
+const failures: Record<LinkFailureReason, string> = {
+  wrong_peer: 'another server answered',
+  unreachable: 'no answer came',
+  no_address: 'Home has no address for the link',
+  bad_answer: 'the answer made no sense',
+};
+
+/** The call got no usable answer. It may or may not have had an effect. Its message is made of fixed words. */
 export class LinkFailure extends Error {
   override name = 'LinkFailure';
-  constructor(readonly reason: LinkFailureReason) {
-    super(`link call failed: ${reason}`);
+  constructor(readonly reason: LinkFailureReason, ending?: LinkEnding) {
+    super(ending === undefined ? failures[reason] : endings[ending]);
   }
 }

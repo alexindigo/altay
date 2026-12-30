@@ -19,7 +19,13 @@ import {
   type LinkStore,
 } from '#altay/store/link/link-store.ts';
 import { safely } from '#altay/store/report.ts';
-import { type LinkProblem, reactTo, StartAgain } from './failure.ts';
+import {
+  type Cause,
+  endOf,
+  type LinkProblem,
+  reactTo,
+  StartAgain,
+} from './failure.ts';
 import { Needs } from './needs.ts';
 import { Bell, realTiming, ringOrTime, type Timing } from './timing.ts';
 
@@ -44,6 +50,8 @@ export type LinkStatus = {
   inSync: boolean;
   /** The last one, until both nodes have everything again. `false-marks` stays until a full exchange without them. */
   problem: LinkProblem | null;
+  /** Why the last session ended. `null` while it is up, before that is known, and when nothing ended it but `close`. */
+  cause: Cause | null;
   /** Home does not try again before `retry`. */
   stopped: boolean;
   /** With the problem `unrecoverable`. */
@@ -81,6 +89,7 @@ class Unrecoverable extends Error {
 
 export class HomeLink {
   readonly #store: LinkStore;
+  /** Remembers which call failed. */
   readonly #transport: LinkTransport;
   readonly #timing: Timing;
   readonly #onStatus: (status: LinkStatus) => void;
@@ -97,6 +106,8 @@ export class HomeLink {
   /** Ends the long poll that is open. */
   #poll: AbortController | null = null;
   #askSeen = 0;
+  /** The call that an error came from. */
+  readonly #failed = new WeakMap<object, Pick<Cause, 'call' | 'waited'>>();
   /** What is still missing for `inSync`. */
   #pulled = false;
   #pushed = false;
@@ -107,7 +118,7 @@ export class HomeLink {
 
   constructor(options: HomeLinkOptions) {
     this.#store = options.store;
-    this.#transport = options.transport;
+    this.#transport = this.#watched(options.transport);
     this.#timing = options.timing ?? realTiming;
     this.#onStatus = options.onStatus ?? (() => {});
     this.#report = safely(options.report);
@@ -123,6 +134,7 @@ export class HomeLink {
       lastExchange,
       inSync: false,
       problem: this.#standing,
+      cause: null,
       stopped: false,
       unrecoverable: [],
       clockDifference: null,
@@ -179,10 +191,33 @@ export class HomeLink {
     return this.#transport.call(name, request, this.#stop.signal);
   }
 
+  #watched(transport: LinkTransport): LinkTransport {
+    const watch = async <T>(call: CallName, answer: Promise<T>) => {
+      const from = this.#timing.now();
+      try {
+        return await answer;
+      } catch (error) {
+        const waited = this.#timing.now() - from;
+        if (error instanceof Error) this.#failed.set(error, { call, waited });
+        throw error;
+      }
+    };
+    return {
+      hello: (state, signal) => watch('hello', transport.hello(state, signal)),
+      call: (name, request, signal) =>
+        watch(name, transport.call(name, request, signal)),
+    };
+  }
+
+  #causeOf(error: unknown): Cause {
+    const failed = error instanceof Error ? this.#failed.get(error) : undefined;
+    return { call: null, waited: 0, ...failed, end: endOf(error) };
+  }
+
   /** The Facade has answered something that needs a working line. */
   #passed(): void {
     if (this.#status.up) return;
-    this.#set({ up: true });
+    this.#set({ up: true, cause: null });
     this.#tried.resolve();
   }
 
@@ -205,7 +240,7 @@ export class HomeLink {
       if (signal.aborted) break;
       await this.#rest(error);
     }
-    this.#set({ up: false, inSync: false });
+    this.#set({ up: false, inSync: false, cause: null });
     this.#tried.resolve();
   }
 
@@ -230,6 +265,7 @@ export class HomeLink {
       up: false,
       inSync: false,
       problem: problem ?? this.#standing,
+      cause: this.#causeOf(error),
       stopped: pause === null,
       unrecoverable: lost,
     });

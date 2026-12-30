@@ -440,7 +440,8 @@ Deno.test('hello alone does not make the link up again after a failure', async (
     now = () => time.now;
     link.start();
     await rest();
-    failWith('changes', new LinkFailure('unreachable'));
+    const error = new LinkFailure('unreachable', 'silent');
+    failWith('changes', error);
     time.advance(30_000); // The end of the long poll.
     await rest();
     await arrive();
@@ -453,10 +454,15 @@ Deno.test('hello alone does not make the link up again after a failure', async (
     }
     assertEquals(calls().filter((name) => name === 'hello').length, 7);
     assertEquals([link.status.up, link.status.since], [false, from]);
+    assertEquals(link.status.cause, {
+      call: 'changes',
+      waited: 0,
+      end: error.message,
+    });
     failWith('changes', null);
     time.advance(60_000);
     await rest();
-    assertEquals(link.status.up, true);
+    assertEquals([link.status.up, link.status.cause], [true, null]);
     const changes = seen.filter((one, i) => one.up !== seen[i - 1]?.up);
     assertEquals(changes, [
       { up: false, at: 0 },
@@ -465,4 +471,42 @@ Deno.test('hello alone does not make the link up again after a failure', async (
       { up: true, at: time.now },
     ]);
   }, ({ up }) => seen.push({ up, at: now() }));
+});
+
+Deno.test('the status says which call failed, how long it waited and how it ended', async () => {
+  const cases = [
+    new LinkFailure('unreachable', 'no_answer'),
+    new LinkFailure('wrong_peer'),
+    new LinkError('internal'),
+  ];
+  for (const error of cases) {
+    await withHome(async ({ link, time, failWith }) => {
+      const answer = Promise.withResolvers<never>();
+      failWith('hello', answer.promise);
+      link.start();
+      await rest();
+      assertEquals(link.status.cause, null);
+      time.advance(12_000);
+      answer.reject(error);
+      await rest();
+      assertEquals(link.status.cause, {
+        call: 'hello',
+        waited: 12_000,
+        end: error.message,
+      });
+    });
+  }
+  // No call failed, but something at Home.
+  await withHome(async ({ home, link }) => {
+    await home.sql(
+      `CREATE TRIGGER no BEFORE UPDATE ON node BEGIN SELECT RAISE(ABORT, 'secret'); END`,
+    );
+    link.start();
+    await rest();
+    assertEquals(link.status.cause, {
+      call: null,
+      waited: 0,
+      end: 'something failed at Home itself',
+    });
+  });
 });

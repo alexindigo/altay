@@ -41,6 +41,7 @@ import { readNode } from '#altay/store/log.ts';
 import type { Store } from '#altay/store/store.ts';
 import type { CertificateAtHome } from './certificate-at-home.ts';
 import { atPairing, atUnpairing } from './key-change.ts';
+import { LinkLog } from './link-log.ts';
 import { kindOf, type Log } from './log.ts';
 
 const AGAIN_MS = 60_000;
@@ -257,6 +258,7 @@ class Running {
   readonly #link: HomeLink;
   readonly #certificate: CertificateAtHome;
   readonly #log: Log;
+  readonly #linkLog: LinkLog;
   /** Of the whole pairing. */
   readonly #history: LinkHistory;
   readonly #stop = new AbortController();
@@ -281,6 +283,7 @@ class Running {
     this.#where = where;
     this.#certificate = certificate;
     this.#log = log;
+    this.#linkLog = new LinkLog(log, past?.link.since);
     this.#link = new HomeLink({
       store,
       transport: this.#watched(client),
@@ -362,14 +365,13 @@ class Running {
     };
   }
 
-  #note({ up, problem }: LinkStatus): void {
+  #note(status: LinkStatus): void {
+    const { up, problem } = status;
+    this.#linkLog.note(status);
     this.#history.note(up ? 'up' : 'down', Date.now());
     const last = this.#last;
     this.#last = { up, problem };
-    if (up && !last.up) {
-      this.#log.info('link-up');
-      this.#wake();
-    } else if (!up && last.up) this.#log.info('link-down');
+    if (up && !last.up) this.#wake();
     if (problem !== null && problem !== last.problem) {
       this.#log.warning('link-problem', { problem });
     }
