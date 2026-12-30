@@ -9,10 +9,11 @@ export class BodyProblem extends Error {
   }
 }
 
-/** Stops reading at the limit. A body that ends early is an error, never a short body. */
+/** Stops reading at the limit. A body that ends early is an error, never a short body. `heard`: a piece has come. */
 export async function readBody(
   message: IncomingMessage,
   most: number,
+  heard: () => void = () => {},
 ): Promise<Uint8Array> {
   if (Number(message.headers['content-length'] ?? 0) > most) {
     throw new BodyProblem('too-large');
@@ -22,6 +23,7 @@ export async function readBody(
   try {
     // Without `destroyOnReturn` the connection stays usable for the answer.
     for await (const chunk of message.iterator({ destroyOnReturn: false })) {
+      heard();
       size += chunk.length;
       if (size > most) break;
       chunks.push(chunk);
@@ -37,8 +39,9 @@ export async function readBody(
 export async function readJson(
   message: IncomingMessage,
   most: number,
+  heard?: () => void,
 ): Promise<unknown> {
-  const bytes = await readBody(message, most);
+  const bytes = await readBody(message, most, heard);
   try {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {

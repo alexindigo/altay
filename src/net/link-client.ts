@@ -68,9 +68,21 @@ export function callDeadline(name: CallName | 'enroll'): number {
   }
 }
 
-/** How long the Facade may take to begin its answer. A dead connection must show long before the time for a page is over. */
+/**
+ * How long Home may hear nothing: until the answer begins, beside the time to send, and then between two pieces of it. A
+ * dead connection must show long before the time for a page is over. The Facade has more work with the other calls.
+ */
 export function answerDeadline(name: CallName | 'enroll'): number {
-  return name === 'changes' ? SHORT_MS : callDeadline(name);
+  const isQuick = name === 'changes' || name === 'push' || name === 'merge';
+  return isQuick ? SHORT_MS : callDeadline(name);
+}
+
+/** A line that is slower than 16 kbit/s cannot carry a page in time anyway. */
+const SLOWEST_BYTES_PER_MS = 2;
+
+/** On the slowest line. Nobody can see how much of it has arrived. */
+export function timeToSend(bytes: number): number {
+  return Math.ceil(bytes / SLOWEST_BYTES_PER_MS);
 }
 
 const unreachable = (ending: LinkEnding) =>
@@ -171,7 +183,7 @@ export type Exchange = {
   body?: unknown;
   session?: string;
   deadline: number;
-  /** For the beginning of the answer, if shorter. */
+  /** For the beginning of the answer, beside the time to send, and between two pieces of it, if shorter. */
   answerWithin?: number;
 };
 
@@ -230,15 +242,30 @@ export class Connection {
       isLate = true;
       this.close();
     };
-    const whole = setTimeout(stop, options.deadline);
-    const first = setTimeout(stop, options.answerWithin ?? options.deadline);
+    const bytes = options.body === undefined
+      ? null
+      : new TextEncoder().encode(JSON.stringify(options.body));
+    const { deadline, answerWithin = deadline } = options;
+    const whole = setTimeout(stop, deadline);
+    let silence = setTimeout(
+      stop,
+      answerWithin + timeToSend(bytes?.length ?? 0),
+    );
+    const heard = () => {
+      clearTimeout(silence);
+      silence = setTimeout(stop, answerWithin);
+    };
     try {
       if (!this.#isOpen) throw this.#failure(false);
-      const message = await this.#send(options, () => this.#failure(isLate));
-      clearTimeout(first);
+      const message = await this.#send(
+        options,
+        bytes,
+        () => this.#failure(isLate),
+      );
+      heard();
       let body: unknown;
       try {
-        body = await readJson(message, MAX_BODY_BYTES);
+        body = await readJson(message, MAX_BODY_BYTES, heard);
       } catch (error) {
         const isCut = error instanceof BodyProblem && error.reason === 'broken';
         this.close();
@@ -248,7 +275,7 @@ export class Connection {
       throw refusalOf(body);
     } finally {
       clearTimeout(whole);
-      clearTimeout(first);
+      clearTimeout(silence);
     }
   }
 
@@ -309,12 +336,10 @@ export class Connection {
   }
 
   #send(
-    { method, path, body, session }: Exchange,
+    { method, path, session }: Exchange,
+    bytes: Uint8Array | null,
     failure: () => LinkFailure,
   ): Promise<IncomingMessage> {
-    const bytes = body === undefined
-      ? null
-      : new TextEncoder().encode(JSON.stringify(body));
     const headers: Record<string, string | number> = {
       ...(session === undefined ? {} : { [SESSION_HEADER]: session }),
       ...(bytes
