@@ -738,6 +738,10 @@ li {
   margin-bottom: var(--xs);
   padding-left: var(--u);
 }
+li > .actions {
+  margin-top: var(--xs);
+  row-gap: var(--xs);
+}
 li::marker {
   font-weight: 700;
   color: var(--action);

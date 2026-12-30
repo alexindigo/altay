@@ -8,7 +8,7 @@ import type { TaskState } from '../client/task.ts';
 import { Outcome } from './Form.tsx';
 import { Heading } from './Heading.tsx';
 import { Icon } from './Icon.tsx';
-import { Actions, Button } from './Link.tsx';
+import { Actions, Button, Outside } from './Link.tsx';
 import { Notice } from './Notice.tsx';
 import { Disclosure, Panel } from './Panel.tsx';
 import { QrCode } from './QrCode.tsx';
@@ -21,6 +21,8 @@ type Client = {
   /** Where the steps begin that are the same on every way. */
   steps: string[];
 };
+
+const CHOOSE = 'Select the calendars and address books to sync.';
 
 export const clients: Record<DeviceKind, Client> = {
   iphone: {
@@ -47,7 +49,7 @@ export const clients: Record<DeviceKind, Client> = {
     steps: [
       'In DAVx5, add an account. Choose Login with URL and user name.',
       'Enter the server address, username and device password shown here.',
-      'Select the calendars and address books to sync.',
+      CHOOSE,
     ],
   },
   thunderbird: {
@@ -293,10 +295,14 @@ function ToMac(props: { profile: ProfileOffer; setup: DeviceSetup }) {
 
 // Parts of these
 
-function Steps(props: { first: string[]; then: string[] }) {
+/** `children`: first steps with more than words in them. */
+function Steps(
+  props: { first?: string[]; then: string[]; children?: JSX.Element },
+) {
   return (
     <ol>
-      <For each={[...props.first, ...props.then]}>
+      {props.children}
+      <For each={[...props.first ?? [], ...props.then]}>
         {(step) => <li>{step}</li>}
       </For>
     </ol>
@@ -401,32 +407,80 @@ function ByHand(props: { setup: DeviceSetup; here: Here }) {
   return (
     <div class='split'>
       <div>
-        <h3>Account details</h3>
-        <Show when={kind() === 'davx5' && props.here === 'android'}>
-          <a class='primary' href={filled()}>Open DAVx5</a>
-          <p>
-            It opens with everything filled in. Or do it by hand:
-          </p>
-        </Show>
-        <Steps first={[]} then={clients[kind()].steps} />
-        <Show when={kind() === 'davx5' && props.here !== 'android'}>
-          <Disclosure title='Fill it in with a QR code'>
-            <div class='handover'>
-              <p>
-                This opens DAVx5 with everything filled in. It needs a scanner
-                app that can open links of other apps, such as Binary Eye. Many
-                camera apps cannot.
-              </p>
-              <QrCode
-                text={filled()}
-                label='QR code with the server, the username and the password, for DAVx5. The same details are on this page as text.'
-              />
-            </div>
-          </Disclosure>
+        <Show
+          when={kind() === 'davx5'}
+          fallback={
+            <>
+              <h3>Account details</h3>
+              <Steps then={clients[kind()].steps} />
+            </>
+          }
+        >
+          <h3>On the phone</h3>
+          <Show
+            when={props.here === 'android'}
+            fallback={
+              <>
+                <Steps then={clients.davx5.steps}>
+                  <GetDavx5 />
+                </Steps>
+                <Disclosure title='Fill it in with a QR code'>
+                  <div class='handover'>
+                    <p>
+                      After step 1, this opens DAVx5 with everything filled in.
+                      It needs a scanner app that can open links of other apps,
+                      such as Binary Eye. Many camera apps cannot.
+                    </p>
+                    <QrCode
+                      text={filled()}
+                      label='QR code with the server, the username and the password, for DAVx5. The same details are on this page as text.'
+                    />
+                  </div>
+                </Disclosure>
+              </>
+            }
+          >
+            <Steps then={[CHOOSE]}>
+              <GetDavx5 />
+              <OpenDavx5 address={filled()} />
+            </Steps>
+            <Disclosure title='Set it up by hand instead'>
+              <Steps then={clients.davx5.steps} />
+            </Disclosure>
+          </Show>
         </Show>
       </div>
       <Login setup={props.setup} />
     </div>
+  );
+}
+
+/** Before anything else: DAVx5 that was never started cannot reach Altay, and says that the address is wrong. */
+function GetDavx5() {
+  return (
+    <li>
+      Install DAVx5 from{' '}
+      <Outside to='https://f-droid.org/packages/at.bitfire.davdroid/'>
+        F-Droid
+      </Outside>{' '}
+      or{' '}
+      <Outside to='https://play.google.com/store/apps/details?id=at.bitfire.davdroid'>
+        Google Play
+      </Outside>. Start it once and allow what it asks for, on Android 17 also
+      the local network.
+    </li>
+  );
+}
+
+function OpenDavx5(props: { address: string }) {
+  return (
+    <li>
+      Then tap this button. It fills everything in.
+      <Actions>
+        <a class='primary' href={props.address}>Open DAVx5</a>
+        <small>Nothing happens? DAVx5 is not installed yet.</small>
+      </Actions>
+    </li>
   );
 }
 

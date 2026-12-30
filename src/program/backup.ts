@@ -212,6 +212,7 @@ function check(file: string): void {
     requireWhole(opened.db);
     // First, because a newer one may say in another way whose it is.
     if (isNewer(opened.db, MIGRATIONS)) throw newerBackup();
+    requireMigrations(opened.db);
     requireHome(opened.db);
   } catch (error) {
     if (error instanceof StartError || isNoSpace(error)) throw error;
@@ -231,6 +232,13 @@ function requireWhole(db: Database): void {
   if (found?.integrity_check !== 'ok') {
     throw new StartError('damaged', 'The data is damaged.');
   }
+}
+
+/** Every Altay has the first one. Without it, this one would make all tables again, over those that are there. */
+function requireMigrations(db: Database): void {
+  const first = 'SELECT 1 FROM migrations WHERE id = ?';
+  if (row(db, first, MIGRATIONS[0].id) !== undefined) return;
+  throw new Error('the list of migrations is lost');
 }
 
 function requireHome(db: Database): void {

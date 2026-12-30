@@ -154,6 +154,13 @@ Deno.test('what is not a backup changes nothing', async () => {
   const whole = Deno.readFileSync(file);
   Deno.writeFileSync(file, whole.subarray(0, whole.length / 2));
   assert(['damaged', 'no-backup'].includes(refused()));
+  Deno.writeFileSync(file, whole);
+  for (const loss of ['DELETE FROM migrations', 'DROP TABLE migrations']) {
+    const db = openWriter(file);
+    run(db, loss);
+    db.close();
+    assertEquals(refused(), 'no-backup', loss);
+  }
   Deno.removeSync(file);
 
   const facade = `${folder.dir}/facade`;
