@@ -510,6 +510,7 @@ Deno.test('the link works over IPv6', async () => {
     credential: facade,
     pairing,
     handlers: defaults,
+    listen: () => () => {},
   });
   try {
     const url = urlOf({ address: '::1', port: server.port });

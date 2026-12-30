@@ -8,7 +8,7 @@ import { createServer } from 'node:https';
 import type { AddressInfo, Socket } from 'node:net';
 import type { TLSSocket } from 'node:tls';
 import type { State } from '#altay/contract/revision.ts';
-import { BodyProblem, readJson } from './body.ts';
+import { BodyProblem, readWithin } from './body.ts';
 import { type Credential, peerPin } from './certificate.ts';
 import { Connections } from './connections.ts';
 import {
@@ -29,6 +29,12 @@ import { LinkError } from './link-error.ts';
 import { type Pairing, requireProtocol } from './pairing.ts';
 import { type LinkSession, Sessions } from './sessions.ts';
 import { BadShape } from './shape.ts';
+import {
+  type Listen,
+  WAKE_PATH,
+  WakeStream,
+  type WakeTimes,
+} from './wake-stream.ts';
 
 export type LinkCall = {
   /** Aborted when the session ends, the connection closes or the server stops. */
@@ -58,13 +64,16 @@ export type LinkServerOptions = {
   credential: Credential;
   pairing: Pairing;
   handlers: LinkHandlers;
+  /** Told when Home opens the wake signal, with what makes Home come. */
+  listen: Listen;
+  wakeTimes?: WakeTimes;
   /** Told about failures that no `LinkError` explains. */
   report?: (call: string, error: unknown) => void;
 };
 
 export type LinkServer = {
   port: number;
-  /** After unpairing. Also happens when the server closes. */
+  /** After unpairing, with the wake signal. Also happens when the server closes. */
   endSession(): void;
   /** Resolves when every handler has returned. */
   close(): Promise<void>;
@@ -137,19 +146,15 @@ export async function startLinkServer(
   /** By address and port, which the TLS connection on top of a socket also has. */
   const sockets = new Map<string, Socket>();
   const strangers = new Connections<string>();
+  const wake = new WakeStream(options.listen, options.wakeTimes);
   const active = new Set<Promise<void>>();
   const closing = new AbortController();
 
   async function enroll(pin: string, request: IncomingMessage) {
     // Decided before anything of the request is read.
     if (pairing.peer() && !pairing.isPeer(pin)) throw new LinkError('paired');
-    const timer = setTimeout(() => request.socket.destroy(), ENROLL_MS);
-    try {
-      const body = enrollRequest(await readJson(request, MAX_ENROLL_BYTES));
-      return pairing.enroll(pin, body);
-    } finally {
-      clearTimeout(timer);
-    }
+    const body = await readWithin(ENROLL_MS, request, MAX_ENROLL_BYTES);
+    return pairing.enroll(pin, enrollRequest(body));
   }
 
   async function run<Name extends CallName>(
@@ -203,10 +208,12 @@ export async function startLinkServer(
     }
   }
 
+  /** `null`: everything was said already. */
   async function answer(
     request: IncomingMessage,
+    response: ServerResponse,
     gone: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<object | null> {
     const socket = request.socket as TLSSocket;
     const pin = peerPin(socket.getPeerCertificate()?.raw);
     if (!pin || closing.signal.aborted) throw new LinkError('unauthorized');
@@ -216,6 +223,13 @@ export async function startLinkServer(
       target.query === null
     ) return await enroll(pin, request);
     if (!pairing.isPeer(pin)) throw new LinkError('unauthorized');
+    if (
+      request.method === 'POST' && target?.path === WAKE_PATH &&
+      target.query === null
+    ) {
+      await wake.open(request, response, () => pairing.isPeer(pin));
+      return null;
+    }
 
     const name = target && callFor(request.method ?? '', target.path);
     if (!name) throw new LinkError('bad_request');
@@ -224,7 +238,7 @@ export async function startLinkServer(
 
     const body = calls[name].method === 'GET'
       ? queryInput(name, target.query)
-      : await readJson(request, MAX_BODY_BYTES);
+      : await readWithin(REQUEST_MS, request, MAX_BODY_BYTES);
     // Reading takes time, in which the peer may be unpaired or say `hello` again.
     if (!pairing.isPeer(pin)) throw new LinkError('unauthorized');
     if (name === 'hello') return await hello(pin, body, gone);
@@ -243,7 +257,8 @@ export async function startLinkServer(
     closing.signal.addEventListener('abort', interrupt, { once: true });
     response.once('close', () => gone.abort());
     try {
-      send(request, response, 200, await answer(request, gone.signal));
+      const body = await answer(request, response, gone.signal);
+      if (body !== null) send(request, response, 200, body);
     } catch (error) {
       const refusal = toLinkError(error);
       if (refusal.code === 'internal') {
@@ -270,7 +285,8 @@ export async function startLinkServer(
     maxVersion: 'TLSv1.3',
     handshakeTimeout: HANDSHAKE_MS,
     headersTimeout: HEADERS_MS,
-    requestTimeout: REQUEST_MS,
+    // It would also end the wake signal. `readWithin` limits all other requests.
+    requestTimeout: 0,
     keepAliveTimeout: BETWEEN_MS,
   }, (request, response) => {
     const work = serve(request, response).catch(() => {
@@ -315,11 +331,15 @@ export async function startLinkServer(
   let closed: Promise<void> | undefined;
   return {
     port: (server.address() as AddressInfo).port,
-    endSession: () => sessions.end(),
+    endSession: () => {
+      sessions.end();
+      wake.end();
+    },
     close: () =>
       closed ??= (async () => {
         closing.abort();
         sessions.end();
+        wake.end();
         const stopped = new Promise<void>((resolve) =>
           server.close(() => resolve())
         );

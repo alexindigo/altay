@@ -45,3 +45,17 @@ export async function readJson(
     throw new BodyProblem('not-json');
   }
 }
+
+/** A body that takes longer is cut together with its connection. */
+export async function readWithin(
+  ms: number,
+  request: IncomingMessage,
+  most: number,
+): Promise<unknown> {
+  const timer = setTimeout(() => request.socket.destroy(), ms);
+  try {
+    return await readJson(request, most);
+  } finally {
+    clearTimeout(timer);
+  }
+}

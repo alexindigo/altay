@@ -1,12 +1,12 @@
 // The Facade's handlers and its reading of pages, without a Home.
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import type { Entry } from '#altay/contract/revision.ts';
-import { newId } from '#altay/crypto/ids.ts';
+import { formatPosition, newId } from '#altay/crypto/ids.ts';
 import { FacadeLink } from '#altay/link/facade.ts';
 import type { LinkError } from '#altay/net/link-error.ts';
 import { allCleared } from '#altay/store/cleared.ts';
 import { rows } from '#altay/store/database.ts';
-import { hasProcessed } from '#altay/store/log.ts';
+import { appendEntries, hasProcessed, readNode } from '#altay/store/log.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import type { Reserve } from '#altay/store/reserve.ts';
@@ -34,6 +34,7 @@ async function withFacade(
     end: () => void;
   }) => Promise<void>,
   reserve: Reserve | null = null,
+  steady?: () => number,
 ): Promise<void> {
   await using node = new TestNode({
     role: 'facade',
@@ -45,15 +46,79 @@ async function withFacade(
     peer: { pin: 'pin', node: newId() },
   });
   const store = new LinkStore(node.store);
-  const link = new FacadeLink(store);
+  const link = new FacadeLink(store, steady);
   const stop = new AbortController();
   const call = { signal: stop.signal, current: () => !stop.signal.aborted };
   try {
     await work({ node, link, store, call, end: () => stop.abort() });
   } finally {
     link.close();
+    await idle(); // Reads that still wait give up, and look at the store once more.
   }
 }
+
+Deno.test('the Facade tells Home once to come, until it has been there', async () => {
+  let now = 0;
+  await withFacade(
+    async ({ node, link, call, store }) => {
+      const { catchUps } = node.store;
+      await link.handlers.hello(STATE, call);
+      let rings = 0;
+      const grow = () =>
+        node.store.write((db) => {
+          const { run } = node.store;
+          const at = formatPosition(run, readNode(db).seq + 1);
+          node.store.commit(() =>
+            appendEntries(db, run, [{ at, type: 'started' }])
+          );
+          return Promise.resolve();
+        });
+      const come = () =>
+        link.handlers.changes({ after: store.head(), rejected: [] }, call);
+      /** Would a read wait? */
+      const waits = async () => {
+        let isWaiting = true;
+        void catchUps.now().then(() => isWaiting = false);
+        await idle();
+        return isWaiting;
+      };
+      await grow();
+      assertEquals([rings, await waits()], [0, false], 'nobody listens');
+
+      const stop = link.listen(() => rings++);
+      assertEquals(
+        rings,
+        0,
+        'Home comes by itself after it has begun to listen',
+      );
+      await grow();
+      await grow();
+      assertEquals(rings, 1);
+      // It was told a moment ago, so it will come.
+      assertEquals([await waits(), rings], [true, 1]);
+      now += 4999;
+      assertEquals(await waits(), true);
+      now += 1;
+      assertEquals([await waits(), rings], [false, 1], 'it has not come');
+      await come();
+      assertEquals([await waits(), rings], [true, 2]);
+      await come();
+      await grow();
+      assertEquals(rings, 3);
+
+      const other = link.listen(() => rings += 100);
+      stop(); // The end of the one before is no end of this one.
+      await grow();
+      assertEquals(rings, 103);
+      other();
+      await come();
+      await grow();
+      assertEquals([rings, await waits()], [103, false]);
+    },
+    null,
+    () => now,
+  );
+});
 
 const isError = (code: string) => (error: unknown) =>
   assertEquals((error as LinkError).code, code);

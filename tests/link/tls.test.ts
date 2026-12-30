@@ -60,6 +60,7 @@ class Ends implements AsyncDisposable {
         getTls: notHere,
         putTls: notHere,
       },
+      listen: this.#facadeLink.listen,
       report: (_call, error) => this.reports.push(error),
     });
   }

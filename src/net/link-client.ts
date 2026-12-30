@@ -2,7 +2,12 @@
 //
 // Nothing is sent before the Facade has shown the pinned key: the connection is made and checked first,
 // and only then given to the HTTP client.
-import { Agent, type IncomingMessage, request as httpRequest } from 'node:http';
+import {
+  Agent,
+  type ClientRequest,
+  type IncomingMessage,
+  request as httpRequest,
+} from 'node:http';
 import { isIP, type LookupFunction } from 'node:net';
 import { connect, type TLSSocket } from 'node:tls';
 import type { Cut, Id } from '#altay/contract/ids.ts';
@@ -31,6 +36,17 @@ import {
 import { placeOf } from './link-address.ts';
 import { isPin, linkOrigin, type LinkPeer } from './pairing-code.ts';
 import { nullable, object } from './shape.ts';
+import { WAKE_PATH, WAKE_TIMES, WakeReader } from './wake-stream.ts';
+
+/** What the wake signal tells Home. */
+export type WakeEvents = {
+  /** The Facade has accepted it. */
+  opened(): void;
+  /** Something has passed, in either direction. */
+  passed(): void;
+  /** The Facade has something for Home. */
+  woken(): void;
+};
 
 const CONNECT_MS = 15_000;
 /** For small calls, and for the first sign of an answer to `changes`. */
@@ -140,6 +156,14 @@ function processedIn(body: unknown): Cut | undefined {
   }
 }
 
+/** What the Facade says when it does not answer with 200. */
+function refusalOf(body: unknown): LinkError | LinkFailure {
+  return linkErrorOf(
+    body as { error?: unknown } | null,
+    processedIn(body),
+  ) ?? new LinkFailure('bad_answer');
+}
+
 export type Exchange = {
   method: string;
   /** Path below the prefix, with its query. */
@@ -221,13 +245,61 @@ export class Connection {
         throw isCut ? this.#failure(isLate) : new LinkFailure('bad_answer');
       }
       if (message.statusCode === 200) return body;
-      throw linkErrorOf(
-        body as { error?: unknown } | null,
-        processedIn(body),
-      ) ?? new LinkFailure('bad_answer');
+      throw refusalOf(body);
     } finally {
       clearTimeout(whole);
       clearTimeout(first);
+    }
+  }
+
+  /**
+   * One request that stays open in both directions. `heard` gets what comes, and each time a sign of life goes back.
+   * Rejects when it is over, also when nothing came for `silentMs`. Then the connection is of no use any more.
+   */
+  async listen(
+    { path, silentMs, opened, heard }: {
+      path: string;
+      silentMs: number;
+      opened: () => void;
+      heard: (text: string) => void;
+    },
+  ): Promise<never> {
+    let isLate = false;
+    const failure = () => this.#failure(isLate);
+    const stop = () => {
+      isLate = true;
+      this.close();
+    };
+    let silence = setTimeout(stop, SHORT_MS);
+    try {
+      if (!this.#isOpen) throw failure();
+      let sign = () => {};
+      const message = await this.#begin({ method: 'POST', path }, (request) => {
+        request.flushHeaders();
+        sign = () => void request.write('\n');
+      }, failure);
+      if (message.statusCode !== 200) {
+        throw refusalOf(await readJson(message, MAX_BODY_BYTES));
+      }
+      opened();
+      const decoder = new TextDecoder();
+      for await (const chunk of message) {
+        clearTimeout(silence);
+        silence = setTimeout(stop, silentMs);
+        heard(decoder.decode(chunk, { stream: true }));
+        sign();
+      }
+      throw failure();
+    } catch (error) {
+      if (error instanceof LinkError || error instanceof LinkFailure) {
+        throw error;
+      }
+      throw error instanceof BodyProblem && error.reason !== 'broken'
+        ? new LinkFailure('bad_answer')
+        : failure();
+    } finally {
+      clearTimeout(silence);
+      this.close();
     }
   }
 
@@ -243,6 +315,32 @@ export class Connection {
     const bytes = body === undefined
       ? null
       : new TextEncoder().encode(JSON.stringify(body));
+    const headers: Record<string, string | number> = {
+      ...(session === undefined ? {} : { [SESSION_HEADER]: session }),
+      ...(bytes
+        ? {
+          'content-type': 'application/json',
+          'content-length': bytes.length,
+        }
+        : {}),
+    };
+    return this.#begin(
+      { method, path, headers },
+      (request) => void request.end(bytes ?? undefined),
+      failure,
+    );
+  }
+
+  /** `write` sends the body. Resolves with the beginning of the answer. */
+  #begin(
+    { method, path, headers }: {
+      method: string;
+      path: string;
+      headers?: Record<string, string | number>;
+    },
+    write: (request: ClientRequest) => void,
+    failure: () => LinkFailure,
+  ): Promise<IncomingMessage> {
     return new Promise((resolve, reject) => {
       const broken = () => {
         this.#socket.off('close', broken);
@@ -255,22 +353,13 @@ export class Connection {
         agent: this.#agent,
         method,
         path: LINK_PREFIX + path,
-        headers: {
-          host: new URL(this.#peer.url).host,
-          ...(session === undefined ? {} : { [SESSION_HEADER]: session }),
-          ...(bytes
-            ? {
-              'content-type': 'application/json',
-              'content-length': bytes.length,
-            }
-            : {}),
-        },
+        headers: { host: new URL(this.#peer.url).host, ...headers },
       }, (message) => {
         this.#socket.off('close', broken);
         resolve(message);
       });
       request.on('error', broken);
-      request.end(bytes ?? undefined);
+      write(request);
     });
   }
 }
@@ -346,6 +435,8 @@ export class LinkClient {
     private readonly peer: Omit<LinkPeer, 'url'> & { url: string | null },
     private readonly credential: Credential,
     private readonly lookup?: LookupFunction,
+    /** How long the wake signal may be silent. */
+    private readonly silentMs = WAKE_TIMES.silentMs,
   ) {
     const { url, pin } = peer;
     if ((url !== null && linkOrigin(url) === null) || !isPin(pin)) {
@@ -361,15 +452,7 @@ export class LinkClient {
     work: (calls: LinkCalls) => Promise<T>,
     signal: AbortSignal = new AbortController().signal,
   ): Promise<T> {
-    const { url, pin } = this.peer;
-    if (url === null) throw new LinkFailure('no_address');
-    const { credential, lookup } = this;
-    const connection = await Connection.open(
-      { url, pin },
-      credential,
-      signal,
-      lookup,
-    );
+    const connection = await this.#open(signal);
     try {
       return await work({
         hello: (state) => this.#hello(connection, state),
@@ -378,6 +461,31 @@ export class LinkClient {
     } finally {
       connection.close();
     }
+  }
+
+  /** The wake signal, on a connection of its own. Rejects when it is over. */
+  async wake(on: WakeEvents, signal: AbortSignal): Promise<never> {
+    const connection = await this.#open(signal);
+    const reader = new WakeReader();
+    return await connection.listen({
+      path: WAKE_PATH,
+      silentMs: this.silentMs,
+      opened: () => {
+        on.passed();
+        on.opened();
+      },
+      heard: (text) => {
+        on.passed();
+        if (reader.read(text)) on.woken();
+      },
+    });
+  }
+
+  async #open(signal: AbortSignal): Promise<Connection> {
+    const { url, pin } = this.peer;
+    if (url === null) throw new LinkFailure('no_address');
+    const { credential, lookup } = this;
+    return await Connection.open({ url, pin }, credential, signal, lookup);
   }
 
   async #hello(
