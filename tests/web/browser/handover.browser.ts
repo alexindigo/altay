@@ -226,6 +226,40 @@ Deno.test('handover', async (t) => {
     );
 
     await step(
+      'an address breaks between the server and the code, not inside',
+      {},
+      async (page) => {
+        await page.show({ phone: true });
+        await page.click('Set up Mac');
+        await page.title('Connect Mac');
+        const address = await addressOn(page);
+        assertMatch(address, ADDRESS);
+        const lines = await page.evaluate<number[]>(`(() => {
+        const parts = [...document.querySelectorAll('.address span')];
+        // As long as a real one can be.
+        parts[0].textContent = 'http://altay-home.local:18082';
+        const line = parseFloat(getComputedStyle(parts[0]).lineHeight);
+        return parts.map((one) => Math.round(one.getBoundingClientRect().height / line));
+      })()`);
+        assertEquals(lines, [1, 1]);
+      },
+    );
+
+    await step('a button below its text has room above it', {
+      scenario: 'unconnected-local',
+      hash: '#/devices/jun-new',
+    }, async (page) => {
+      await page.show({ phone: true });
+      await page.title("Jun's new iPhone");
+      const gap = await page.evaluate<number>(`(() => {
+        const notice = document.querySelector('.notice');
+        const text = notice.querySelector('p').getBoundingClientRect();
+        return notice.querySelector('button').getBoundingClientRect().top - text.bottom;
+      })()`);
+      assert(gap >= 8, `${gap}`);
+    });
+
+    await step(
       'Done while a new address is made: that one ends too',
       {},
       async (page) => {

@@ -366,11 +366,17 @@ function GetProfile(props: { profile: ProfileOffer; label: string }) {
   );
 }
 
+/** Such as `http://altay.home/p/bdkm-rtwx-hjqs`. Whoever types it reads one part after the other. */
 function Address(props: { text: string; children: JSX.Element }) {
+  // A new address takes the place of this one.
+  const url = () => new URL(props.text);
   return (
     <div>
       <p>{props.children}</p>
-      <strong class='address'>{props.text}</strong>
+      <strong class='address'>
+        <span>{url().origin}</span>
+        <span>{url().pathname}</span>
+      </strong>
     </div>
   );
 }

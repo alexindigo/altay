@@ -136,7 +136,9 @@ home network without encryption. Do not keep a copy.
 By hand: in **Settings**, **Apps**, **Calendar**, open the accounts, add an
 account of the type **CalDAV**, and enter the server, the username and the
 device password. Do the same under **Contacts** with the type **CardDAV**. For
-the server the name alone is enough, such as `sync.example.com`.
+the server the name alone is enough, such as `sync.example.com`. If iOS says
+that it cannot connect using SSL, Altay was busy: tap **Cancel**, wait a minute,
+and tap **Save** again.
 
 If **Reminders** is switched on for the account and there is no task list, the
 iPhone makes one. It is then under **Calendars** as "Reminders".

@@ -993,6 +993,7 @@ code {
   .notice > .actions {
     grid-column: 2;
   }
+  .notice > button,
   .notice > .actions {
     margin-top: 8px;
   }
@@ -1156,6 +1157,11 @@ input[aria-invalid=true],
 }
 .address {
   font-size: 1.16rem;
+}
+/* A line ends between the server and the code, and inside one of them only when it is longer than the line. */
+.address span {
+  display: inline-block;
+  overflow-wrap: anywhere;
 }
 .handover ul,
 .fold ul {
