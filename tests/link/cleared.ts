@@ -145,13 +145,23 @@ function hasOrFollows(w: World, node: SimNode, rev: Position): boolean {
     .some((one) => one.rev === rev || one.replaces.includes(mark));
 }
 
-/** Not lost, or only after the clean-up had removed it because of its age. */
-const wasTrue = (t: Truth) => !t.invalid && (t.lost === null || t.expired);
+/**
+ * Not lost, or only after the clean-up had removed it because of its age. A deleted conflict counts as long as Home has
+ * its mark, also if the version itself was lost.
+ */
+function wasTrue(w: World, t: Truth): boolean {
+  if (t.invalid || t.unreadable) return false;
+  const isMarked = w.home.picture.cleared.get(t.id)?.has(t.rev) ?? false;
+  return t.lost === null || t.expired || isMarked;
+}
+
+/** A backup without it was put back, and the Facade had removed it because of its age. So nobody knows of it. */
+const isForgotten = (t: Truth) => t.missing !== null && t.cleaned;
 
 /** One of them was deleted by somebody more than 180 days ago. */
 function ended(w: World, revs: readonly Position[]): boolean {
   return [...w.truth.values()].some((t) =>
-    t.kind === 'deleted' && wasTrue(t) && w.clock - t.written >= KEEP &&
+    t.kind === 'deleted' && wasTrue(w, t) && w.clock - t.written >= KEEP &&
     revs.some((rev) => t.knew.has(rev))
   );
 }
@@ -159,7 +169,7 @@ function ended(w: World, revs: readonly Position[]): boolean {
 /** Something that did not know `rev` ended or replaced its winner. */
 function continued(w: World, winner: Position, rev: Position): boolean {
   return [...w.truth.values()].some((t) =>
-    wasTrue(t) && t.knew.has(winner) && !t.knew.has(rev)
+    wasTrue(w, t) && t.knew.has(winner) && !t.knew.has(rev)
   );
 }
 
@@ -214,7 +224,7 @@ function checkSameAsBefore(w: World, node: SimNode): void {
       const { cleared } = w.truth.get(rev)!;
       // A later edit that knew it would have replaced it.
       const isKnown = [...w.truth.values()]
-        .some((t) => wasTrue(t) && t.knew.has(rev));
+        .some((t) => wasTrue(w, t) && !isForgotten(t) && t.knew.has(rev));
       if (cleared !== null && !isKnown) back.push(cleared.revision);
     }
     const held = heldIn(node, id);
@@ -291,7 +301,7 @@ export function checkNothingLeft(w: World): void {
 /**
  * The history is never shorter than 180 days (7.4, row 3), whatever a Facade says that was taken over: a commit removes a
  * version only when both nodes have had it, and something newer, for so long. The newer one can be deleted by now. A
- * deletion can go by itself (row 4). Not after a removal of the calendar or a failed verification.
+ * deletion can go by itself (row 4). Not after a removal of the calendar, or when Home rejected it.
  */
 export function checkNotTooEarly(
   w: World,
@@ -305,7 +315,8 @@ export function checkNotTooEarly(
     const left = new Set(heldIn(node, id).map(({ rev }) => rev));
     for (const { rev } of [...names.values()].flat()) {
       const t = w.truth.get(rev)!;
-      if (left.has(rev) || t.invalid || cleared.get(id)?.has(rev)) continue;
+      const isRejected = t.invalid || t.unreadable;
+      if (left.has(rev) || isRejected || cleared.get(id)?.has(rev)) continue;
       const newer = [...w.truth.values()].filter((one) => one.knew.has(rev));
       if (isOld(t) && (t.kind === 'deleted' || newer.some(isOld))) continue;
       w.fail('10-early', `${rev} leaves the history of ${node.role} too early`);

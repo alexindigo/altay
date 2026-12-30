@@ -5,6 +5,7 @@ import { newId } from '#altay/crypto/ids.ts';
 import { SALT_BYTES } from '#altay/crypto/scrypt.ts';
 import { type Costs, Logins } from '#altay/login/logins.ts';
 import { type CatchUp, CatchUps } from './catch-up.ts';
+import { CleanedNames } from './cleaned-names.ts';
 import {
   createFile,
   type Database,
@@ -60,6 +61,7 @@ export class Store {
   readonly clock: () => number;
   readonly catchUps: CatchUps;
   readonly lastUse = new LastUse();
+  readonly cleanedNames = new CleanedNames();
   readonly logins: Logins;
   readonly #path: string;
   readonly #db: Database;
@@ -143,6 +145,7 @@ export class Store {
       })
     );
     this.#run = next;
+    this.cleanedNames.forget();
     this.newView();
     this.#tell();
   }
@@ -169,6 +172,8 @@ export class Store {
       if (this.#closed) throw new Error('the store is closed');
       this.#writing = true;
       try {
+        // Before anything in this write gets a position.
+        if (this.cleanedNames.isFull) this.beginRun();
         return await work(this.#db);
       } finally {
         this.#writing = false;

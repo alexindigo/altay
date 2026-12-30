@@ -37,7 +37,7 @@ async function change(
   { first = [], records = {}, keyrings, last = [], also }: Change,
 ): Promise<Logged> {
   return await store.write(async (db) => {
-    const draft = new Draft(store.run, db);
+    const draft = new Draft(store, db);
     for (const entry of first) draft.add(entry);
     const changed = keyrings === undefined ? [] : await changeKeyrings(
       db,

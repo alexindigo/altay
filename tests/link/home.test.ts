@@ -413,6 +413,7 @@ Deno.test('Home checks in every 5 minutes, and between two visits there is nothi
     link.start();
     await rest();
     assertEquals(visits(), 1);
+    calls();
     for (let i = 0; i < 3; i++) {
       const { next, checking, up, inSync } = link.status;
       assertEquals({ next, checking, up, inSync }, {
@@ -427,7 +428,7 @@ Deno.test('Home checks in every 5 minutes, and between two visits there is nothi
       time.advance(1);
       await rest();
       // The session is still there, so it does not say hello again.
-      assertEquals(calls(), ['changes']);
+      assertEquals([visits(), calls()], [1, ['changes']]);
       assertEquals(link.status.lastExchange, time.now);
     }
   });
@@ -438,6 +439,7 @@ Deno.test('what changes at Home within a second goes in one visit, and soon', as
     link.start();
     await rest();
     visits();
+    calls();
     const store = new LinkStore(home.store);
     await store.giveUp([newId()]);
     const { waitingSince, inSync, next } = link.status;
@@ -507,6 +509,7 @@ Deno.test('reads one after the other are answered in one visit, which ends when 
     link.start();
     await rest();
     visits();
+    calls();
     time.advance(DISTANCE_MS);
     for (let i = 0; i < 6; i++) {
       assertEquals(await home.store.catchUps.now(), true);
@@ -514,7 +517,7 @@ Deno.test('reads one after the other are answered in one visit, which ends when 
       await rest();
       assertEquals(link.status.checking, true);
     }
-    assertEquals(visits(), 1);
+    assertEquals([visits(), calls()], [1, Array(6).fill('changes')]);
     time.advance(1);
     await rest();
     assertEquals([link.status.checking, calls()], [false, []]);

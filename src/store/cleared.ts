@@ -54,7 +54,7 @@ export function clearConflict(
   addMark(db, { collection, rev, replaces: [] }, mark, store.clock());
   deleteCleared(store, db, collection);
   // Read again: with everything that it had replaced.
-  const draft = new Draft(store.run, db);
+  const draft = new Draft(store, db);
   draft.add({ type: 'cleared', ...clearedMark(db, rev)! });
   appendEntries(db, store.run, draft.entries);
   return true;

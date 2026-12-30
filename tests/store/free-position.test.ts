@@ -9,8 +9,12 @@ import {
   clearConflictsBefore,
   prepareCleared,
 } from '#altay/store/cleared.ts';
+import { clean } from '#altay/store/clean.ts';
+import { CleanedNames } from '#altay/store/cleaned-names.ts';
 import { nextFree, readNode } from '#altay/store/log.ts';
 import {
+  asking,
+  DAY,
   etagOf,
   event,
   exchange,
@@ -137,4 +141,69 @@ Deno.test('however many positions are named, few are looked at', async () => {
     assert(found > 7 + named && found < 7 + 16 * named);
     assert(looked < 60);
   }
+});
+
+for (const role of ['home', 'facade'] as const) {
+  Deno.test(`an edit is shown at both, though only the other node still has what names its position, at ${role}`, async () => {
+    await using both = await pair();
+    const { home, facade, clock, entry, phone } = both;
+    const node = both[role];
+    const peer = role === 'home' ? facade : home;
+    const calendar = await open(node, phone, 'work');
+    await calendar.put('x', event('u'), {});
+    await exchange(both);
+    const lie = await nextMarks(node, 100);
+    await forge(peer, entry, 'x', event('u', 'lie'), lie);
+    await exchange(both);
+    assertEquals((await calendar.remove('x', {})).kind, 'ok');
+    await exchange(both);
+    clock.tick(181 * DAY);
+    node.store.setCatchUp(asking(() => Promise.resolve(true)));
+    await clean(node.store);
+    const items = async (one: TestNode) =>
+      (await one.held()).filter(({ kind }) => kind !== 'props').length;
+    assertEquals([await items(node), await items(peer)], [0, 3]);
+    const made = etagOf(await calendar.put('z', event('w'), {}));
+    await exchange(both);
+    assertEquals(await shownIn(calendar), { z: made });
+    assertEquals(await shownIn(await open(peer, phone, 'work')), { z: made });
+  });
+}
+
+Deno.test('the memory of cleaned up names has a limit, and then a new run begins', async () => {
+  await using both = await pair();
+  const { home } = both;
+  const calendar = await both.atHome();
+  const { run, cleanedNames } = home.store;
+  const lie = await nextMarks(home, 5);
+  cleanedNames.add(lie);
+  const named = parseEtag(etagOf(await calendar.put('x', event('u'), {})))!;
+  assert(!lie.includes(await markOf(named.rev)));
+  assertEquals(home.store.run, run);
+
+  cleanedNames.add(Array.from({ length: 100_000 }, (_, i) => `${i}` as Mark));
+  assert(cleanedNames.isFull);
+  const { rev } = parseEtag(etagOf(await calendar.put('y', event('v'), {})))!;
+  assert(home.store.run !== run && rev.startsWith(home.store.run));
+  assert(!cleanedNames.isFull);
+  assertEquals(Object.keys(await shownIn(calendar)), ['x', 'y']);
+});
+
+Deno.test('only so many names are kept, however many are added', () => {
+  const names = new CleanedNames(2);
+  const [a, b, c] = ['a', 'b', 'c'] as Mark[];
+  names.add([a, b, a]);
+  assertEquals([names.has(a), names.has(c), names.isFull], [
+    true,
+    false,
+    false,
+  ]);
+  names.add([c, a]);
+  assertEquals([names.has(a), names.isFull], [false, true]);
+  names.add([a]);
+  assertEquals(names.has(a), false);
+  names.forget();
+  assertEquals(names.isFull, false);
+  names.add([a]);
+  assertEquals(names.has(a), true);
 });

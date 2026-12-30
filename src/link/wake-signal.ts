@@ -2,6 +2,7 @@
 // else. Without it Home comes from time to time. See the Home-Facade API, amendment 35.
 import type { WakeEvents } from '#altay/net/link-client.ts';
 import { LinkError } from '#altay/net/link-error.ts';
+import { type Report, watching } from '#altay/store/report.ts';
 import { Bell, DISTANCE_MS, ringOrTime, type Timing } from './timing.ts';
 
 /** `LinkClient` of `src/net/`. */
@@ -21,6 +22,8 @@ export type WakeSignalOptions = {
   timing: Timing;
   on: WakeEvents;
   onNews?: (news: WakeNews) => void;
+  /** Told when `onNews` fails. The signal does not depend on who watches it. */
+  report?: Report;
 };
 
 const FIRST_PAUSE_MS = 1000;
@@ -50,11 +53,13 @@ export class WakeSignal {
   #losses = 0;
   readonly #running: Promise<void>;
 
-  constructor({ transport, timing, on, onNews }: WakeSignalOptions) {
+  constructor(
+    { transport, timing, on, onNews, report }: WakeSignalOptions,
+  ) {
     this.#transport = transport;
     this.#timing = timing;
     this.#on = on;
-    this.#onNews = onNews ?? (() => {});
+    this.#onNews = watching(onNews, report);
     this.#running = this.#run();
   }
 

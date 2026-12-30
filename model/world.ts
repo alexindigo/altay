@@ -69,7 +69,9 @@ export interface Truth {
   missing: number | null; // clock of the last restored backup that lacked it
   wasLost: boolean; // a restored Home lacked it, perhaps only for a while
   cleaned: boolean; // the present Facade removed it because of its age
-  expired: boolean; // some Facade once did
+  // Some Facade once did, and nothing that knew it was left there. Otherwise it
+  // is only as true as what was left: when that is lost, nobody follows this one.
+  expired: boolean;
   /**
    * Home deleted it as a conflict, because one of `winners` was shown instead.
    * More than one if a restored Home did it again. `others`: what Home had
@@ -501,7 +503,11 @@ export class World implements Hooks {
     if (!this.shortening) checkNotTooEarly(this, node, rev);
     if (node.role !== 'facade') return;
     const t = this.truth.get(rev)!;
-    t.cleaned = t.expired = true;
+    t.cleaned = true;
+    // A deleted conflict is not gone because of its age.
+    if (node.s.cleared.get(t.id)?.has(rev)) return;
+    const left = [...node.s.held.get(t.id)?.values() ?? []].flat();
+    t.expired ||= !left.some((r) => this.truth.get(r.rev)!.knew.has(rev));
   }
 
   /** 10.1, case 4. */

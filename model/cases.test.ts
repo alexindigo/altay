@@ -1923,3 +1923,169 @@ Deno.test('73 a node skips the positions that a forged version names', () => {
     }
   }
 });
+
+Deno.test('74 a cleared conflict, and later edits of it that only the lost Facade had', () => {
+  const { w, h, f, x } = apartClearing();
+  w.setLink(true);
+  const a = put(w, h, 'a');
+  syncAll(w);
+  w.forge(f, P, 0); // of `a`, over `x`
+  syncAll(w);
+  w.backup();
+  put(w, f, 'a');
+  put(w, f, 'a');
+  w.calm();
+  w.setLink(false);
+  w.restore();
+  const [forged] = conflicts(w, 'home', 'a');
+  w.clear(0);
+  w.cleanUp('facade', true); // the first of the two edits goes
+  w.replaceFacade(); // and the second one with the whole Facade
+  w.setLink(true);
+  w.calm();
+  // As before the forged one was cleared: `x` is in the history.
+  bothShow(w, 'a', a);
+  bothShow(w, 'x', undefined);
+  isGone(w, 'a', forged);
+  keeps(w, 'x', x);
+  settled(w);
+});
+
+Deno.test('75 the same, and the later edit was cleared itself before it was lost', () => {
+  const { w, h, f, x } = apartClearing();
+  w.setLink(true);
+  const a = put(w, h, 'a');
+  syncAll(w);
+  w.forge(f, P, 0); // of `a`, over `x`
+  syncAll(w);
+  w.backup();
+  w.setLink(false);
+  const later = put(w, f, 'a');
+  put(w, h, 'a');
+  w.setLink(true);
+  w.calm();
+  w.clear(0);
+  w.calm();
+  isGone(w, 'a', later);
+  w.setLink(false);
+  w.restore();
+  const [forged] = conflicts(w, 'home', 'a');
+  w.clear(0);
+  w.replaceFacade();
+  w.setLink(true);
+  w.calm();
+  bothShow(w, 'a', a);
+  bothShow(w, 'x', undefined);
+  isGone(w, 'a', forged);
+  keeps(w, 'x', x);
+  settled(w);
+});
+
+Deno.test('76 of a cleared conflict only the mark is left, and it still counts', () => {
+  const { w, h, f, x } = apartClearing();
+  w.setLink(true);
+  const a = put(w, h, 'a');
+  syncAll(w);
+  w.backup();
+  w.forge(f, P, 2, 0); // of `a`
+  syncAll(w);
+  w.clear(0);
+  w.forge(f, P, 1, 1); // of `x`, over `a`: then `a` is in the history
+  syncAll(w);
+  w.clear(0);
+  w.calm();
+  w.setLink(false);
+  w.restore();
+  w.setLink(true);
+  w.calm(); // Home gets both marks again, but not what they name
+  w.replaceFacade();
+  w.calm();
+  bothShow(w, 'a', undefined);
+  bothShow(w, 'x', x);
+  keeps(w, 'a', a);
+  settled(w);
+});
+
+Deno.test('77 a conflict cleared in a backup from before an old deletion', () => {
+  const { w, h, f, x } = apartClearing();
+  w.setLink(true);
+  const a = put(w, h, 'a');
+  syncAll(w);
+  w.forge(f, P, 0); // of `a`, over `x`
+  syncAll(w);
+  w.backup();
+  erase(w, h, 'a'); // and all that it had replaced
+  w.calm();
+  w.jump(181);
+  w.calm();
+  w.cleanUp('facade');
+  w.calm();
+  w.setLink(false);
+  w.restore();
+  w.clear(0);
+  w.setLink(true);
+  w.calm();
+  // Nobody can know that `a` was deleted (10.2). But `x` was hidden before too.
+  bothShow(w, 'a', a);
+  bothShow(w, 'x', undefined);
+  keeps(w, 'x', x);
+  settled(w);
+});
+
+Deno.test('78 an unverified edit hides another event, below a newer version', () => {
+  const { w, h, f } = apartClearing();
+  const other = at(w, 2, 'home');
+  w.setLink(true);
+  put(w, h, 'a');
+  syncAll(w);
+  w.setLink(false);
+  w.forge(f, P, 0); // of `a`, over `x`
+  w.edit(f, P, 'a');
+  w.sync(f, P, { read: false, invalid: true }); // so it replaces both
+  w.replaceFacade(); // neither of them is left, only their marks in the ETag
+  w.setLink(true);
+  w.calm();
+  w.setLink(false);
+  w.edit(f, P, 'a');
+  w.sync(f, P, { read: false, invalid: true });
+  put(w, other, 'a');
+  at(w, 2, 'facade');
+  const last = put(w, other, 'a'); // on a version that is unknown there
+  check(shown(w, 'facade', 'a')?.rev === last, 'another version', w);
+  w.sync(other, P);
+  check(!other.paths.get(P)!.items.has('x'), 'x is not hidden', w);
+  w.setLink(true);
+  w.calm();
+  w.clear(0);
+  w.calm();
+  bothShow(w, 'a', last);
+  settled(w);
+});
+
+Deno.test('79 a node cleans up what named its next positions, the other not yet', () => {
+  for (const role of ['home', 'facade'] as Role[]) {
+    const { w, h, f } = apartClearing();
+    w.setLink(true);
+    w.calm();
+    const { run, s } = w.node(role);
+    const next = Array.from(
+      { length: 90 },
+      (_, i) => `${run}.${s.seq + 2 + i}`,
+    );
+    w.facade.forge(f.device, P, 'x', [], next);
+    w.calm();
+    syncAll(w);
+    erase(w, role === 'home' ? h : f, 'x');
+    w.calm();
+    w.jump(181);
+    w.calm();
+    w.cleanUp(role);
+    w.calm();
+    check(heldRevs(w, role, 'x').length === 0, 'nothing was cleaned up', w);
+    const made = put(w, role === 'home' ? h : f, 'new');
+    check(!next.includes(made), 'named', w);
+    w.calm();
+    bothShow(w, 'new', made);
+    settled(w);
+  }
+});

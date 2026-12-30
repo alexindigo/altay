@@ -24,13 +24,15 @@ export class Draft {
   readonly refused: { revision: Revision; device: Device }[] = [];
   /** Refused edits that a new version makes needless. */
   readonly ended: Position[] = [];
+  readonly #store: Store;
   readonly #run: Id;
   readonly #db: Database;
   #seq: number;
 
   /** Only within a write, so that nobody else takes the same positions. */
-  constructor(run: Id, db: Database) {
-    this.#run = run;
+  constructor(store: Store, db: Database) {
+    this.#store = store;
+    this.#run = store.run;
     this.#db = db;
     this.#seq = readNode(db).seq;
   }
@@ -45,12 +47,14 @@ export class Draft {
 
   /**
    * For a revision: not one that something in this collection names already, or the revision would count as replaced from
-   * the first moment. A forged version can do that (amendment 27).
+   * the first moment. A forged version can do that (amendment 27). Nor one that something named which is cleaned up here:
+   * the other node can still have it (amendment 36).
    */
   async #nextFree(collection: Id): Promise<Position> {
     this.#seq = await nextFree(this.#seq, async (seq) => {
       const mark = await markOf(formatPosition(this.#run, seq));
-      return !isNamed(this.#db, collection, mark);
+      return !this.#store.cleanedNames.has(mark) &&
+        !isNamed(this.#db, collection, mark);
     });
     return formatPosition(this.#run, this.#seq);
   }

@@ -335,7 +335,7 @@ export async function restoreVersion(
     const entry = storedCollection(db, collection);
     const keys = await collectionKeys(entry);
     const time = store.clock();
-    const draft = new Draft(store.run, db);
+    const draft = new Draft(store, db);
     await draft.seal(keys, {
       collection,
       key: sealingKey(db, { ...entry, id: collection, access: 'write' }),

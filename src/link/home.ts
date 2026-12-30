@@ -15,7 +15,7 @@ import {
   type LinkStore,
 } from '#altay/store/link/link-store.ts';
 import type { CatchUp } from '#altay/store/catch-up.ts';
-import { safely } from '#altay/store/report.ts';
+import { safely, watching } from '#altay/store/report.ts';
 import {
   beginsAgain,
   type Cause,
@@ -170,9 +170,10 @@ export class HomeLink {
     this.#store = options.store;
     this.#transport = options.transport;
     this.#timing = options.timing ?? realTiming;
-    this.#onStatus = options.onStatus ?? (() => {});
     this.#errand = options.errand ?? (() => Promise.resolve(null));
     this.#report = safely(options.report);
+    // The link does not depend on who watches it.
+    this.#onStatus = watching(options.onStatus, options.report);
     const now = this.#timing.now();
     const { since, lastExchange, hadFalseMarks } = options.past ?? {
       since: now,
@@ -200,6 +201,7 @@ export class HomeLink {
       transport: wake,
       timing: this.#timing,
       onNews: onWake,
+      report: this.#report,
       on: {
         // What happened there while nobody listened. It also shows whether the line carries both.
         opened: () => this.#comeSoon(),
@@ -267,11 +269,7 @@ export class HomeLink {
     const now = { ...old, ...change };
     if (now.up !== old.up) now.since = this.#timing.now();
     this.#status = now;
-    try {
-      this.#onStatus(now);
-    } catch (error) {
-      this.#report(error); // The link does not depend on who watches it.
-    }
+    this.#onStatus(now);
   }
 
   // When

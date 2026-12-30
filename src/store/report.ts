@@ -11,3 +11,18 @@ export function safely(report: Report = () => {}): Report {
     }
   };
 }
+
+/** Whoever only watches cannot stop what they watch: their failure is reported, and that is all. */
+export function watching<T>(
+  tell: (news: T) => void = () => {},
+  report?: Report,
+): (news: T) => void {
+  const told = safely(report);
+  return (news) => {
+    try {
+      tell(news);
+    } catch (error) {
+      told(error);
+    }
+  };
+}

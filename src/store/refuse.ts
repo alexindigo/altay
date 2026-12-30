@@ -150,7 +150,7 @@ async function keep(
   ];
   if (known.length > 0) return { kind: 'not-kept' };
   const time = store.clock();
-  const draft = new Draft(store.run, db);
+  const draft = new Draft(store, db);
   const edit = { collection: entry.id, key: sealingKey(db, entry), time };
   await draft.refuse(keys, edit, { kind: 'item', name, ...content }, device);
   // Not urgent: the reserve of a full disk is for deletions.

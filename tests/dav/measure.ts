@@ -113,7 +113,7 @@ async function make(folder: string, count: number): Promise<void> {
   const contentType = 'text/calendar; charset=utf-8';
   for (let start = 0; start < count; start += 500) {
     await home.store.write(async (db) => {
-      const draft = new Draft(home.store.run, db);
+      const draft = new Draft(home.store, db);
       const edit = {
         collection: entry.id,
         key: sealingKey(db, entry),

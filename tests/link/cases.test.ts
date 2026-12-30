@@ -1785,3 +1785,191 @@ test('64 a forged version over good ones does not shorten the history', async (o
     await settled(w);
   }
 });
+
+test('65 a deleted conflict, and later edits of it that only the lost Facade had', async (open) => {
+  const { w, h, f, x } = await apart(open);
+  await w.setLink(true);
+  const a = await put(w, h, 'a');
+  await syncAll(w);
+  await w.forge(f, P, 0); // of `a`, over `x`
+  await syncAll(w);
+  w.backup();
+  await put(w, f, 'a');
+  await put(w, f, 'a');
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  const [forged] = conflicts(w, 'home', 'a');
+  await w.clear(0);
+  await w.cleanUp('facade', true); // the first of the two edits goes
+  await w.replaceFacade(); // and the second one with the whole Facade
+  await w.setLink(true);
+  await w.calm();
+  // As before the forged one was deleted: `x` is in the history.
+  bothShow(w, 'a', a);
+  bothShow(w, 'x', undefined);
+  isGone(w, 'a', forged);
+  keeps(w, 'x', x);
+  await settled(w);
+});
+
+test('66 an edit of a removed device, with a key that only its record had', async (open) => {
+  const { w, f } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  w.backup();
+  for (const index of [0, 2]) await w.switchAccess(w.phones[index], P);
+  await w.replaceKey(P);
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.removeDevice(f); // Home cannot open its record any more
+  await w.setLink(true);
+  await until(w, 'merge');
+  await w.setLink(false);
+  const y = await put(w, f, 'y'); // the Facade does not know of it yet
+  check(shown(w, 'facade', 'y')?.rev === y, 'not accepted', w);
+  await w.setLink(true);
+  await w.calm();
+  // Home keeps what it cannot read, and the admin sees that there is something (9).
+  check(w.home.picture.quarantined.has(y), 'it is nowhere', w);
+  bothShow(w, 'y', undefined);
+  await settled(w);
+});
+
+test('67 of a deleted conflict only the mark is left, and it still counts', async (open) => {
+  const { w, h, f, x } = await apart(open);
+  await w.setLink(true);
+  const a = await put(w, h, 'a');
+  await syncAll(w);
+  w.backup();
+  await w.forge(f, P, 2, 0); // of `a`
+  await syncAll(w);
+  await w.clear(0);
+  await w.forge(f, P, 1, 1); // of `x`, over `a`: then `a` is in the history
+  await syncAll(w);
+  await w.clear(0);
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.setLink(true);
+  await w.calm(); // Home gets both marks again, but not what they name
+  await w.replaceFacade();
+  await w.calm();
+  bothShow(w, 'a', undefined);
+  bothShow(w, 'x', x);
+  keeps(w, 'a', a);
+  await settled(w);
+});
+
+test('68 a conflict deleted in a backup from before an old deletion', async (open) => {
+  const { w, h, f, x } = await apart(open);
+  await w.setLink(true);
+  const a = await put(w, h, 'a');
+  await syncAll(w);
+  await w.forge(f, P, 0); // of `a`, over `x`
+  await syncAll(w);
+  w.backup();
+  await erase(w, h, 'a'); // and all that it had replaced
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  // The first one may only ask Home whether there is anything new.
+  for (let i = 0; i < 2; i++) {
+    await w.cleanUp('facade');
+    await w.calm();
+  }
+  check(!w.facade.picture.held.get(idOf(w))!.has('a'), 'it is still there', w);
+  await w.setLink(false);
+  await w.restore();
+  await w.clear(0);
+  await w.setLink(true);
+  await w.calm();
+  // Nobody can know that `a` was deleted (10.2). But `x` was hidden in the backup too.
+  bothShow(w, 'a', a);
+  bothShow(w, 'x', undefined);
+  keeps(w, 'x', x);
+  await settled(w);
+});
+
+test('69 a deleted conflict, and a later edit that went with a removed calendar', async (open) => {
+  const { w, h, f, x } = await apart(open);
+  await w.setLink(true);
+  const a = await put(w, h, 'a');
+  await syncAll(w);
+  await w.forge(f, P, 0); // of `a`, over `x`
+  await syncAll(w);
+  w.backup();
+  await put(w, h, 'a');
+  await w.calm();
+  await w.removeCollection(P);
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.clear(0);
+  await w.replaceFacade(); // so nobody knows of the removal, or of the edit
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'a', a);
+  bothShow(w, 'x', undefined);
+  keeps(w, 'x', x);
+  await settled(w);
+});
+
+test('70 an unverified edit hides another event, below a newer version', async (open) => {
+  const { w, h, f } = await apart(open);
+  const other = at(w, 2, 'home');
+  await w.setLink(true);
+  await put(w, h, 'a');
+  await syncAll(w);
+  await w.setLink(false);
+  await w.forge(f, P, 0); // of `a`, over `x`
+  w.edit(f, P, 'a');
+  await w.sync(f, P, { read: false, invalid: true }); // so it replaces both
+  await w.replaceFacade(); // neither of them is left, only their marks in the ETag
+  await w.setLink(true);
+  await w.calm();
+  await w.setLink(false);
+  w.edit(f, P, 'a');
+  await w.sync(f, P, { read: false, invalid: true });
+  await put(w, other, 'a');
+  at(w, 2, 'facade');
+  const last = await put(w, other, 'a'); // on a version that is unknown there
+  check(shown(w, 'facade', 'a')?.rev === last, 'another version', w);
+  // The Facade notices it by the silence after its last long poll.
+  for (const ms of [30_000, 35_000]) {
+    w.time.advance(ms);
+    await w.after();
+  }
+  await w.sync(other, P);
+  check(copyOf(other, 'x') === undefined, 'x is not hidden', w);
+  await w.setLink(true);
+  await w.calm();
+  await w.clear(0);
+  await w.calm();
+  bothShow(w, 'a', last);
+  await settled(w);
+});
+
+test('71 Home cleans up what named its next positions, the Facade not yet', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await put(w, h, 'a');
+  await syncAll(w);
+  await w.forge(f, P, 15, 0); // of `x`, and it names what Home writes next
+  await syncAll(w);
+  await erase(w, f, 'x');
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  for (let i = 0; i < 2; i++) {
+    await w.cleanUp('home');
+    await w.calm();
+  }
+  check(!w.home.picture.held.get(idOf(w))!.has('x'), 'it is still there', w);
+  const made = [];
+  for (let i = 0; i < 8; i++) made.push(await put(w, h, `new${i}`));
+  await w.calm();
+  for (const [i, rev] of made.entries()) bothShow(w, `new${i}`, rev);
+  await settled(w);
+});

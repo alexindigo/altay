@@ -181,7 +181,7 @@ export function putItem(
       ? basisOfShown(db, id, object)
       : await basisOfEtag(verdict);
     const time = store.clock();
-    const draft = new Draft(store.run, db);
+    const draft = new Draft(store, db);
     const { revision } = await draft.seal(keys, {
       collection: id,
       key: sealingKey(db, place.entry),
@@ -214,7 +214,7 @@ export function removeItem(
       ? basisOfShown(db, id, object)
       : await basisOfEtag(verdict);
     const time = store.clock();
-    const draft = new Draft(store.run, db);
+    const draft = new Draft(store, db);
     await draft.seal(keys, {
       collection: id,
       key: sealingKey(db, place.entry),
@@ -257,7 +257,7 @@ export async function writeProps(
   const plain = { kind: 'props', props } as const;
   if (!isSealable(plain)) return { kind: 'invalid-data' };
   const time = store.clock();
-  const draft = new Draft(store.run, db);
+  const draft = new Draft(store, db);
   await draft.seal(keys, {
     collection: id,
     key: sealingKey(db, place.entry),
@@ -310,7 +310,7 @@ export function moveItem(
     const oldBasis = basisOfShown(db, fromId, fromObject);
     const newBasis = basisOfShown(db, toId, toObject);
     const time = store.clock();
-    const draft = new Draft(store.run, db);
+    const draft = new Draft(store, db);
     const remove = () =>
       draft.seal(source.keys, {
         collection: fromId,
