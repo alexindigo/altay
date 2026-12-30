@@ -2,6 +2,7 @@
 import metadata from '../../deno.json' with { type: 'json' };
 import { Administration } from '#altay/admin/administration.ts';
 import { createApi } from '#altay/admin/app.ts';
+import { createHandover } from '#altay/admin/handover.ts';
 import { content } from '#altay/content/content.ts';
 import { createDav } from '#altay/dav/app.ts';
 import { startCleanUp } from '#altay/link/clean-up.ts';
@@ -107,7 +108,11 @@ export async function startHome(
     }),
     (one) => one.close(),
   );
-  const web = forBrowsers(await createApi(home), await openPages());
+  const web = forBrowsers(
+    await createApi(home),
+    createHandover({ profiles: home.profiles, clock: store.clock }),
+    await openPages(),
+  );
   const report = (error: unknown) => log.error('request-failed', kindOf(error));
   const apps = parts.adopt(
     await listening('https.port', https.port, () =>

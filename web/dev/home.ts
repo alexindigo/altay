@@ -6,6 +6,7 @@ import {
   type CollectionView,
   type ConflictItem,
   type Device,
+  type DeviceSetup,
   type DeviceView,
   ERROR_STATUS,
   type ErrorCode,
@@ -14,6 +15,7 @@ import {
   type ItemView,
   type PersonRef,
   type PersonView,
+  type Profile,
   type Recovery,
   type RefusedEdit,
   type Routes,
@@ -22,6 +24,7 @@ import {
   type Version,
 } from '../../src/admin/types.ts';
 import { firstDeletion } from '../../src/admin/deletion.ts';
+import { cleanCode, newCode } from '../../src/admin/handover-code.ts';
 import { cleanAddress, isPublicName } from '../../src/net/link-address.ts';
 import type { Access } from '../../src/contract/revision.ts';
 import {
@@ -39,6 +42,7 @@ const DAY = 24 * 60 * MINUTE;
 
 export const SETUP_CODE = 'ALTAY-SETUP-CODE';
 export const PASSWORD = 'example';
+export const DEVICE_PASSWORD = 'F7KR 3HWM WJ2V RY6Q LG5B T2PC N7XS D4MA';
 
 export class Refused extends Error {
   readonly failure: Failure;
@@ -72,8 +76,8 @@ const labels = {
 export function createHome(home: Household, now: () => number = () => NOW) {
   let count = 0;
   const newId = (what: string) => `${what}-${++count}`;
-  /** Until when each can be fetched. */
-  const profiles = new Map<string, number>();
+  /** Until when each can be fetched, by its code. */
+  const profiles = new Map<string, { device: string; until: number }>();
 
   function find<T extends { id: string }>(list: T[], id: string): T {
     const found = list.find((one) => one.id === id);
@@ -114,6 +118,66 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     ...device(stored),
     collections: rows(stored.person),
   });
+
+  const withSurroundings = <View>(view: View) => ({
+    ...view,
+    hasAway: home.link.state !== 'none',
+  });
+  const myDevice = (id: string) =>
+    find(home.devices.filter(({ person }) => person === me()), id);
+
+  function endProfile(device: string): null {
+    for (const [code, one] of profiles) {
+      if (one.device === device) profiles.delete(code);
+    }
+    return null;
+  }
+
+  function newProfile({ id, kind }: StoredDevice): Profile | null {
+    if (kind !== 'iphone' && kind !== 'mac') return null;
+    endProfile(id);
+    const code = newCode();
+    const until = now() + (home.profileMs ?? 15 * MINUTE);
+    home.profileMs = undefined;
+    profiles.set(code, { device: id, until });
+    return { path: `/p/${code}`, until };
+  }
+
+  function renewProfile(one: StoredDevice, password: string): Profile {
+    if (password !== DEVICE_PASSWORD) {
+      throw new Refused('invalid', 'This value cannot be used.', {
+        field: 'password',
+      });
+    }
+    return newProfile(one)!;
+  }
+
+  function requireCertificate(): void {
+    if (deviceList().ready) return;
+    throw new Refused(
+      'no_certificate',
+      'Home has no valid certificate yet. Wait for it, then add the device.',
+    );
+  }
+
+  const handOut = (one: StoredDevice): DeviceSetup => ({
+    device: device(one),
+    password: DEVICE_PASSWORD,
+    server: `https://${home.publicName}/`,
+    profile: newProfile(one),
+  });
+
+  /** To people it is the same device, but it has another ID. */
+  function setUpAgain(old: StoredDevice): DeviceSetup {
+    requireCertificate();
+    if (old.lastSeen !== null) {
+      throw new Refused('in_use', 'This device has connected already.');
+    }
+    endProfile(old.id);
+    const again = { ...old, id: newId('device') };
+    home.devices = home.devices.map((one) => one === old ? again : one);
+    return handOut(again);
+  }
 
   const collection = (one: StoredCollection): Collection => ({
     id: one.id,
@@ -426,12 +490,14 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       home.devices.filter(({ person }) => person === me())
         .map(({ person: _, ...rest }) => rest),
     'GET /my/devices/:device': (_, id) => {
-      const { person, ...rest } = find(
-        home.devices.filter(({ person }) => person === me()),
-        id,
-      );
-      return { ...rest, collections: rows(person) };
+      const { person, ...rest } = myDevice(id);
+      return withSurroundings({ ...rest, collections: rows(person) });
     },
+    'POST /my/devices/:device/setup': (_, id) => setUpAgain(myDevice(id)),
+    'POST /my/devices/:device/profile': ({ password }, id) =>
+      renewProfile(myDevice(id), password),
+    'DELETE /my/devices/:device/profile': (_, id) =>
+      endProfile(myDevice(id).id),
     'GET /my/collections': () => rows(me()),
     'PUT /my/password': ({ current, next }) => {
       const one = find(home.people, me());
@@ -516,12 +582,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     },
     'GET /devices': deviceList,
     'POST /devices': ({ person, name, kind }) => {
-      if (!deviceList().ready) {
-        throw new Refused(
-          'no_certificate',
-          'Home has no valid certificate yet. Wait for it, then add the device.',
-        );
-      }
+      requireCertificate();
       const owner = find(home.people, person);
       const added: StoredDevice = {
         id: newId('device'),
@@ -531,26 +592,25 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         lastSeen: null,
       };
       home.devices.push(added);
-      const ticket = kind === 'iphone' || kind === 'mac'
-        ? newId('ticket')
-        : null;
-      if (ticket) profiles.set(ticket, now() + 15 * MINUTE);
-      return {
-        device: device(added),
-        password: 'F7KR 3HWM WJ2V RY6Q LG5B T2PC N7XS D4MA',
-        server: `https://${home.publicName}/`,
-        profile: ticket && `/api/v1/profiles/${ticket}`,
-      };
+      return handOut(added);
     },
-    'GET /devices/:device': (_, id) => deviceView(find(home.devices, id)),
+    'GET /devices/:device': (_, id) =>
+      withSurroundings(deviceView(find(home.devices, id))),
+    'POST /devices/:device/setup': (_, id) =>
+      setUpAgain(find(home.devices, id)),
+    'POST /devices/:device/profile': ({ password }, id) =>
+      renewProfile(find(home.devices, id), password),
+    'DELETE /devices/:device/profile': (_, id) =>
+      endProfile(find(home.devices, id).id),
     'PATCH /devices/:device': ({ name }, id) => {
       const one = find(home.devices, id);
       one.name = need(name, 'name');
-      return deviceView(one);
+      return withSurroundings(deviceView(one));
     },
     'DELETE /devices/:device': (_, id) => {
       const one = find(home.devices, id);
       home.devices = home.devices.filter((other) => other !== one);
+      endProfile(id);
       // Until the public server confirms it, also when that only takes a moment.
       if (home.link.state !== 'none') {
         home.removals.push({
@@ -561,10 +621,6 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         });
       }
       return deviceList();
-    },
-    'DELETE /profiles/:ticket': (_, ticket) => {
-      profiles.delete(ticket);
-      return null;
     },
     'GET /collections': () => home.collections.map(collection),
     'POST /collections': (body) => {
@@ -818,10 +874,10 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       throw new Refused('not_found', 'There is no such route.');
     },
     /** Again for a few minutes after the first time, because a browser may ask twice. */
-    profile(ticket: string): string | null {
-      const until = profiles.get(ticket) ?? 0;
-      if (until <= now()) return null;
-      profiles.set(ticket, Math.min(until, now() + 5 * MINUTE));
+    profile(typed: string): string | null {
+      const found = profiles.get(cleanCode(typed) ?? '');
+      if (!found || found.until <= now()) return null;
+      found.until = Math.min(found.until, now() + 5 * MINUTE);
       return '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n';
     },
   };

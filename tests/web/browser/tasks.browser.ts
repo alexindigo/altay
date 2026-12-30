@@ -134,6 +134,7 @@ Deno.test('tasks', async (t) => {
       await page.fill('Device name (optional)', 'Blue phone');
       await page.click('Set up iPhone');
       await page.title('Connect iPhone');
+      await page.click('Set it up by hand instead');
       await page.sees(SECRET);
       await page.click('People');
       await page.sees('Close this setup?');
@@ -146,6 +147,7 @@ Deno.test('tasks', async (t) => {
       await page.title('Add a device');
       assertEquals(await page.has(SECRET), false);
       await page.click('Set up Mac');
+      await page.click('Set it up by hand instead');
       await page.sees(SECRET);
       await page.reload();
       await page.title('Add a device');

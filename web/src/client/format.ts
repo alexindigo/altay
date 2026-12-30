@@ -170,8 +170,9 @@ export function collectionNoun(contents: Contents[]): string {
   return isBook(contents) ? 'address book' : 'calendar';
 }
 
-/** `F7KR 3HWM ...` as two lines of four groups. */
+/** `F7KR 3HWM ...` as two lines of four groups. Anything else is one line, and breaks where it has to. */
 export function passwordLines(password: string): string[] {
   const groups = password.split(' ');
+  if (groups.length < 8) return [password];
   return [groups.slice(0, 4).join(' '), groups.slice(4).join(' ')];
 }

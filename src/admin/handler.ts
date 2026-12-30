@@ -149,25 +149,6 @@ export function answer<Name extends RouteName>(route: Route<Name>): Handler {
   };
 }
 
-/** Route 23 is a file, for the admin who has added the device. */
-export const profile: Handler = async (view, context) => {
-  const home = context.app as Administration;
-  try {
-    await admit(home, view._raw, 'admin');
-    const text = home.profiles.take(pathOf(view)[0]);
-    if (text === null) throw new Refusal('not_found');
-    return new Response(text, {
-      headers: {
-        ...HEADERS,
-        'content-type': 'application/x-apple-aspen-config',
-        'content-disposition': 'attachment; filename="altay.mobileconfig"',
-      },
-    });
-  } catch (error) {
-    return failure(error);
-  }
-};
-
 /** For every path and method without a file. */
 export function missing(): Response {
   return failure(new Refusal('not_found'));

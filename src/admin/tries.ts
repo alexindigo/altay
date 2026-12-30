@@ -20,18 +20,24 @@ type Counted = { tries: number; last: Timestamp };
 export class Tries {
   readonly #clock: () => number;
   readonly #most: number;
+  readonly #tries: number;
   /** By the hash of the name, because a name can be long. */
   readonly #counted = new Map<string, Counted>();
 
-  constructor(clock: () => number, most: number = MAX_NAMES) {
+  /** `names`: how many it remembers. `tries`: how many wrong ones each has before the pause. */
+  constructor(
+    clock: () => number,
+    { names = MAX_NAMES, tries = MAX_TRIES } = {},
+  ) {
     this.#clock = clock;
-    this.#most = most;
+    this.#most = names;
+    this.#tries = tries;
   }
 
   /** When to go on, or `null` when there is no pause. */
   pausedUntil(name: string): Timestamp | null {
     const found = this.#find(keyOf(name));
-    return found !== undefined && found.tries >= MAX_TRIES
+    return found !== undefined && found.tries >= this.#tries
       ? found.last + PAUSE_MS
       : null;
   }

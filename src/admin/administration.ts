@@ -2,11 +2,15 @@
 // profiles.
 import type { Id } from '#altay/contract/ids.ts';
 import { newId } from '#altay/crypto/ids.ts';
+import type { Bytes } from '#altay/crypto/bytes.ts';
 import { formatPassword } from '#altay/crypto/password.ts';
 import {
   addDevice,
   deviceIn,
+  deviceOf,
+  isPasswordOf,
   removeDevice,
+  replaceDevice,
 } from '#altay/store/admin/devices.ts';
 import {
   hasAdmin,
@@ -29,6 +33,7 @@ import {
 import { changeSettings } from '#altay/store/admin/settings.ts';
 import type { Store } from '#altay/store/store.ts';
 import { browserName, hashSecret, newSecret } from './browser.ts';
+import { handoverPath } from './handover.ts';
 import { BusyError, Passwords } from './passwords.ts';
 import type { Exchange, PublicServer } from './ports.ts';
 import { type Address, Profiles, writeProfile } from './profile.ts';
@@ -36,6 +41,7 @@ import { invalid, Refusal } from './refusal.ts';
 import { isSetupCode, newSetupCode } from './setup-code.ts';
 import { Tries } from './tries.ts';
 import type {
+  Device,
   DeviceSetup,
   ErrorCode,
   FieldName,
@@ -45,7 +51,9 @@ import type {
   NewPerson,
   PersonChange,
   PersonView,
+  Profile,
   RemovePerson,
+  RenewProfile,
   Settings,
   Setup,
   SignedIn,
@@ -370,37 +378,86 @@ export class Administration {
 
   // Devices
 
-  /** The only time that the password leaves Home. */
   async addDevice({ person, kind, name }: NewDevice): Promise<DeviceSetup> {
-    const { address, store } = this;
+    const address = this.#requireReady();
+    const typed = name?.trim() ? cleanName(name) : null;
+    const device = { person, kind, name: typed };
+    return await this.#handOut(await addDevice(this.store, device), address);
+  }
+
+  /** `person`: only if the device is theirs. `null` for the admin. */
+  async setUpAgain(id: Id, person: Id | null): Promise<DeviceSetup> {
+    const address = this.#requireReady();
+    const made = await replaceDevice(this.store, id, person);
+    this.profiles.dropDevice(id);
+    return await this.#handOut(made, address);
+  }
+
+  /** Home does not have the password any more, so whoever still has it sends it. */
+  async renewProfile(
+    id: Id,
+    person: Id | null,
+    { password }: RenewProfile,
+  ): Promise<Profile> {
+    const address = this.#requireReady();
+    const device = await this.store.read(async (db) => {
+      const found = deviceOf(db, id, person);
+      if (!await isPasswordOf(db, id, password)) throw invalid('password');
+      return found;
+    });
+    const profile = this.#keepProfile(device, password, address);
+    if (profile === null) throw new Refusal('not_found');
+    return profile;
+  }
+
+  async endProfile(id: Id, person: Id | null): Promise<void> {
+    await this.store.read((db) => Promise.resolve(deviceOf(db, id, person)));
+    this.profiles.dropDevice(id);
+  }
+
+  #requireReady(): Address {
+    const { address } = this;
     if (!isReady(address, this.server.certificate(), this.now)) {
       throw new Refusal('no_certificate');
     }
-    const typed = name?.trim() ? cleanName(name) : null;
-    const { id, password } = await addDevice(store, {
-      person,
-      kind,
-      name: typed,
-    });
-    const device = await store.read((db) => Promise.resolve(deviceIn(db, id)));
-    const text = formatPassword(password).replaceAll('-', ' ').toUpperCase();
-    const isApple = kind === 'iphone' || kind === 'mac';
-    const ticket = !isApple ? null : this.profiles.add(
-      id,
-      writeProfile({
-        device: id,
-        deviceName: device.name,
-        username: device.person.username,
-        password: text.replaceAll(' ', '').toLowerCase(),
-        address,
-      }),
+    return address;
+  }
+
+  /** The only time that the password leaves Home. */
+  async #handOut(
+    { id, password }: { id: Id; password: Bytes },
+    address: Address,
+  ): Promise<DeviceSetup> {
+    const device = await this.store.read((db) =>
+      Promise.resolve(deviceIn(db, id))
     );
+    const text = formatPassword(password).replaceAll('-', ' ').toUpperCase();
     return {
       device,
       password: text,
       server: serverUrl(address),
-      profile: ticket && `/api/v1/profiles/${ticket}`,
+      profile: this.#keepProfile(device, text, address),
     };
+  }
+
+  /** `null` for apps that cannot use one. */
+  #keepProfile(
+    { id, name, kind, person }: Device,
+    password: string,
+    address: Address,
+  ): Profile | null {
+    if (kind !== 'iphone' && kind !== 'mac') return null;
+    const { code, until } = this.profiles.add(
+      id,
+      writeProfile({
+        device: id,
+        deviceName: name,
+        username: person.username,
+        password: password.replace(/[ -]/g, '').toLowerCase(),
+        address,
+      }),
+    );
+    return { path: handoverPath(code), until };
   }
 
   async removeDevice(id: Id): Promise<void> {

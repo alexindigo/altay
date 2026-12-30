@@ -7,7 +7,12 @@ import {
   SETUP_CODE,
 } from '../../web/dev/home.ts';
 import { makeHousehold, NOW } from '../../web/dev/household.ts';
-import type { Overview, Recovery } from '#altay/admin/types.ts';
+import type {
+  DeviceSetup,
+  Overview,
+  Profile,
+  Recovery,
+} from '#altay/admin/types.ts';
 
 const MINUTE = 60_000;
 const url = (path: string) => new URL(path, 'http://home');
@@ -68,16 +73,10 @@ Deno.test('a refused setup changes nothing', () => {
 
 Deno.test('a profile can be fetched again for a few minutes', () => {
   const { call, profile, wait } = start('everyday');
-  const added = () => {
-    const { profile } = call('POST /devices', {
-      person: 'jun',
-      kind: 'mac',
-    }) as {
-      profile: string;
-    };
-    return profile.split('/').pop()!;
-  };
-  const first = added();
+  const added = () =>
+    call('POST /devices', { person: 'jun', kind: 'mac' }) as DeviceSetup;
+  const codeOf = ({ profile }: DeviceSetup) => profile!.path.slice(3);
+  const first = codeOf(added());
   wait(10 * MINUTE);
   assertEquals(typeof profile(first), 'string');
   wait(4 * MINUTE);
@@ -85,9 +84,23 @@ Deno.test('a profile can be fetched again for a few minutes', () => {
   wait(MINUTE);
   assertEquals(profile(first), null);
   const second = added();
-  assertEquals(typeof profile(second), 'string');
-  call(`DELETE /profiles/${second}`);
-  assertEquals(profile(second), null);
+  assertEquals(typeof profile(codeOf(second)), 'string');
+  call(`DELETE /devices/${second.device.id}/profile`);
+  assertEquals(profile(codeOf(second)), null);
+});
+
+Deno.test('only a device that never connected is set up again', () => {
+  const { call, profile } = start('unconnected');
+  const again = call('POST /devices/jun-new/setup') as DeviceSetup;
+  assertEquals(again.device.name, "Jun's new iPhone");
+  assertThrows(() => call('GET /devices/jun-new'), Refused);
+  const { path } = call(`POST /devices/${again.device.id}/profile`, {
+    password: again.password,
+  }) as Profile;
+  assertEquals(profile(again.profile!.path.slice(3)), null);
+  assertEquals(typeof profile(path.slice(3).toUpperCase()), 'string');
+  assertThrows(() => call('POST /devices/jun-phone/setup'), Refused, 'already');
+  assertThrows(() => call('POST /my/devices/jun-new/setup'), Refused);
 });
 
 Deno.test('one refused edit can be deleted, and nothing else', () => {

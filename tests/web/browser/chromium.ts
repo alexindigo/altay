@@ -4,12 +4,25 @@ import { findBrowser } from './which.ts';
 
 const CALL = 60_000;
 
+/** A name for this machine, as a family has one: a phone could open it, but not `127.0.0.1`. */
+export const HOME = 'altay.home';
+
 /** Anything but this machine. */
 export function isOutside(address: string): boolean {
   const { protocol, hostname } = new URL(address);
   if (protocol === 'data:' || protocol === 'about:') return false;
-  return protocol !== 'http:' || hostname !== '127.0.0.1';
+  return protocol !== 'http:' ||
+    (hostname !== '127.0.0.1' && hostname !== HOME);
 }
+
+/** What the browsers say that the pages treat in a way of their own. */
+const AGENTS = {
+  iphone:
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1',
+  android:
+    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36',
+};
+export type Agent = keyof typeof AGENTS;
 
 type Reply = { id?: number; sessionId?: string; method?: string } & {
   result?: unknown;
@@ -24,8 +37,16 @@ type Send = (
 const WAIT = 15_000;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** The runners of GitHub forbid the sandbox of Chromium. The tests only open pages of our own. */
-export function argumentsFor(folder: string, isOnGitHub: boolean): string[] {
+/**
+ * The runners of GitHub forbid the sandbox of Chromium. The tests only open pages of our own. `port`: where `HOME`
+ * leads, whatever port its address has.
+ */
+export function argumentsFor(
+  folder: string,
+  isOnGitHub: boolean,
+  port?: number,
+): string[] {
+  const machine = port === undefined ? '127.0.0.1' : `127.0.0.1:${port}`;
   return [
     '--headless=new',
     '--remote-debugging-port=0',
@@ -35,6 +56,7 @@ export function argumentsFor(folder: string, isOnGitHub: boolean): string[] {
     '--disable-gpu',
     '--force-color-profile=srgb',
     '--hide-scrollbars',
+    `--host-resolver-rules=MAP ${HOME} ${machine}`,
     ...(isOnGitHub ? ['--no-sandbox'] : []),
     'about:blank',
   ];
@@ -99,9 +121,14 @@ async function readPort(
 
 type Started = { process: Deno.ChildProcess; socket: WebSocket; words: Words };
 
-async function launch(folder: string, browser: string): Promise<Started> {
+async function launch(
+  folder: string,
+  browser: string,
+  port?: number,
+): Promise<Started> {
+  const isOnGitHub = Deno.env.get('GITHUB_ACTIONS') === 'true';
   const process = new Deno.Command(browser, {
-    args: argumentsFor(folder, Deno.env.get('GITHUB_ACTIONS') === 'true'),
+    args: argumentsFor(folder, isOnGitHub, port),
     stdout: 'null',
     stderr: 'piped',
   }).spawn();
@@ -120,15 +147,17 @@ async function launch(folder: string, browser: string): Promise<Started> {
   }
 }
 
-export async function startChromium(browserFile = findBrowser()) {
+export async function startChromium(
+  browserFile = findBrowser(),
+  port?: number,
+) {
   const folder = await Deno.makeTempDir({ prefix: 'altay-chromium-' });
   const removeFolder = () => Deno.remove(folder, { recursive: true });
-  const { process, socket, words } = await launch(folder, browserFile).catch(
-    async (error) => {
+  const { process, socket, words } = await launch(folder, browserFile, port)
+    .catch(async (error) => {
       await removeFolder();
       throw error;
-    },
-  );
+    });
 
   let count = 0;
   const waiting = new Map<
@@ -176,6 +205,7 @@ export async function startChromium(browserFile = findBrowser()) {
   async function open(options: {
     phone?: boolean;
     dark?: boolean;
+    agent?: Agent;
   } = {}): Promise<Page> {
     const { browserContextId } = await browser('Target.createBrowserContext');
     const { targetId } = await browser('Target.createTarget', {
@@ -231,6 +261,11 @@ export async function startChromium(browserFile = findBrowser()) {
       send('Log.enable'),
       send('Network.enable'),
       send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' }),
+      ...options.agent
+        ? [send('Emulation.setUserAgentOverride', {
+          userAgent: AGENTS[options.agent],
+        })]
+        : [],
     ]);
     const page = new Page(send, errors, outside, async () => {
       listeners.delete(sessionId as string);

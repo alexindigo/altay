@@ -339,24 +339,28 @@ Deno.test('an iPhone gets its profile, with a password that works', async () => 
   });
   assertMatch(setup.password, /^([A-Z2-7]{4} ){7}[A-Z2-7]{4}$/);
   assertEquals(setup.server, 'https://sync.vale.example/');
-  const path = setup.profile!.replace('/api/v1', '');
-  const head = await mara.browser.send('HEAD', path);
-  assertEquals(head.status, 400);
-  const profile = await mara.browser.send('GET', path);
+  const { path, until } = setup.profile!;
+  assertEquals(until, web.node.clock.time + 15 * 60_000);
+  // HEAD does not begin the last 5 minutes.
+  assertEquals((await web.phone(path, { method: 'HEAD' })).status, 404);
+  web.node.clock.tick(6 * 60_000);
+  const profile = await web.phone(path);
   assertEquals(
     profile.headers.get('content-type'),
     'application/x-apple-aspen-config',
   );
   assertMatch(profile.headers.get('content-disposition')!, /^attachment; /);
   assertEquals(profile.headers.get('cache-control'), 'no-store');
+  assertEquals(profile.headers.get('referrer-policy'), 'no-referrer');
+  assertEquals(profile.headers.get('set-cookie'), null);
   const password = /<key>CalDAVPassword<\/key>\s*<string>([^<]+)/
     .exec(profile.text)![1];
   assertEquals(password, setup.password.replaceAll(' ', '').toLowerCase());
   assert(await web.node.vault.unlock('jun', password) !== null);
   // Safari may ask twice.
-  assertEquals((await mara.browser.send('GET', path)).text, profile.text);
+  assertEquals((await web.phone(path)).text, profile.text);
   web.node.clock.tick(5 * 60_000);
-  assertEquals((await mara.browser.send('GET', path)).status, 404);
+  assertEquals((await web.phone(path)).status, 404);
 
   // Nothing of it is on the disk.
   const files = [...Deno.readDirSync(web.node.dir)].map(({ name }) =>
@@ -364,7 +368,7 @@ Deno.test('an iPhone gets its profile, with a password that works', async () => 
       Deno.readFileSync(`${web.node.dir}/${name}`),
     )
   ).join('');
-  for (const secret of [password, setup.password, path.split('/').at(-1)!]) {
+  for (const secret of [password, setup.password, path.slice(3)]) {
     assert(!files.includes(secret));
   }
   assert(!files.includes(mara.browser.cookie!.split('=')[1]));
@@ -378,22 +382,144 @@ Deno.test('Done, or removing the device, throws the profile away', async () => {
     const { device, profile } = await mara.browser.call('POST /devices', {
       body: { person: jun.id, kind: 'mac' },
     });
-    return { id: device.id, ticket: profile!.split('/').at(-1)! };
+    return { id: device.id, path: profile!.path };
   };
-  const requireGone = async ({ ticket }: { ticket: string }) => {
-    const { status } = await mara.browser.send('GET', `/profiles/${ticket}`);
-    assertEquals(status, 404);
-  };
-  const [first, second, third] = [await add(), await add(), await add()];
-  await mara.browser.call('DELETE /profiles/:ticket', { path: [first.ticket] });
+  const requireGone = async ({ path }: { path: string }) =>
+    assertEquals((await web.phone(path)).status, 404);
+  const [first, second, third, fourth] = [
+    await add(),
+    await add(),
+    await add(),
+    await add(),
+  ];
+  await mara.browser.call('DELETE /devices/:device/profile', {
+    path: [first.id],
+  });
   await requireGone(first);
-  await mara.browser.call('DELETE /devices/:device', { path: [second.id] });
+  await jun.browser.call('DELETE /my/devices/:device/profile', {
+    path: [second.id],
+  });
   await requireGone(second);
+  await mara.browser.call('DELETE /devices/:device', { path: [third.id] });
+  await requireGone(third);
+  assertEquals((await web.phone(fourth.path)).status, 200);
   await mara.browser.call('DELETE /people/:person', {
     path: [jun.id],
     body: { handOver: [] },
   });
-  await requireGone(third);
+  await requireGone(fourth);
+});
+
+Deno.test('a new address for the profile needs the password, and ends the old one', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const setup = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'iphone' },
+  });
+  const { device, password } = setup;
+  const other = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'davx5' },
+  });
+  const text = (await web.phone(setup.profile!.path)).text;
+  const passwordIn = (profile: string) =>
+    /<key>CalDAVPassword<\/key>\s*<string>([^<]+)/.exec(profile)![1];
+  for (const wrong of ['', 'wrong', other.password]) {
+    const { field } = await mara.browser.refused(
+      'POST /devices/:device/profile',
+      'invalid',
+      { path: [device.id], body: { password: wrong } },
+    );
+    assertEquals(field, 'password');
+  }
+  assertEquals((await web.phone(setup.profile!.path)).status, 200);
+  web.node.clock.tick(20 * 60_000);
+  let old = setup.profile!.path;
+  for (
+    const [browser, route] of [
+      [mara.browser, 'POST /devices/:device/profile'],
+      [jun.browser, 'POST /my/devices/:device/profile'],
+    ] as const
+  ) {
+    const { path, until } = await browser.call(route, {
+      path: [device.id],
+      body: { password },
+    });
+    assertEquals(until, web.node.clock.time + 15 * 60_000);
+    assertEquals((await web.phone(old)).status, 404);
+    const again = await web.phone(path);
+    assertEquals(again.status, 200);
+    assertEquals(passwordIn(again.text), passwordIn(text));
+    old = path;
+  }
+  // An app that has no profile gets none.
+  await mara.browser.refused('POST /devices/:device/profile', 'not_found', {
+    path: [other.device.id],
+    body: { password: other.password },
+  });
+});
+
+Deno.test('a device that never connected gets a new password, and the old one ends', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { vault } = web.node;
+  const first = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'iphone', name: 'Blue phone' },
+  });
+  const page = await mara.browser.call('GET /devices/:device', {
+    path: [first.device.id],
+  });
+  assertEquals([page.lastSeen, page.hasAway], [null, false]);
+  const second = await mara.browser.call('POST /devices/:device/setup', {
+    path: [first.device.id],
+  });
+  // To people it is the same one.
+  const { id, ...rest } = second.device;
+  assertEquals({ ...rest, id: first.device.id }, first.device);
+  assertEquals((await mara.browser.call('GET /devices')).devices, [
+    second.device,
+  ]);
+  assertEquals((await web.phone(first.profile!.path)).status, 404);
+  assertEquals((await web.phone(second.profile!.path)).status, 200);
+  assertEquals(await vault.unlock('jun', first.password), null);
+  await mara.browser.refused('GET /devices/:device', 'not_found', {
+    path: [first.device.id],
+  });
+
+  // The person can do it too.
+  const third = await jun.browser.call('POST /my/devices/:device/setup', {
+    path: [id],
+  });
+  assertEquals(third.device.name, 'Blue phone');
+  assertEquals(await vault.unlock('jun', second.password), null);
+  assert(await vault.unlock('jun', third.password) !== null);
+
+  // Now Home has seen it, also when nothing has been written to the disk since.
+  for (
+    const [browser, route] of [
+      [mara.browser, 'POST /devices/:device/setup'],
+      [jun.browser, 'POST /my/devices/:device/setup'],
+    ] as const
+  ) await browser.refused(route, 'in_use', { path: [third.device.id] });
+  assert(await vault.unlock('jun', third.password) !== null);
+});
+
+Deno.test('the page of a device says whether it may be in use at the public server', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  web.server.status = linkUp(web.node.clock.time);
+  const { device: { id } } = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'davx5' },
+  });
+  const path = [id];
+  const views = [
+    await mara.browser.call('GET /devices/:device', { path }),
+    await mara.browser.call('PATCH /devices/:device', {
+      path,
+      body: { name: 'Red phone' },
+    }),
+    await jun.browser.call('GET /my/devices/:device', { path }),
+  ];
+  assertEquals(views.map(({ hasAway }) => hasAway), [true, true, true]);
 });
 
 Deno.test('no device without a certificate that apps accept', async () => {

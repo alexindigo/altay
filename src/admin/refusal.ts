@@ -25,6 +25,8 @@ const MESSAGES: Record<ErrorCode, string> = {
   changed: 'This has changed meanwhile. Look at it again before you decide.',
   collection_removed: 'Its calendar or address book was removed.',
   no_certificate: 'Apps cannot connect until Home has a valid certificate.',
+  in_use:
+    'This device has connected already. For a new password, remove it and add it again.',
   bad_pairing_code: 'This is not a whole pairing code.',
   bad_address:
     'Enter an IP address or a name, without https:// and without a port.',

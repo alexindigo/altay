@@ -13,12 +13,18 @@ import type { Bytes } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { sealKeyring } from '#altay/crypto/keyring.ts';
 import { deviceKeys } from '#altay/crypto/keys.ts';
-import { newPassword } from '#altay/crypto/password.ts';
+import { newPassword, parsePassword } from '#altay/crypto/password.ts';
+import { deviceById, type HomeDevice } from '../access.ts';
 import { type Database, row, rows, run } from '../database.ts';
 import type { Store } from '../store.ts';
 import { commitAccess, entriesOf } from './change.ts';
 import { accessOf } from './collections.ts';
-import { personById, readGrants } from './household.ts';
+import {
+  type Grant,
+  personById,
+  type PersonRow,
+  readGrants,
+} from './household.ts';
 
 const KIND_NAMES: Record<DeviceKind, string> = {
   iphone: 'iPhone',
@@ -40,6 +46,41 @@ export function deviceName(
   return free;
 }
 
+/** A device that is not stored yet, with a password that nothing else has. */
+async function makeDevice(
+  db: Database,
+  owner: PersonRow,
+  grants: Grant[],
+): Promise<{ id: Id; password: Bytes; device: HomeDevice }> {
+  const id = newId();
+  const password = newPassword();
+  const { verifier, unlock } = await deviceKeys(password);
+  const fields = { device: id, version: 1, verifier };
+  const record = await sealKeyring(unlock, fields, {
+    account: owner.id,
+    username: owner.username,
+    collections: entriesOf(db, owner.id, { grants })!,
+  });
+  return { id, password, device: { record, unlock } };
+}
+
+/** Part of the transaction that stores the device. */
+function insertDetails(
+  db: Database,
+  id: Id,
+  { person, name, kind }: { person: Id; name: string; kind: DeviceKind },
+): void {
+  run(
+    db,
+    `INSERT INTO device_details (device, person, name, kind)
+     VALUES (?, ?, ?, ?)`,
+    id,
+    person,
+    name,
+    kind,
+  );
+}
+
 /** The password is only in the answer. */
 export async function addDevice(
   store: Store,
@@ -49,33 +90,68 @@ export async function addDevice(
     const owner = personById(db, person);
     if (owner === undefined) throw invalid('person');
     const grants = readGrants(db);
-    const id = newId();
-    const password = newPassword();
-    const { verifier, unlock } = await deviceKeys(password);
-    const fields = { device: id, version: 1, verifier };
-    const record = await sealKeyring(unlock, fields, {
-      account: person,
-      username: owner.username,
-      collections: entriesOf(db, person, { grants })!,
-    });
+    const { id, password, device } = await makeDevice(db, owner, grants);
     const taken = devicesOf(db, person).map(({ name }) => name);
+    const details = {
+      person,
+      kind,
+      name: name ?? deviceName(owner.name, kind, taken),
+    };
     await commitAccess(store, db, {
       grants,
-      devices: [{ record, unlock }],
-      also: () => {
-        run(
-          db,
-          `INSERT INTO device_details (device, person, name, kind)
-           VALUES (?, ?, ?, ?)`,
-          id,
-          person,
-          name ?? deviceName(owner.name, kind, taken),
-          kind,
-        );
-      },
+      devices: [device],
+      also: () => insertDetails(db, id, details),
     });
     return { id, password };
   });
+}
+
+/**
+ * A new password for a device that Home has never seen. `person`: only if it is theirs.
+ *
+ * To people it is the same device. Here another one takes its name, and the old one is removed for good, because only a
+ * removal survives everything (Home-Facade API, sections 6 and 10.1). If the old record got a new password, a Home that
+ * is restored from an earlier backup would accept the old one again. It could not open the record of the Facade, and
+ * would take all access away from that person.
+ */
+export async function replaceDevice(
+  store: Store,
+  old: Id,
+  person: Id | null,
+): Promise<{ id: Id; password: Bytes }> {
+  return await store.write(async (db) => {
+    const { name, kind, lastSeen, person: { id: owner } } = deviceOf(
+      db,
+      old,
+      person,
+    );
+    if (lastSeen !== null) throw new Refusal('in_use');
+    const grants = readGrants(db);
+    const { id, password, device } = await makeDevice(
+      db,
+      personById(db, owner)!,
+      grants,
+    );
+    await commitAccess(store, db, {
+      grants,
+      devices: [device],
+      removedDevices: [old],
+      also: () => insertDetails(db, id, { person: owner, name, kind }),
+    });
+    return { id, password };
+  });
+}
+
+/** Whether somebody typed the password of this device, in any spelling. */
+export async function isPasswordOf(
+  db: Database,
+  id: Id,
+  typed: string,
+): Promise<boolean> {
+  const password = parsePassword(typed);
+  if (password === null) return false;
+  const { verifier } = await deviceKeys(password);
+  return deviceById(db, id)?.verifier === verifier;
 }
 
 export async function renameDevice(
@@ -137,6 +213,15 @@ export function deviceIn(db: Database, id: Id): Device {
   return toDevice(found);
 }
 
+/** Someone else's device does not exist here. `person`: `null` for the admin, who may see all. */
+export function deviceOf(db: Database, id: Id, person: Id | null): Device {
+  const device = deviceIn(db, id);
+  if (person !== null && device.person.id !== person) {
+    throw new Refusal('not_found');
+  }
+  return device;
+}
+
 /** `null` for one that was removed. */
 export function deviceNamed(
   db: Database,
@@ -170,16 +255,13 @@ export function myDevices(db: Database, person: Id): MyDevice[] {
   return devicesOf(db, person).map(withoutPerson);
 }
 
-/** Someone else's device does not exist here. */
 export async function viewMyDevice(
   db: Database,
   person: Id,
   id: Id,
 ): Promise<MyDeviceView> {
-  const device = devicesOf(db, person).find((one) => one.id === id);
-  if (device === undefined) throw new Refusal('not_found');
   return {
-    ...withoutPerson(device),
+    ...withoutPerson(deviceOf(db, id, person)),
     collections: await accessOf(db, person),
   };
 }

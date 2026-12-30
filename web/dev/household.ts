@@ -85,6 +85,8 @@ export type Household = {
   /** Collections with a key that a removed server knew. */
   keysLeft: number;
   browsers: Browser[];
+  /** How long the next address of a profile lasts, when that is not 15 minutes. */
+  profileMs?: number;
   settings: Settings;
   recovery:
     | { state: 'none' }
@@ -180,6 +182,15 @@ function devices(): StoredDevice[] {
     },
   ];
 }
+
+const unconnected = (): StoredDevice[] =>
+  (['jun', 'mara'] as const).map((person) => ({
+    id: `${person}-new`,
+    name: `${person === 'jun' ? 'Jun' : 'Mara'}'s new iPhone`,
+    kind: 'iphone',
+    person,
+    lastSeen: null,
+  }));
 
 const inHalfAYear = (at: number) => at + DEFAULT_CONFLICT_DAYS * DAY;
 
@@ -616,6 +627,13 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   }),
   'edit-to-deleted': () => ({ items: [deletedConcert()] }),
   local: localOnly,
+  /** Added, and then nothing: the page was closed too early. */
+  unconnected: () => ({ devices: [...devices(), ...unconnected()] }),
+  'unconnected-local': () => ({
+    ...localOnly(),
+    devices: [...devices(), ...unconnected()],
+  }),
+  'short-address': () => ({ profileMs: 1500 }),
   first: () => ({
     ...localOnly(),
     people: [{ ...people[0] }],

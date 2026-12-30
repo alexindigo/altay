@@ -15,7 +15,17 @@ export type Screen = {
     | 'unreachable'
     | 'public-name'
     | 'exposed'
-    | { connect: 'iPhone' | 'Mac' | 'DAVx5' | 'Thunderbird' };
+    | 'again'
+    | 'over'
+    | {
+      connect: 'iPhone' | 'Mac' | 'DAVx5' | 'Thunderbird';
+      /** With every explanation open. */
+      unfold?: boolean;
+    };
+  /** Opened by the name of the home machine, as `altay.home`, because a phone cannot open `127.0.0.1`. */
+  named?: boolean;
+  /** On which phone the browser runs. */
+  agent?: 'iphone' | 'android';
   /** Not one of the pictures of the design. */
   extra?: boolean;
 };
@@ -79,9 +89,11 @@ export const screens: Screen[] = [
   screen('devices', 'Devices', '#/devices'),
   screen('add-device', 'Add a device', '#/devices/add/jun'),
   screen('iphone', 'Add / iPhone', '#/devices/add/jun', {
+    named: true,
     steps: { connect: 'iPhone' },
   }),
   screen('mac', 'Add / Mac', '#/devices/add/jun', {
+    named: true,
     steps: { connect: 'Mac' },
   }),
   screen('davx', 'Add / DAVx5', '#/devices/add/jun', {
@@ -224,6 +236,92 @@ export const screens: Screen[] = [
   ),
   extra('x-wait-device', 'Devices must wait', '#/devices/add', 'waiting'),
   extra('x-no-devices', 'No devices', '#/devices', 'first'),
+  extra(
+    'x-iphone-itself',
+    'Add / iPhone, on the iPhone',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'iPhone' }, named: true, agent: 'iphone' },
+  ),
+  extra(
+    'x-iphone-unfolded',
+    'Add / iPhone, everything open',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'iPhone', unfold: true }, named: true },
+  ),
+  extra(
+    'x-iphone-itself-unfolded',
+    'Add / iPhone, on the iPhone, everything open',
+    '#/devices/add/jun',
+    'everyday',
+    {
+      steps: { connect: 'iPhone', unfold: true },
+      named: true,
+      agent: 'iphone',
+    },
+  ),
+  extra(
+    'x-davx-unfolded',
+    'Add / DAVx5, everything open',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'DAVx5', unfold: true } },
+  ),
+  extra(
+    'x-iphone-over',
+    'Add / iPhone, the time is over',
+    '#/devices/add/jun',
+    'short-address',
+    { steps: 'over', named: true },
+  ),
+  extra(
+    'x-iphone-localhost',
+    'Add / iPhone, from an address that no phone can open',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'iPhone' } },
+  ),
+  extra(
+    'x-mac-localhost',
+    'Add / Mac, from an address that no other Mac can open',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'Mac' } },
+  ),
+  extra(
+    'x-davx-itself',
+    'Add / DAVx5, on the phone',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'DAVx5' }, named: true, agent: 'android' },
+  ),
+  extra(
+    'x-unconnected',
+    'A device that never connected',
+    '#/devices/jun-new',
+    'unconnected-local',
+  ),
+  extra(
+    'x-unseen',
+    'A device that Home has never seen',
+    '#/devices/jun-new',
+    'unconnected',
+  ),
+  extra(
+    'x-again',
+    'Set up again, on the iPhone',
+    '#/my/devices/jun-new',
+    'unconnected-local',
+    { ...member, steps: 'again', named: true, agent: 'iphone' },
+  ),
+  extra(
+    'x-my-unconnected',
+    'My device that never connected',
+    '#/my/devices/jun-new',
+    'unconnected-local',
+    member,
+  ),
   extra(
     'x-my-password',
     'A member changes the password',

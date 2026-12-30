@@ -1,5 +1,6 @@
 // Which part of Altay answers a request.
 import { type ApiHandler, isApiRequest } from '#altay/admin/app.ts';
+import { isHandoverRequest } from '#altay/admin/handover.ts';
 import { type DavHandler, isDavRequest } from '#altay/dav/app.ts';
 import type { PublicHandler } from '#altay/net/public-server.ts';
 import { HEALTH } from './health.ts';
@@ -78,15 +79,18 @@ export function nothing(): Response {
   return new Response(null, { status: 404 });
 }
 
-/** What a browser asks for: the web API and the pages. */
+/** What a browser asks for: the web API, a profile on its way to a phone, and the pages. */
 export function forBrowsers(
   api: ApiHandler,
+  handover: PublicHandler,
   pages: PublicHandler | null,
 ): PublicHandler {
-  return (request, info) =>
-    isApiRequest(new URL(request.url).pathname)
-      ? api(request, info)
-      : (pages ?? placeholder)(request, info);
+  return (request, info) => {
+    const { pathname } = new URL(request.url);
+    if (isApiRequest(pathname)) return api(request, info);
+    if (isHandoverRequest(pathname)) return handover(request, info);
+    return (pages ?? placeholder)(request, info);
+  };
 }
 
 /** When the pages were not built. */

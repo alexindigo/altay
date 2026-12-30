@@ -1,23 +1,26 @@
-import { createSignal, For, onCleanup, Show } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { createSignal, For, Show } from 'solid-js';
 import type {
   Device,
   DeviceKind,
   DeviceSetup,
-  MyDeviceView,
+  MyDevicePage,
   Removal,
 } from '../../../src/admin/types.ts';
+import type { Problem } from '../client/api.ts';
 import { deviceApp } from '../client/format.ts';
 import { address } from '../client/routes.ts';
-import { Confirmation } from '../components/Confirmation.tsx';
-import { Connection, ConnectionChoices } from '../components/Connection.tsx';
+import { Confirmation, ConfirmDialog } from '../components/Confirmation.tsx';
+import { ConnectionChoices } from '../components/Connection.tsx';
 import { Field, Fields, Form, Outcome, Select } from '../components/Form.tsx';
 import { Heading, Section } from '../components/Heading.tsx';
-import { Link } from '../components/Link.tsx';
+import { Button, Link } from '../components/Link.tsx';
 import { Empty, Notice } from '../components/Notice.tsx';
 import { Disclosure, Panel } from '../components/Panel.tsx';
 import { Roster, type RosterDevice } from '../components/Roster.tsx';
 import { Row } from '../components/Row.tsx';
 import { AccessRows } from '../components/Sharing.tsx';
+import { type Asker, SetupPage, useSetup } from './connect.tsx';
 import {
   type Application,
   Ready,
@@ -55,13 +58,18 @@ const text = {
   name: 'Device name (optional)',
   nameHint: "Leave blank to use the person's name and device type.",
   choose: 'Choose the app or device',
-  leave: {
-    title: 'Close this setup?',
-    text:
-      'The device password is shown only now. Without it, the device has to be removed and added again.',
-    leave: 'Close setup',
-  },
   added: (name: string) => `${name} was added.`,
+  unseen: 'Not connected yet',
+  unseenText:
+    'Nothing has signed in with the password of this device. Set it up again to get a new password, and a new profile for an iPhone or a Mac.',
+  unseenAway: 'Home has not seen this device yet',
+  unseenAwayText:
+    'It may already be in use away from home, because Home does not hear of that. If it is not, set it up again to get a new password.',
+  again: 'Set up again',
+  againTitle: (name: string) => `Set up ${name} again?`,
+  againText:
+    'It gets a new password. The old one stops working at home immediately, and at the public server as soon as it hears of it. If the device is already in use away from home, it stops syncing until you have set it up again.',
+  againDone: (name: string) => `${name} has a new password.`,
   remove: 'Remove device',
   seen: 'Last seen',
   viewPerson: 'View person',
@@ -162,48 +170,16 @@ export function AddDevice(props: { person: string }) {
   const go = useGo();
   const people = useResource((call) => call('GET /people'));
   const devices = useResource((call) => call('GET /devices'));
-  const task = useTask();
-  // Only here, in memory. It is gone with this page.
-  const [setup, setSetup] = createSignal<DeviceSetup | null>(null);
+  const { setup, task, begin } = useSetup();
   let picker!: HTMLDivElement;
-  let left = false;
 
   const value = (name: string) =>
     picker.querySelector<HTMLInputElement>(`[name=${name}]`)?.value ?? '';
 
-  async function add(kind: DeviceKind): Promise<void> {
-    // From now on: the answer has the only copy of the password.
-    app.navigation.protect(() => text.leave);
-    const worked = await task.run(async () => {
-      const made = await app.call('POST /devices', {
-        body: { kind, person: value('person'), name: value('name').trim() },
-      });
-      if (!left) setSetup(made);
-      app.announce(text.added(made.device.name));
-    });
-    if (!worked && !left) app.navigation.release();
+  function add(kind: DeviceKind): void {
+    const body = { kind, person: value('person'), name: value('name').trim() };
+    void begin(() => app.call('POST /devices', { body }), text.added);
   }
-
-  function done(): void {
-    const ticket = setup()?.profile?.split('/').pop();
-    if (ticket) {
-      app.call('DELETE /profiles/:ticket', { path: [ticket] }).catch(() => {
-        // Home forgets it by itself soon.
-      });
-    }
-    go(address('devices'));
-  }
-
-  /** The browser can bring back a page as it was: not with a password on it. */
-  function returned(event: PageTransitionEvent): void {
-    if (event.persisted) setSetup(null);
-  }
-  addEventListener('pageshow', returned);
-  onCleanup(() => {
-    left = true;
-    app.navigation.release();
-    removeEventListener('pageshow', returned);
-  });
 
   return (
     <Show
@@ -245,13 +221,13 @@ export function AddDevice(props: { person: string }) {
               </Panel>
               <Outcome
                 done={null}
-                problem={task.state().problem?.message ?? null}
+                problem={task().problem?.message ?? null}
               />
               <Section title={text.choose}>
                 <ConnectionChoices
                   disabled={devices.data()?.ready === false}
-                  busy={task.state().busy}
-                  onChoose={(kind) => void add(kind)}
+                  busy={task().busy}
+                  onChoose={add}
                 />
               </Section>
             </div>
@@ -260,11 +236,86 @@ export function AddDevice(props: { person: string }) {
       }
     >
       {(made) => (
-        <Connection
+        <SetupPage
           setup={made()}
+          asker='admin'
           back={{ to: address('devices'), label: text.title }}
-          profile={made().profile}
-          onDone={done}
+          onDone={() => go(address('devices'))}
+        />
+      )}
+    </Show>
+  );
+}
+
+/** For a device that Home has never seen. The page that got its password is closed, so it needs a new one. */
+export function Unconnected(props: {
+  device: MyDevicePage;
+  busy: boolean;
+  problem: string | null;
+  onAgain(): void;
+}) {
+  const [asks, setAsks] = createSignal(false);
+  const again = () => {
+    setAsks(false);
+    props.onAgain();
+  };
+  return (
+    <Show when={props.device.lastSeen === null}>
+      <Notice
+        title={props.device.hasAway ? text.unseenAway : text.unseen}
+        text={props.device.hasAway ? text.unseenAwayText : text.unseenText}
+        action={
+          <Button
+            style='primary'
+            busy={props.busy}
+            // Without a public server nothing can be in use, so there is nothing to ask.
+            onPress={() => props.device.hasAway ? setAsks(true) : again()}
+          >
+            {text.again}
+          </Button>
+        }
+      />
+      <Outcome done={null} problem={props.problem} />
+      <Show when={asks()}>
+        <ConfirmDialog
+          title={text.againTitle(props.device.name)}
+          text={text.againText}
+          action={text.again}
+          task={{ busy: false, problem: null, done: null }}
+          onConfirm={again}
+          onClose={() => setAsks(false)}
+        />
+      </Show>
+    </Show>
+  );
+}
+
+/** The page of one device, or its setup once that has begun again. */
+export function SetUpAgain(props: {
+  asker: Asker;
+  back: { to: string; label: string };
+  make(): Promise<DeviceSetup>;
+  children(
+    begin: () => void,
+    task: () => { busy: boolean; problem: Problem | null },
+  ): JSX.Element;
+}) {
+  const go = useGo();
+  const { setup, task, begin } = useSetup();
+  return (
+    <Show
+      when={setup()}
+      fallback={props.children(
+        () => void begin(props.make, text.againDone),
+        task,
+      )}
+    >
+      {(made) => (
+        <SetupPage
+          setup={made()}
+          asker={props.asker}
+          back={props.back}
+          onDone={() => go(props.back.to)}
         />
       )}
     </Show>
@@ -273,7 +324,7 @@ export function AddDevice(props: { person: string }) {
 
 /** What everybody may see of a device: when it was seen, and what it can use. */
 export function DeviceFacts(props: {
-  device: MyDeviceView;
+  device: MyDevicePage;
   /** Only for the admin, with the way to the sharing. */
   person?: Device['person'];
 }) {
@@ -331,40 +382,52 @@ export function DevicePage(props: { id: string }) {
     call('GET /devices/:device', { path: [props.id] })
   );
   const rename = useTask();
+  const back = { to: address('devices'), label: text.title };
   return (
-    <Ready of={device}>
-      {(data) => (
-        <>
-          <Heading
-            title={data().name}
-            back={{ to: address('devices'), label: text.title }}
-          >
-            <Link to={address('removeDevice', props.id)} style='remove'>
-              {text.remove}
-            </Link>
-          </Heading>
-          <DeviceFacts device={data()} person={data().person} />
-          <Panel title={text.deviceName}>
-            <Form
-              task={rename.state()}
-              submit={text.save}
-              onSubmit={(value) =>
-                rename.run(async () => {
-                  device.accept(
-                    await app.call('PATCH /devices/:device', {
-                      path: [props.id],
-                      body: { name: value('name') },
-                    }),
-                  );
-                  return text.saved;
-                })}
-            >
-              <Field label='Name' name='name' value={data().name} />
-            </Form>
-          </Panel>
-        </>
+    <SetUpAgain
+      asker='admin'
+      back={back}
+      make={() => app.call('POST /devices/:device/setup', { path: [props.id] })}
+    >
+      {(again, task) => (
+        <Ready of={device}>
+          {(data) => (
+            <>
+              <Heading title={data().name} back={back}>
+                <Link to={address('removeDevice', props.id)} style='remove'>
+                  {text.remove}
+                </Link>
+              </Heading>
+              <Unconnected
+                device={data()}
+                busy={task().busy}
+                problem={task().problem?.message ?? null}
+                onAgain={again}
+              />
+              <DeviceFacts device={data()} person={data().person} />
+              <Panel title={text.deviceName}>
+                <Form
+                  task={rename.state()}
+                  submit={text.save}
+                  onSubmit={(value) =>
+                    rename.run(async () => {
+                      device.accept(
+                        await app.call('PATCH /devices/:device', {
+                          path: [props.id],
+                          body: { name: value('name') },
+                        }),
+                      );
+                      return text.saved;
+                    })}
+                >
+                  <Field label='Name' name='name' value={data().name} />
+                </Form>
+              </Panel>
+            </>
+          )}
+        </Ready>
       )}
-    </Ready>
+    </SetUpAgain>
   );
 }
 

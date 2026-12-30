@@ -88,19 +88,6 @@ export function createDevServer(): (request: Request) => Promise<Response> {
   async function api(home: Home, request: Request, url: URL) {
     const path = new URL(url);
     path.pathname = url.pathname.slice('/api/v1'.length);
-    const ticket = /^\/profiles\/([^/]+)$/.exec(path.pathname);
-    if (ticket && request.method === 'GET') {
-      const profile = home.profile(ticket[1]);
-      return profile
-        ? new Response(profile, {
-          headers: {
-            ...headers,
-            'Content-Type': 'application/x-apple-aspen-config',
-            'Content-Disposition': 'attachment; filename="altay.mobileconfig"',
-          },
-        })
-        : new Response('Not found', { status: 404, headers });
-    }
     try {
       if (
         request.method !== 'GET' && request.headers.get('Origin') !== url.origin
@@ -120,8 +107,26 @@ export function createDevServer(): (request: Request) => Promise<Response> {
     }
   }
 
+  /** Without the cookie of a visitor, as a phone asks. The real page for a wrong address is in `handover.ts`. */
+  function handOver(url: URL): Response {
+    const code = url.pathname.slice('/p/'.length);
+    for (const home of visitors.values()) {
+      const profile = home.profile(code);
+      if (profile === null) continue;
+      return new Response(profile, {
+        headers: {
+          ...headers,
+          'Content-Type': 'application/x-apple-aspen-config',
+          'Content-Disposition': 'attachment; filename="altay.mobileconfig"',
+        },
+      });
+    }
+    return new Response('Not found', { status: 404, headers });
+  }
+
   return async function answer(request) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/p/')) return handOver(url);
     if (url.pathname === '/dev/') return guide();
     if (url.pathname === '/dev/start') return start(url);
     if (!url.pathname.startsWith('/api/v1/')) return await file(url.pathname);

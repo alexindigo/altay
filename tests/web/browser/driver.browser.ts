@@ -80,8 +80,16 @@ Deno.test('only this machine is not outside', () => {
     'http://127.0.0.1:8000/x',
     'data:text/plain,x',
     'about:blank',
+    'http://altay.home/',
     'http://127.0.0.1.example.org/x',
     'https://example.org/',
   ];
-  assertEquals(urls.map(isOutside), [false, false, false, true, true]);
+  assertEquals(urls.map(isOutside), [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+  ]);
 });
