@@ -9,6 +9,9 @@ import { StorageFullError } from '#altay/store/store.ts';
 import { idle } from './idle.ts';
 import { rest, withHome } from './with-home.ts';
 
+/** After a visit that has just ended, a change goes as soon as it may. */
+const SOON_MS = Math.max(GATHER_MS, DISTANCE_MS);
+
 Deno.test('a read that asks the Facade does not wait for a write at Home', async () => {
   await withHome(async ({ home, link, time }) => {
     link.start();
@@ -229,7 +232,7 @@ Deno.test('while something waits to be pushed, Home does not say that all is in 
     failWith('push', answer.promise);
     seen.length = 0;
     await new LinkStore(home.store).giveUp([newId()]);
-    time.advance(GATHER_MS);
+    time.advance(SOON_MS);
     await rest();
     const now = [link.status.inSync, seen.includes(true)];
     answer.reject(new LinkFailure('unreachable'));
@@ -304,7 +307,7 @@ Deno.test('false marks of a Facade are a problem until a full exchange without t
     const disconnect = async () => {
       failWith('push', new LinkFailure('unreachable'));
       await new LinkStore(home.store).giveUp([newId()]);
-      time.advance(GATHER_MS);
+      time.advance(SOON_MS);
       await rest();
       assertEquals(link.status.up, false);
       failWith('push', null);
@@ -438,8 +441,8 @@ Deno.test('what changes at Home within a second goes in one visit, and soon', as
     const store = new LinkStore(home.store);
     await store.giveUp([newId()]);
     const { waitingSince, inSync, next } = link.status;
-    assertEquals([waitingSince, inSync, next], [0, false, GATHER_MS]);
-    time.advance(GATHER_MS - 1);
+    assertEquals([waitingSince, inSync, next], [0, false, SOON_MS]);
+    time.advance(SOON_MS - 1);
     await store.giveUp([newId()]);
     await rest();
     assertEquals(visits(), 0);
@@ -622,7 +625,7 @@ Deno.test('a clock that is put back or forward does not change when Home checks 
       assertEquals(visits(), 1);
       time.jump(jump);
       await new LinkStore(home.store).giveUp([newId()]);
-      time.advance(GATHER_MS);
+      time.advance(SOON_MS);
       await rest();
       assertEquals(visits(), 1);
       // What people see is the time of the clock.
@@ -663,7 +666,7 @@ Deno.test('a push that the Facade refuses again and again is the call that faile
     const answer = Promise.withResolvers<never>();
     failWith('push', answer.promise);
     await new LinkStore(home.store).giveUp([newId()]);
-    time.advance(GATHER_MS);
+    time.advance(SOON_MS);
     await rest();
     time.advance(7000);
     answer.reject(new LinkError('wrong_cut'));
