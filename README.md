@@ -4,11 +4,10 @@ A calendar and contacts server for a family, on a machine you own. Everybody
 goes on using the apps they have: Apple Calendar and Contacts, DAVx5 on Android,
 Thunderbird, and other apps that speak CalDAV and CardDAV.
 
-**Status:** the first version is being prepared. It is not released, and there
-is nothing to download yet. You can build it from the source. So far it has been
-tried with an iPhone simulator, an Android emulator, Thunderbird, GNOME and KDE,
-not on real phones. The [guide](docs/GUIDE.md#what-has-been-tried) says exactly
-what.
+**Status:** new. [Installing Altay](docs/INSTALL.md) has the ways to get it. So
+far it has been tried with an iPhone simulator, an Android emulator,
+Thunderbird, GNOME and KDE, not on real phones. The
+[guide](docs/GUIDE.md#what-has-been-tried) says exactly what.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
@@ -114,8 +113,9 @@ Connecting an iPhone:
 
 ## Building from source
 
-Altay runs on Linux, x86_64 and arm64. [INSTALL.md](docs/INSTALL.md#2-build) has
-the commands for an image and for one executable.
+Altay runs on Linux, x86_64 and arm64.
+[INSTALL.md](docs/INSTALL.md#from-the-source) has the commands for an image and
+for one executable.
 
 To work on it you need [Deno](https://deno.com) 2.9.10:
 

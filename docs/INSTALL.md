@@ -1,7 +1,7 @@
 # Installing Altay
 
-For version 0.0.0, which is not released. There are no finished downloads or
-images yet: you build Altay from the source. The truth is in this repository:
+For the newest [release](https://github.com/alexindigo/altay/releases). For an
+older one, read this page at its tag. The truth is in this repository:
 [defaults/altay.toml](../defaults/altay.toml), the [Dockerfile](../Dockerfile)
 and [deploy](../deploy).
 
@@ -24,27 +24,75 @@ certificate can come from Let's Encrypt with the DNS method, which needs no open
 port. Its key can be RSA with at least 2048 bits, or EC with P-256 or P-384, in
 any of the usual forms: `PRIVATE KEY`, `RSA PRIVATE KEY` or `EC PRIVATE KEY`.
 
-## 2. Build
+## 2. Get Altay
 
-### Docker or Podman
+Every release has an image and an executable, for x86_64 and arm64. The
+[releases page](https://github.com/alexindigo/altay/releases) says what is new.
+This finds the newest one:
 
 ```sh
-git clone https://github.com/alexindigo/altay
+tag=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/alexindigo/altay/releases/latest)
+tag=${tag##*/}
+echo "$tag"
+```
+
+It shows a version such as `v1.2.3`. Later commands use it, so run them in the
+same window. For another version, write `tag=v1.2.3` instead.
+
+### Files for Compose
+
+For Docker or Podman with Compose, in a new folder. The image comes by itself.
+
+```sh
+mkdir altay
 cd altay
-docker build -t altay .
+for one in home certificate facade; do
+  curl -fLO "https://raw.githubusercontent.com/alexindigo/altay/$tag/deploy/docker/compose.$one.yml"
+done
+```
+
+### The image alone
+
+For Docker or Podman without Compose. The second command gives the image the
+short name that all later commands use.
+
+```sh
+docker pull "ghcr.io/alexindigo/altay:${tag#v}"
+docker tag "ghcr.io/alexindigo/altay:${tag#v}" altay
 ```
 
 ### One executable
 
-Needs [Deno](https://deno.com) 2.9.10. The result has everything in it and needs
-only a Linux with glibc, such as Debian 13.
+It has everything in it and needs only a Linux with glibc, such as Debian 13.
 
 ```sh
-sh deploy/build-binary.sh          # for this machine
-sh deploy/build-binary.sh arm64    # or for another one: x86_64 or arm64
+arch=$(uname -m | sed 's/^aarch64$/arm64/')
+release=https://github.com/alexindigo/altay/releases/download/$tag
+curl -fLO "$release/altay-linux-$arch"
+curl -fLO "$release/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-It is in `dist/`, with its checksum beside it.
+The last line has to say `OK`.
+
+### From the source
+
+```sh
+git clone https://github.com/alexindigo/altay
+cd altay
+```
+
+- **With Compose**, use the folder `deploy/docker` of the source, and add
+  `:compose.build.yml` to the line `COMPOSE_FILE` of the file `.env` in the next
+  sections. `docker compose up -d --build` then builds the image.
+- **The image alone:** `docker build -t altay .`
+- **One executable** needs [Deno](https://deno.com) 2.9.10. It is then in
+  `dist/`, with its checksum beside it:
+
+  ```sh
+  sh deploy/build-binary.sh          # for this machine
+  sh deploy/build-binary.sh arm64    # or for another one: x86_64 or arm64
+  ```
 
 ## 3. Start Home with Docker
 
@@ -53,10 +101,12 @@ readable for the user with the number 1000, because Altay does not run as root.
 
 ### With Compose
 
+In the folder with the files from section 2:
+
 ```sh
-cd deploy/docker
-cat > .env <<'END'
+cat > .env <<END
 COMPOSE_FILE=compose.home.yml:compose.certificate.yml
+ALTAY_VERSION=${tag#v}
 ALTAY_NAME=sync.example.com
 ALTAY_CERTIFICATES=/path/to/certificates
 TZ=Europe/Berlin
@@ -96,14 +146,19 @@ docker logs altay
 
 ## 4. Start Home as a service
 
-For systemd, as root, with the executable from section 2:
+For systemd, as root, in the folder with the executable from section 2. If you
+have built it, that is `dist/`: write `arch=x86_64` or `arch=arm64` first, and
+copy the two other files from `deploy/systemd` instead of loading them.
 
 ```sh
-install -m 0755 dist/altay-linux-x86_64 /usr/local/bin/altay
+for one in altay.toml altay.service; do
+  curl -fLO "https://raw.githubusercontent.com/alexindigo/altay/$tag/deploy/systemd/$one"
+done
+install -m 0755 "altay-linux-$arch" /usr/local/bin/altay
 useradd --system --user-group --home-dir /var/lib/altay --shell /usr/sbin/nologin altay
 install -d /etc/altay
-install -m 0644 deploy/systemd/altay.toml /etc/altay/altay.toml
-install -m 0644 deploy/systemd/altay.service /etc/systemd/system/altay.service
+install -m 0644 altay.toml /etc/altay/altay.toml
+install -m 0644 altay.service /etc/systemd/system/altay.service
 ```
 
 Set `name` in `/etc/altay/altay.toml`. If a Facade will get the certificate,
@@ -162,7 +217,7 @@ The admin can give everybody else a new one in the pages. For the admin there is
 a command, which works while Altay runs. It asks for the new password twice, and
 then signs out all browsers of that person. Devices are not affected.
 
-With Compose, in the folder `deploy/docker`:
+With Compose, in the folder with the file `.env`:
 
 ```sh
 docker compose exec altay altay password anna
@@ -204,12 +259,13 @@ with a clock that is right.
    Home needs no open port. It connects to the server by itself, every 5 minutes
    and when something changes. One quiet connection of Home to port 8443 stays
    open in between, unless `ALTAY_LINK_NOTIFY` in section 10 says otherwise.
-3. **Start it** with Docker and Compose, after the build of section 2:
+3. **Start it** with Docker and Compose, in the folder with the files from
+   section 2:
 
    ```sh
-   cd deploy/docker
-   cat > .env <<'END'
+   cat > .env <<END
    COMPOSE_FILE=compose.facade.yml
+   ALTAY_VERSION=${tag#v}
    ALTAY_NAME=sync.example.com
    TZ=Europe/Berlin
    END
@@ -267,7 +323,7 @@ one.
 In the pages of Home, remove the public server. The Facade does not hear of
 that. To use it again, or before you give the server back, remove what it has:
 
-With Compose, in the folder `deploy/docker`:
+With Compose, in the folder with the file `.env`:
 
 ```sh
 docker compose stop
@@ -327,7 +383,8 @@ A backup is one file, made while Altay runs. It has the keys and the calendars
 of the whole family in it, not encrypted. Keep it as safe as the machine itself.
 Do not copy `altay.sqlite` of a running Altay instead.
 
-With Compose, in the folder `deploy/docker`: into the volume, then out of it.
+With Compose, in the folder with the file `.env`: into the volume, then out of
+it.
 
 ```sh
 docker compose exec altay altay backup /data/backup-1.sqlite
@@ -354,7 +411,7 @@ that was interrupted: remove it.
 
 ### Restore
 
-Altay has to be stopped. With Compose, in the folder `deploy/docker`:
+Altay has to be stopped. With Compose, in the folder with the file `.env`:
 
 ```sh
 docker compose stop
@@ -415,7 +472,7 @@ knows the deletions and sends them again.
 
 Install Altay there first, as in section 3 or 4. Then bring the file to the
 place where Altay can read it, and go on as above. With Compose, with the file
-in the folder `deploy/docker`:
+in the folder with the file `.env`:
 
 ```sh
 docker compose run --rm --user 0 --entrypoint install -v "$PWD":/backup:ro altay \
@@ -551,15 +608,22 @@ that phones do not know, such as Ed25519.
 
 ## 12. Updating
 
-Make a backup of Home first (section 8). Get the new source with `git pull`.
+1. Read on the [releases page](https://github.com/alexindigo/altay/releases)
+   what is new. It also says if you have to change something yourself.
+2. Make a backup of Home, and copy it to another machine (section 8).
+3. With a Facade, update the Facade first, and then Home. If the two versions do
+   not understand each other, the pages say so, and Home stops checking in until
+   it is started again. Both go on alone meanwhile.
 
-With Compose, for Home and for a Facade, in the folder `deploy/docker`:
+First find the newest version, with the first commands of section 2. With
+Compose, for Home and for a Facade, then in the folder with the file `.env`:
 
 ```sh
-docker compose up -d --build
+sed -i "s/^ALTAY_VERSION=.*/ALTAY_VERSION=${tag#v}/" .env
+docker compose up -d
 ```
 
-With Docker alone, build the image as in section 2. Then:
+With Docker alone, get the new image as in section 2. Then:
 
 ```sh
 docker stop altay
@@ -569,15 +633,59 @@ docker rm altay
 and start it again with the same `docker run` as in section 3. The data stays in
 the volume `altay-data`.
 
-As a service, build the executable as in section 2. Then:
+As a service, get the new executable as in section 2. Then, in the same folder:
 
 ```sh
-install -m 0755 dist/altay-linux-x86_64 /usr/local/bin/altay
+install -m 0755 "altay-linux-$arch" /usr/local/bin/altay
 systemctl restart altay
 ```
 
-The database is adapted at the first start. An older Altay cannot open it
-afterwards, so going back needs the backup.
+From the source, get the new one with `git pull` and build it as before. With
+Compose, that is `docker compose up -d --build`.
+
+The page **About Altay**, under **Settings**, shows the version of Home.
+`altay --version` shows it everywhere.
 
 Never use `docker compose down --volumes` or `docker volume rm altay-data`: they
 remove the calendars and contacts of everybody.
+
+### Going back
+
+A newer Altay adapts the database at its first start, if it has to. An older one
+then cannot open it: it ends with `newer-data` in the log and changes nothing.
+So going back needs the backup from before the update. **What was changed since
+then is lost**, except for what a Facade has: Home gets that back. Section 8
+says what to look at after a restore.
+
+With Compose, with the older version instead of `1.2.3`:
+
+```sh
+docker compose stop
+sed -i "s/^ALTAY_VERSION=.*/ALTAY_VERSION=1.2.3/" .env
+docker compose run --rm altay restore /data/backup-1.sqlite
+docker compose up -d
+```
+
+With Docker alone, write `tag=v1.2.3` and get that image as in section 2. Then:
+
+```sh
+docker stop altay
+docker rm altay
+docker run --rm -v altay-data:/data altay restore /data/backup-1.sqlite
+```
+
+and start it again with the same `docker run` as in section 3.
+
+As a service, write `tag=v1.2.3` and get that executable as in section 2. Then,
+in the same folder:
+
+```sh
+systemctl stop altay
+install -m 0755 "altay-linux-$arch" /usr/local/bin/altay
+(cd /etc/altay && runuser -u altay -- altay restore /var/lib/altay/backup-1.sqlite)
+systemctl start altay
+```
+
+**A Facade has no backup.** Go back to the older version there too, end its
+pairing (section 6), remove the public server in the pages of Home, and pair it
+again. What only the Facade had is lost then.

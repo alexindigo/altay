@@ -1,8 +1,7 @@
 # Facade, on a small public server. See docs/INSTALL.md.
 services:
   altay:
-    build: ../..
-    image: altay
+    image: ghcr.io/alexindigo/altay:${ALTAY_VERSION:-latest}
     restart: unless-stopped
     environment:
       ALTAY_INSTALLATION: compose

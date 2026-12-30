@@ -3,8 +3,8 @@
 For the person who runs Altay for a family. How to install, update and back up
 is in [INSTALL.md](INSTALL.md).
 
-Altay is not released yet. [What has been tried](#what-has-been-tried) says
-which parts of this guide were not tested on real devices.
+Altay is new. [What has been tried](#what-has-been-tried) says which parts of
+this guide were not tested on real devices.
 
 **Words:** Home is Altay on your own machine. The Facade is the optional Altay
 on a public server. The web pages call it the "public server", and what happens
