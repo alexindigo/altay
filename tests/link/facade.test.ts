@@ -1,19 +1,18 @@
 // The Facade's handlers and its reading of pages, without a Home.
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import type { Entry } from '#altay/contract/revision.ts';
-import { newId } from '#altay/crypto/ids.ts';
+import { formatPosition, newId } from '#altay/crypto/ids.ts';
 import { FacadeLink } from '#altay/link/facade.ts';
 import type { LinkError } from '#altay/net/link-error.ts';
 import { allCleared } from '#altay/store/cleared.ts';
 import { rows } from '#altay/store/database.ts';
-import { hasProcessed } from '#altay/store/log.ts';
+import { appendEntries, hasProcessed, readNode } from '#altay/store/log.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import type { Reserve } from '#altay/store/reserve.ts';
 import type { LinkCall } from '#altay/net/link-server.ts';
 import { newEntry, newPhone, TestNode } from '../store/setup.ts';
 import { idle } from './idle.ts';
-import { SimTime } from './network.ts';
 
 const RUN = newId();
 const SALT = `${'A'.repeat(43)}=`;
@@ -31,11 +30,11 @@ async function withFacade(
     node: TestNode;
     link: FacadeLink;
     store: LinkStore;
-    time: SimTime;
     call: LinkCall;
     end: () => void;
   }) => Promise<void>,
   reserve: Reserve | null = null,
+  steady?: () => number,
 ): Promise<void> {
   await using node = new TestNode({
     role: 'facade',
@@ -46,17 +45,80 @@ async function withFacade(
     secret: null,
     peer: { pin: 'pin', node: newId() },
   });
-  const time = new SimTime(0);
   const store = new LinkStore(node.store);
-  const link = new FacadeLink(store, time.timing);
+  const link = new FacadeLink(store, steady);
   const stop = new AbortController();
   const call = { signal: stop.signal, current: () => !stop.signal.aborted };
   try {
-    await work({ node, link, store, time, call, end: () => stop.abort() });
+    await work({ node, link, store, call, end: () => stop.abort() });
   } finally {
     link.close();
+    await idle(); // Reads that still wait give up, and look at the store once more.
   }
 }
+
+Deno.test('the Facade tells Home once to come, until it has been there', async () => {
+  let now = 0;
+  await withFacade(
+    async ({ node, link, call, store }) => {
+      const { catchUps } = node.store;
+      await link.handlers.hello(STATE, call);
+      let rings = 0;
+      const grow = () =>
+        node.store.write((db) => {
+          const { run } = node.store;
+          const at = formatPosition(run, readNode(db).seq + 1);
+          node.store.commit(() =>
+            appendEntries(db, run, [{ at, type: 'started' }])
+          );
+          return Promise.resolve();
+        });
+      const come = () =>
+        link.handlers.changes({ after: store.head(), rejected: [] }, call);
+      /** Would a read wait? */
+      const waits = async () => {
+        let isWaiting = true;
+        void catchUps.now().then(() => isWaiting = false);
+        await idle();
+        return isWaiting;
+      };
+      await grow();
+      assertEquals([rings, await waits()], [0, false], 'nobody listens');
+
+      const stop = link.listen(() => rings++);
+      assertEquals(
+        rings,
+        0,
+        'Home comes by itself after it has begun to listen',
+      );
+      await grow();
+      await grow();
+      assertEquals(rings, 1);
+      // It was told a moment ago, so it will come.
+      assertEquals([await waits(), rings], [true, 1]);
+      now += 4999;
+      assertEquals(await waits(), true);
+      now += 1;
+      assertEquals([await waits(), rings], [false, 1], 'it has not come');
+      await come();
+      assertEquals([await waits(), rings], [true, 2]);
+      await come();
+      await grow();
+      assertEquals(rings, 3);
+
+      const other = link.listen(() => rings += 100);
+      stop(); // The end of the one before is no end of this one.
+      await grow();
+      assertEquals(rings, 103);
+      other();
+      await come();
+      await grow();
+      assertEquals([rings, await waits()], [103, false]);
+    },
+    null,
+    () => now,
+  );
+});
 
 const isError = (code: string) => (error: unknown) =>
   assertEquals((error as LinkError).code, code);
@@ -141,62 +203,43 @@ Deno.test('a page can have gaps, and still covers every run before its end', asy
   });
 });
 
-Deno.test('a long poll ends with news, a question or the time', async () => {
-  await withFacade(async ({ node, link, time, call, store }) => {
+Deno.test('no read waits for Home, and its next visit answers all of them at once', async () => {
+  await withFacade(async ({ node, link, call, store }) => {
+    const { catchUps } = node.store;
     await link.handlers.hello(STATE, call);
-    const head = store.head();
-    let answer: { ask: number; entries: unknown[] } | null = null;
-    const poll = async () => {
-      answer = null;
-      const request = { after: head, wait: 30, rejected: [] };
-      answer = await link.handlers.changes(request, call);
+    const ask = async () => {
+      const request = { after: store.head(), rejected: [] };
+      return (await link.handlers.changes(request, call)).ask;
     };
-    void poll();
-    await idle();
-    time.advance(29_999);
-    await idle();
-    assertEquals(answer, null);
-    time.advance(1);
-    await idle();
-    assertEquals(answer!.ask, 0);
-
-    void poll();
-    await idle();
-    let caughtUp: boolean | null = null;
-    void node.store.catchUps.now().then((done) => caughtUp = done);
-    await idle();
-    assertEquals(answer!.ask, 1, 'a new question ends the wait at once');
-    void poll();
-    await idle();
-    assertEquals(answer, null, 'the same question does not');
-    // A page from before the question, and one that is not the last.
+    assertEquals(await ask(), 0, 'nobody has asked');
+    const before = catchUps.asked;
+    assertEquals([await catchUps.now(), await catchUps.now()], [false, false]);
+    const asked = catchUps.asked;
+    assertEquals([await ask(), await ask()], [1, 1], 'one question for both');
+    assertEquals(await catchUps.now(), false, 'asked after Home has heard');
     const at = (seq: number) => `${RUN}.${seq}`;
     const entry = (seq: number) => ({ at: at(seq), type: 'started' }) as const;
-    const push = (seq: number, answers: number, head: number) =>
-      link.handlers.push({
+    const push = async (seq: number, answers: number, head: number) => {
+      await link.handlers.push({
         after: seq === 1 ? null : at(seq - 1),
         entries: [entry(seq)],
         through: at(seq),
         head: at(head),
         answers,
       }, call);
+      await idle();
+    };
+    // A page from before the question, and one that is not the last.
     await push(1, 0, 1);
     await push(2, 1, 3);
-    await idle();
-    assertEquals(caughtUp, null);
+    assertEquals(catchUps.isSettled(before), false);
     await push(3, 1, 3);
-    await idle();
-    assertEquals(caughtUp, true);
-  });
-});
-
-Deno.test('without a sign of Home nobody waits for it', async () => {
-  await withFacade(async ({ node, link, time, call }) => {
-    const now = () => node.store.catchUps.now();
-    assertEquals(await now(), false, 'no session');
-    await link.handlers.hello(STATE, call);
-    time.advance(60_000);
-    assertEquals(await now(), false, 'silent for a minute');
+    assertEquals(catchUps.isSettled(before), true);
+    assertEquals(catchUps.isSettled(asked), false, 'the later one is not');
+    assertEquals(await ask(), 2);
+    await push(4, 2, 4);
+    assertEquals(catchUps.isSettled(asked), true);
+    assertEquals(await ask(), 0);
   });
 });
 

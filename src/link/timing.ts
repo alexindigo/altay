@@ -1,13 +1,17 @@
 // Time and waiting, passed in so that tests can move them.
 
 export interface Timing {
+  /** What the clock says, for people and for the other node. Somebody can put it back or forward. */
   now(): number;
+  /** Only grows, whatever happens to the clock. For how long something takes, and when it is due. */
+  steady(): number;
   /** Resolves after `ms`, or as soon as `signal` is aborted. Never rejects. */
   wait(ms: number, signal: AbortSignal): Promise<void>;
 }
 
 export const realTiming: Timing = {
   now: Date.now,
+  steady: () => performance.now(),
   wait: (ms, signal) =>
     new Promise((resolve) => {
       if (signal.aborted) return resolve();
@@ -20,6 +24,13 @@ export const realTiming: Timing = {
       signal.addEventListener('abort', end, { once: true });
     }),
 };
+
+/**
+ * From the end of a visit to the beginning of the next one, and between a visit and anything that passes on the wake
+ * signal. There are lines that lose a connection which begins within a second after something has passed on another one.
+ * The last packet leaves some milliseconds after Home has closed, so it is a little more than that second.
+ */
+export const DISTANCE_MS = 1200;
 
 /** Wakes whoever waits. The waiter looks for itself what has changed. */
 export class Bell {

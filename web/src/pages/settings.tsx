@@ -63,7 +63,7 @@ const text = {
   away: 'Sync away from home',
   server: 'Public server',
   serverNote: 'Keeps phones in sync when you are away.',
-  link: { none: 'Not set up', up: 'Connected', down: 'Disconnected' },
+  link: { none: 'Not set up', up: 'In use', down: 'Out of reach' },
   manage: 'Manage',
   nameText:
     'Phones use this address everywhere. Your home network points it to Home. Outside, it points to the public server that syncs phones while you are away.',

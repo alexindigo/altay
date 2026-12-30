@@ -23,6 +23,8 @@ export interface PublicServer {
   pair(code: PairingCode, address: string): Promise<void>;
   /** The same public server is somewhere else now. Throws an `AddressRefused`. `false` when none is paired. */
   changeAddress(address: string): Promise<boolean>;
+  /** Home checks in now. Returns when it has been there or could not get there. `false` when none is paired. */
+  checkNow(): Promise<boolean>;
   /** Also works when the server does not answer. `isExposed`: replaces everything secret that it had. */
   unpair(isExposed: boolean): Promise<void>;
 }

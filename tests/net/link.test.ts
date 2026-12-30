@@ -4,6 +4,7 @@ import {
   assertInstanceOf,
   assertRejects,
 } from '@std/assert';
+import type { ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { connect } from 'node:tls';
@@ -15,12 +16,19 @@ import { MAX_BODY_BYTES, MAX_ENROLL_BYTES } from '#altay/net/link-calls.ts';
 import {
   answerDeadline,
   callDeadline,
+  Connection,
   connectPinned,
   enroll,
+  type Exchange,
   LinkClient,
+  timeToSend,
 } from '#altay/net/link-client.ts';
 import { placeOf, urlOf } from '#altay/net/link-address.ts';
-import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
+import {
+  type LinkEnding,
+  LinkError,
+  LinkFailure,
+} from '#altay/net/link-error.ts';
 import {
   linkTarget,
   queryInput,
@@ -37,10 +45,12 @@ import {
   type Fixture,
   HOME,
   MemoryPairingStore,
+  OneByOne,
   raw,
   RUN,
   withLink,
 } from './link-fixture.ts';
+import { Cable } from '../program/cable.ts';
 import { happens } from './wait.ts';
 
 async function refused(work: Promise<unknown>): Promise<string> {
@@ -107,7 +117,6 @@ Deno.test('pairing, then a session, over real connections', async () => {
     assertEquals([hello.protocol, hello.filled], [1, true]);
     const page = await client.call('changes', {
       after: null,
-      wait: 0,
       rejected: [`${RUN}.7`],
     });
     assertEquals(page.entries, [{ at: `${RUN}.1`, type: 'started' }]);
@@ -124,7 +133,7 @@ Deno.test('pairing, then a session, over real connections', async () => {
     });
     assertEquals(seen, [
       emptyState(),
-      { after: null, wait: 0, rejected: [`${RUN}.7`] },
+      { after: null, rejected: [`${RUN}.7`] },
       { cursor: 'a+b&c' },
     ]);
   });
@@ -209,7 +218,9 @@ Deno.test('Home sends nothing to a Facade with another key', async () => {
     assertEquals(await refused(enroll(code, link.home, HOME)), 'wrong_peer');
     assertEquals(
       await refused(
-        new LinkClient({ ...link.peer, pin: other }, link.home).hello(
+        new OneByOne(
+          new LinkClient({ ...link.peer, pin: other }, link.home),
+        ).hello(
           emptyState(),
         ),
       ),
@@ -309,7 +320,7 @@ Deno.test('hello ends a call that is still waiting', async () => {
     const [older, newer] = [client(), client()];
     await older.hello(emptyState());
     const call = refused(
-      older.call('changes', { after: null, wait: 30, rejected: [] }),
+      older.call('changes', { after: null, rejected: [] }),
     );
     await waiting.promise;
     await newer.hello(emptyState());
@@ -377,7 +388,7 @@ Deno.test('an answer is not given to a Home that was unpaired meanwhile', async 
 /** A Facade that answers in an order of the test's choice. */
 async function withScript(
   answer: (path: string) => Promise<[status: number, body: unknown]>,
-  run: (client: LinkClient) => Promise<void>,
+  run: (client: OneByOne) => Promise<void>,
 ) {
   const facade = await createLinkCredential();
   const server = createServer(
@@ -396,7 +407,8 @@ async function withScript(
     pin: pinOfCertificate(facade.cert),
   };
   try {
-    await run(new LinkClient(peer, await createLinkCredential()));
+    const own = await createLinkCredential();
+    await run(new OneByOne(new LinkClient(peer, own)));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -442,9 +454,14 @@ Deno.test('a late answer to an older hello does not replace the session', async 
 
 Deno.test('a refusal from an ended session does not count either', async () => {
   const arrived = Promise.withResolvers<void>();
+  const again = Promise.withResolvers<void>();
   const late = Promise.withResolvers<void>();
+  let hellos = 0;
   await withScript(async (path) => {
-    if (path === 'hello') return [200, helloAnswer('a')];
+    if (path === 'hello') {
+      if (++hellos === 2) again.resolve();
+      return [200, helloAnswer('a')];
+    }
     arrived.resolve();
     await late.promise;
     return [409, { error: 'wrong_cut', processed: `${RUN}.3` }];
@@ -453,6 +470,7 @@ Deno.test('a refusal from an ended session does not count either', async () => {
     const call = refused(client.call('getTls', {}));
     await arrived.promise;
     const next = client.hello(emptyState());
+    await again.promise;
     late.resolve();
     assertEquals(await call, 'hello_needed');
     await next;
@@ -461,7 +479,7 @@ Deno.test('a refusal from an ended session does not count either', async () => {
 
 Deno.test('without an address nothing is sent', async () => {
   await withLink({ paired: true }, async ({ peer, home }) => {
-    const client = new LinkClient({ ...peer, url: null }, home);
+    const client = new OneByOne(new LinkClient({ ...peer, url: null }, home));
     assertEquals(await refused(client.hello(emptyState())), 'no_address');
   });
 });
@@ -493,13 +511,14 @@ Deno.test('the link works over IPv6', async () => {
     credential: facade,
     pairing,
     handlers: defaults,
+    listen: () => () => {},
   });
   try {
     const url = urlOf({ address: '::1', port: server.port });
     const pin = pinOfCertificate(facade.cert);
     const secret = pairing.createSecret();
     const { peer } = await enroll({ url, pin, secret }, home, HOME);
-    await new LinkClient(peer, home).hello(emptyState());
+    await new OneByOne(new LinkClient(peer, home)).hello(emptyState());
   } finally {
     await server.close();
   }
@@ -517,10 +536,12 @@ Deno.test('an answer that is none does not leave the call waiting', async () => 
     server.listen(0, '127.0.0.1', () => resolve())
   );
   const { port } = server.address() as AddressInfo;
-  const client = new LinkClient({
+  const peer = {
     url: `https://127.0.0.1:${port}`,
     pin: pinOfCertificate(facade.cert),
-  }, await createLinkCredential());
+  };
+  const own = await createLinkCredential();
+  const client = new OneByOne(new LinkClient(peer, own));
   const stop = new AbortController();
   const call = refused(client.hello(emptyState(), stop.signal));
   setTimeout(() => stop.abort(), 500);
@@ -610,7 +631,7 @@ Deno.test('strangers who hold connections do not keep Home out', async () => {
   }, async ({ client, peer }) => {
     const home = client();
     await home.hello(emptyState());
-    const call = home.call('changes', { after: null, wait: 30, rejected: [] });
+    const call = home.call('changes', { after: null, rejected: [] });
     await waiting.promise;
     const strangers = [];
     for (let i = 0; i < STRANGERS_PER_ADDRESS * 3; i++) {
@@ -774,7 +795,7 @@ Deno.test('enroll takes only a small body', async () => {
 
 Deno.test('a Facade that gives no answer', async (t) => {
   await t.step('is not there', async () => {
-    let gone: LinkClient | undefined;
+    let gone: OneByOne | undefined;
     await withLink({ paired: true }, ({ client }) => {
       gone = client();
       return Promise.resolve();
@@ -832,7 +853,7 @@ Deno.test('close ends waiting calls and waits for their handlers', async () => {
     const home = client();
     await home.hello(emptyState());
     const call = refused(
-      home.call('changes', { after: null, wait: 30, rejected: [] }),
+      home.call('changes', { after: null, rejected: [] }),
     );
     await entered.promise;
     await server.close();
@@ -861,10 +882,301 @@ Deno.test('queryInput reads the cursor of all, and nothing for other calls', () 
   assertEquals(queryInput('getTls', 'cursor=a'), {});
 });
 
-Deno.test('deadlines leave room for a page and for the wait', () => {
+Deno.test('deadlines leave room for a page and for the work of the Facade', () => {
   assertEquals(callDeadline('hello'), 30_000);
   assertEquals(callDeadline('enroll'), 30_000);
   assertEquals(callDeadline('merge'), 300_000);
-  assertEquals(answerDeadline('changes', 30), 60_000);
-  assertEquals(answerDeadline('merge'), 300_000);
+  for (const name of ['changes', 'push', 'merge'] as const) {
+    assertEquals(answerDeadline(name), 30_000);
+  }
+  assertEquals(answerDeadline('resume'), 300_000);
+  // The usual change is a few thousand bytes, and shows a dead line soon.
+  assertEquals([timeToSend(0), timeToSend(4000)], [0, 2000]);
+  assert(timeToSend(MAX_BODY_BYTES) > callDeadline('push'));
+});
+
+Deno.test('a failure says how far the call came', async (t) => {
+  const facade = await createLinkCredential();
+  const home = await createLinkCredential();
+  const pin = pinOfCertificate(facade.cert);
+  const soon = () => AbortSignal.timeout(300);
+  const endOf = async (work: Promise<unknown>) => {
+    const error = await assertRejects(() => work, LinkFailure);
+    assertEquals(error.reason, 'unreachable');
+    return error.message;
+  };
+  const says = (ending: LinkEnding) =>
+    new LinkFailure('unreachable', ending).message;
+  const at = (port: number) => ({ url: `https://127.0.0.1:${port}`, pin });
+
+  await t.step('the name leads nowhere', async () => {
+    const peer = { ...at(1), url: 'https://no.example.org:1' };
+    const { lookup } = new HomeDns();
+    const work = connectPinned(peer, home, soon(), lookup);
+    assertEquals(await endOf(work), says('no_address_found'));
+  });
+  await t.step('nobody listens', async () => {
+    const listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
+    const { port } = listener.addr;
+    listener.close();
+    const work = connectPinned(at(port), home, soon());
+    assertEquals(await endOf(work), says('refused'));
+  });
+  await t.step('a connection, and then silence', async () => {
+    using listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
+    const accepted = listener.accept();
+    const work = connectPinned(at(listener.addr.port), home, soon());
+    assertEquals(await endOf(work), says('silent'));
+    (await accepted).close();
+  });
+  await t.step('a connection that breaks', async () => {
+    using listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
+    void listener.accept().then((one) => one.close());
+    const work = connectPinned(
+      at(listener.addr.port),
+      home,
+      AbortSignal.timeout(10_000),
+    );
+    assertEquals(await endOf(work), says('broken'));
+  });
+  const call = { method: 'GET', path: 'all' };
+  const ask = async (
+    port: number,
+    options: Exchange,
+    signal = new AbortController().signal,
+  ) => {
+    const connection = await Connection.open(at(port), home, signal);
+    try {
+      return await connection.request(options);
+    } finally {
+      connection.close();
+    }
+  };
+  /** A Facade that does this with every request. */
+  const withServer = async (
+    answer: (response: ServerResponse) => void,
+    work: (port: number) => Promise<void>,
+  ) => {
+    const server = createServer({ ...facade, minVersion: 'TLSv1.3' });
+    server.on('request', (_request, response) => answer(response));
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve())
+    );
+    try {
+      await work((server.address() as AddressInfo).port);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  };
+  await t.step('the connection breaks within the answer', async () => {
+    const half = (response: ServerResponse) => {
+      response.writeHead(200, { 'content-length': 100 });
+      response.write('{"half":', () => response.destroy());
+    };
+    await withServer(half, async (port) => {
+      const work = ask(port, { ...call, deadline: 10_000 });
+      assertEquals(await endOf(work), says('broken'));
+    });
+  });
+  await t.step('the call is sent, and no answer comes', async () => {
+    await withServer(() => {}, async (port) => {
+      for (
+        const limit of [
+          { deadline: 1_000 },
+          { deadline: 10_000, answerWithin: 1_000 },
+        ]
+      ) {
+        const work = ask(port, { ...call, ...limit });
+        assertEquals(await endOf(work), says('no_answer'));
+      }
+      // As `enroll` does it: one limit for the connection and the call.
+      const late = ask(
+        port,
+        { ...call, deadline: 10_000 },
+        AbortSignal.timeout(1_000),
+      );
+      assertEquals(await endOf(late), says('no_answer'));
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(), 300);
+      const work = ask(port, { ...call, deadline: 10_000 }, stop.signal);
+      assertEquals(await endOf(work), says('given_up'));
+    });
+  });
+});
+
+Deno.test('a call lasts as long as something comes, and no longer', async () => {
+  const facade = await createLinkCredential();
+  const home = await createLinkCredential();
+  /** What the Facade does once it has the whole request. */
+  let work: (response: ServerResponse) => Promise<void>;
+  const server = createServer({ ...facade, minVersion: 'TLSv1.3' });
+  server.on('request', (request, response) => {
+    request.on('end', () => void work(response));
+    request.resume();
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve())
+  );
+  const { port } = server.address() as AddressInfo;
+  const pin = pinOfCertificate(facade.cert);
+  const ask = async (body: unknown) => {
+    const connection = await Connection.open(
+      { url: `https://127.0.0.1:${port}`, pin },
+      home,
+      new AbortController().signal,
+    );
+    try {
+      return await connection.request({
+        method: 'POST',
+        path: 'push',
+        body,
+        deadline: 60_000,
+        answerWithin: 1000,
+      });
+    } finally {
+      connection.close();
+    }
+  };
+  const wait = (ms: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, ms));
+  try {
+    // Slow, but it goes on.
+    work = async (response) => {
+      response.writeHead(200);
+      for (const piece of ['{"a"', ':', '[1', ',2', ',3', ']}']) {
+        response.write(piece);
+        await wait(400);
+      }
+      response.end();
+    };
+    assertEquals(await ask({}), { a: [1, 2, 3] });
+    // The line dies within the answer.
+    work = (response) => {
+      response.writeHead(200);
+      response.write('{"a":');
+      return Promise.resolve();
+    };
+    const dead = await happens(
+      'the end',
+      assertRejects(() => ask({}), LinkFailure),
+    );
+    const noAnswer = new LinkFailure('unreachable', 'no_answer').message;
+    assertEquals(dead.message, noAnswer);
+    // A slow line needs time for what Home sends.
+    work = async (response) => {
+      await wait(2000);
+      response.end('{}');
+    };
+    assertEquals(await ask({ text: 'x'.repeat(10_000) }), {});
+    const late = await assertRejects(() => ask({}), LinkFailure);
+    assertEquals(late.message, noAnswer);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+/** The same Facade, behind a cable that counts the connections. */
+async function counted(
+  { peer, home }: Fixture,
+  work: (client: LinkClient, made: () => number) => Promise<void>,
+): Promise<void> {
+  using cable = new Cable();
+  cable.target = { hostname: '127.0.0.1', port: placeOf(peer.url).port };
+  const url = urlOf({ address: '127.0.0.1', port: cable.port });
+  await work(new LinkClient({ ...peer, url }, home), () => cable.made);
+}
+
+const CHANGES = { after: null, rejected: [] };
+
+Deno.test('all calls of a visit go over one connection, also after a refusal', async () => {
+  const handlers = {
+    push: () => {
+      throw new LinkError('wrong_cut', `${RUN}.3`);
+    },
+  };
+  const push = { after: null, entries: [], through: null, head: null };
+  await withLink({ paired: true, handlers }, async (link) => {
+    await counted(link, async (client, made) => {
+      await client.visit(async (calls) => {
+        await calls.hello(emptyState());
+        await calls.call('changes', CHANGES);
+        const refusal = calls.call('push', { ...push, answers: 0 });
+        assertEquals(await refused(refusal), 'wrong_cut');
+        // The session ends, and Home begins another one at once.
+        link.server.endSession();
+        const ended = calls.call('changes', CHANGES);
+        assertEquals(await refused(ended), 'hello_needed');
+        await calls.hello(emptyState());
+        await calls.call('changes', CHANGES);
+        await calls.call('getTls', {});
+      });
+      assertEquals(made(), 1);
+      // The session outlives the connection.
+      await client.visit((calls) => calls.call('changes', CHANGES));
+      assertEquals(made(), 2);
+    });
+  });
+});
+
+Deno.test('Home may take its time between two calls of a visit', async () => {
+  await withLink({ paired: true }, async (link) => {
+    await counted(link, async (client, made) => {
+      await client.visit(async (calls) => {
+        await calls.hello(emptyState());
+        // Longer than the 5 seconds that a server of Node waits by itself.
+        await new Promise((resolve) => setTimeout(resolve, 7_000));
+        await calls.call('changes', CHANGES);
+      });
+      assertEquals(made(), 1);
+    });
+  });
+});
+
+Deno.test('after a connection has ended, a visit makes no other one', async () => {
+  await withLink({ paired: true }, async (link) => {
+    await counted(link, async (client, made) => {
+      const work = client.visit(async (calls) => {
+        await calls.hello(emptyState());
+        await link.server.close();
+        assertEquals(
+          await refused(calls.call('changes', CHANGES)),
+          'unreachable',
+        );
+        await calls.call('changes', CHANGES);
+      });
+      assertEquals(await refused(work), 'unreachable');
+      assertEquals(made(), 1);
+    });
+  });
+});
+
+Deno.test('a connection that breaks within a call fails that call and nothing else', async () => {
+  await withLink({
+    paired: true,
+    handlers: {
+      changes: (_request, { signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason));
+        }),
+    },
+  }, async (link) => {
+    for (const how of ['cut', 'given up'] as const) {
+      using cable = new Cable();
+      const { port } = placeOf(link.peer.url);
+      cable.target = { hostname: '127.0.0.1', port };
+      const url = urlOf({ address: '127.0.0.1', port: cable.port });
+      const client = new LinkClient({ ...link.peer, url }, link.home);
+      const stop = new AbortController();
+      const work = client.visit(async (calls) => {
+        await calls.hello(emptyState());
+        const call = refused(calls.call('changes', CHANGES));
+        setTimeout(() => how === 'cut' ? cable.cut() : stop.abort(), 200);
+        assertEquals(await call, 'unreachable');
+      }, stop.signal);
+      await happens('the end of the visit', work);
+      assertEquals(cable.made, 1);
+    }
+  });
 });

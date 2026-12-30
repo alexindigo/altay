@@ -1,122 +1,23 @@
 // What Home does when the Facade refuses, disappears or answers nonsense, on a clock that the test moves.
 import { assert, assertEquals } from '@std/assert';
-import type { State } from '#altay/contract/revision.ts';
-import {
-  HomeLink,
-  type LinkStatus,
-  type LinkTransport,
-} from '#altay/link/home.ts';
+import { DISTANCE_MS } from '#altay/link/timing.ts';
+import { EVERY_MS, GATHER_MS, HomeLink, LINGER_MS } from '#altay/link/home.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
-import { StoredPairing } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
-import { FacadeLink } from '#altay/link/facade.ts';
 import { StorageFullError } from '#altay/store/store.ts';
-import { TestNode } from '../store/setup.ts';
 import { idle } from './idle.ts';
-import { SimNetwork, SimTime } from './network.ts';
+import { rest, withHome } from './with-home.ts';
 
-const PEER = { url: 'https://facade:1', pin: 'pin', node: 'a'.repeat(26) };
-
-type Parts = {
-  home: TestNode;
-  facade: TestNode;
-  link: HomeLink;
-  time: SimTime;
-  /** The names of the calls so far. Reading forgets them. */
-  calls: () => string[];
-  /** Makes the next calls of this name fail. */
-  failWith: (name: string, error: unknown) => void;
-  reports: unknown[];
-  /** Also what was sent long after it was asked for. */
-  arrive: () => Promise<void>;
-};
-
-async function withHome(
-  work: (parts: Parts) => Promise<void>,
-  onStatus?: (status: LinkStatus, link: HomeLink) => void,
-): Promise<void> {
-  await using home = new TestNode({ catchUpLimit: 1e9 });
-  await using facade = new TestNode({ role: 'facade', catchUpLimit: 1e9 });
-  const time = new SimTime(0);
-  new StoredPairing(facade.store).write({
-    secret: null,
-    peer: { pin: 'pin', node: PEER.node },
-  });
-  const store = new LinkStore(home.store);
-  await store.pair(PEER);
-  const other = new FacadeLink(new LinkStore(facade.store), time.timing);
-  const network = new SimNetwork({
-    isInvalid: () => false,
-    lieInHello: (answer) => answer,
-    lieInAll: () => {},
-    lieInChanges: () => {},
-    note: () => {},
-  });
-  network.connectFacade(other.handlers);
-  network.up = true;
-  const inner = network.transport();
-  const calls: string[] = [];
-  const failures = new Map<string, unknown>();
-  const arrive = async () => {
-    while (network.queue.length > 0) {
-      network.deliver(network.take(0)!);
-      await idle();
-    }
-  };
-  /** Everything arrives at once. */
-  const deliver = <T>(name: string, send: () => Promise<T>): Promise<T> => {
-    calls.push(name);
-    const error = failures.get(name);
-    if (error instanceof Promise) return error;
-    if (error) return Promise.reject(error);
-    const answer = send();
-    void arrive();
-    return answer;
-  };
-  const transport: LinkTransport = {
-    hello: (state: State, signal) =>
-      deliver('hello', () => inner.hello(state, signal)),
-    call: (name, request, signal) =>
-      deliver(name, () => inner.call(name, request, signal)),
-  };
-  const reports: unknown[] = [];
-  const link: HomeLink = new HomeLink({
-    onStatus: (status) => onStatus?.(status, link),
-    store,
-    transport,
-    timing: time.timing,
-    report: (error) => reports.push(error),
-  });
-  try {
-    await work({
-      home,
-      facade,
-      link,
-      time,
-      reports,
-      arrive,
-      calls: () => calls.splice(0),
-      failWith: (name, error) =>
-        error === null ? failures.delete(name) : failures.set(name, error),
-    });
-  } finally {
-    network.abandon();
-    await link.close();
-    other.close();
-  }
-}
-
-/** Enough for a whole exchange. */
-async function rest(): Promise<void> {
-  for (let i = 0; i < 30; i++) await idle();
-}
+/** After a visit that has just ended, a change goes as soon as it may. */
+const SOON_MS = Math.max(GATHER_MS, DISTANCE_MS);
 
 Deno.test('a read that asks the Facade does not wait for a write at Home', async () => {
-  await withHome(async ({ home, link }) => {
+  await withHome(async ({ home, link, time }) => {
     link.start();
     await rest();
     assert(link.status.inSync);
+    time.advance(DISTANCE_MS);
     const end = Promise.withResolvers<void>();
     const writing = home.store.write(() => end.promise);
     let hasCaughtUp = false;
@@ -164,14 +65,12 @@ Deno.test('it is known when Home has tried for the first time', async () => {
 });
 
 Deno.test('a link that takes the place of another one goes on with what it knew, but not with its problem', async () => {
-  await withHome(async ({ link, home, time, arrive, failWith }) => {
+  await withHome(async ({ link, home, time, failWith }) => {
     link.start();
     await rest();
     failWith('changes', new LinkFailure('wrong_peer'));
     failWith('hello', new LinkFailure('wrong_peer'));
-    time.advance(30_000); // The end of the long poll.
-    await rest();
-    await arrive();
+    time.advance(EVERY_MS);
     await rest();
     const { since, lastExchange, problem } = link.status;
     assert(lastExchange !== null);
@@ -179,10 +78,7 @@ Deno.test('a link that takes the place of another one goes on with what it knew,
     await link.close();
     const next = new HomeLink({
       store: new LinkStore(home.store),
-      transport: {
-        hello: () => new Promise(() => {}),
-        call: () => new Promise(() => {}),
-      },
+      transport: { visit: () => new Promise(() => {}) },
       past: { ...link.past, hadFalseMarks: true },
     });
     assertEquals(next.status.since, since);
@@ -214,15 +110,16 @@ Deno.test('the pauses grow while the Facade is away, and nobody waits for it', a
     link.start();
     await rest();
     const tries = [calls().length];
-    for (const ms of [999, 1, 1999, 1, 3999, 1]) {
+    for (const ms of [4999, 1, 14_999, 1, 59_999, 1, EVERY_MS - 1, 1]) {
       time.advance(ms);
       await rest();
       tries.push(calls().length);
     }
-    assertEquals(tries, [1, 0, 1, 0, 1, 0, 1]);
+    assertEquals(tries, [1, 0, 1, 0, 1, 0, 1, 0, 1]);
     assertEquals(await home.store.catchUps.now(), false);
     failWith('hello', null);
-    link.retry();
+    time.advance(DISTANCE_MS);
+    void link.checkNow();
     await rest();
     assertEquals(link.status.up, true);
   });
@@ -245,11 +142,13 @@ Deno.test('a refusal stops the link until the admin acts', async () => {
       assertEquals(calls(), [], code);
       assertEquals([link.status.stopped, link.status.problem], [true, problem]);
       failWith('hello', new LinkFailure('unreachable'));
-      link.retry();
+      time.advance(DISTANCE_MS);
+      void link.checkNow();
       await rest();
       assertEquals([link.status.stopped, link.status.problem], [false, null]);
       failWith('hello', null);
-      link.retry();
+      time.advance(DISTANCE_MS);
+      void link.checkNow();
       await rest();
       assertEquals(link.status.up, true);
     });
@@ -312,10 +211,11 @@ Deno.test('one direction that always fails is tried with growing pauses', async 
         await idle();
         hellos += calls().filter((name) => name === 'hello').length;
       }
-      assertEquals(hellos > 3 && hellos < 15, true, `${hellos} in 5 minutes`);
+      assertEquals(hellos >= 3 && hellos < 9, true, `${hellos} in 5 minutes`);
       assertEquals(link.status.problem, problem);
       failWith('push', null);
-      link.retry();
+      time.advance(DISTANCE_MS);
+      void link.checkNow();
       await rest();
       assertEquals([link.status.inSync, link.status.problem], [true, null]);
     });
@@ -324,7 +224,7 @@ Deno.test('one direction that always fails is tried with growing pauses', async 
 
 Deno.test('while something waits to be pushed, Home does not say that all is in sync', async () => {
   const seen: boolean[] = [];
-  await withHome(async ({ home, link, failWith }) => {
+  await withHome(async ({ home, link, time, failWith }) => {
     link.start();
     await rest();
     assertEquals(link.status.inSync, true);
@@ -332,47 +232,44 @@ Deno.test('while something waits to be pushed, Home does not say that all is in 
     failWith('push', answer.promise);
     seen.length = 0;
     await new LinkStore(home.store).giveUp([newId()]);
-    const now = [link.status.inSync, [...seen]];
-    answer.reject(new LinkFailure('unreachable'));
-    await rest();
-    assertEquals(now, [false, [false]]);
-  }, ({ inSync }) => seen.push(inSync));
-});
-
-Deno.test('while the Facade waits for an answer, Home does not say that all is in sync', async () => {
-  const seen: boolean[] = [];
-  await withHome(async ({ facade, link, failWith, arrive }) => {
-    link.start();
-    await rest();
-    assertEquals(link.status.inSync, true);
-    const answer = Promise.withResolvers<never>(); // none yet
-    failWith('push', answer.promise);
-    seen.length = 0;
-    const asking = facade.store.catchUps.now();
-    await idle();
-    await arrive();
+    time.advance(SOON_MS);
     await rest();
     const now = [link.status.inSync, seen.includes(true)];
     answer.reject(new LinkFailure('unreachable'));
     await rest();
-    failWith('push', null);
-    link.retry();
-    await rest();
-    await arrive();
-    await asking;
     assertEquals(now, [false, false]);
   }, ({ inSync }) => seen.push(inSync));
 });
 
+Deno.test('a question of the Facade has its answer in the next visit, also when Home has nothing new', async () => {
+  await withHome(async ({ facade, link, calls, time }) => {
+    link.start();
+    await rest();
+    const { catchUps } = facade.store;
+    const before = catchUps.asked;
+    assertEquals(await catchUps.now(), false);
+    calls();
+    time.advance(EVERY_MS);
+    await rest();
+    assertEquals(calls(), ['changes', 'push']);
+    assertEquals(catchUps.isSettled(before), true);
+    time.advance(EVERY_MS);
+    await rest();
+    assertEquals(calls(), ['changes']);
+  });
+});
+
 Deno.test('a retry from within the news about a stop is not lost', async () => {
-  await withHome(async ({ link, failWith }) => {
+  await withHome(async ({ link, time, failWith }) => {
     failWith('hello', new LinkError('unauthorized'));
     acting = () => {
       acting = null;
       failWith('hello', null);
-      link.retry();
+      void link.checkNow();
     };
     link.start();
+    await rest();
+    time.advance(DISTANCE_MS);
     await rest();
     assertEquals([link.status.stopped, link.status.up], [false, true]);
   }, ({ stopped }) => {
@@ -394,7 +291,7 @@ Deno.test('the link goes on when nobody can be told about it', async () => {
 });
 
 Deno.test('false marks of a Facade are a problem until a full exchange without them', async () => {
-  await withHome(async ({ home, facade, link, calls, failWith }) => {
+  await withHome(async ({ home, facade, link, time, calls, failWith }) => {
     await facade.sql(
       "INSERT INTO cleared VALUES (?, ?, 'AAAAAAAAAAAA')",
       `${newId()}.7`,
@@ -410,6 +307,7 @@ Deno.test('false marks of a Facade are a problem until a full exchange without t
     const disconnect = async () => {
       failWith('push', new LinkFailure('unreachable'));
       await new LinkStore(home.store).giveUp([newId()]);
+      time.advance(SOON_MS);
       await rest();
       assertEquals(link.status.up, false);
       failWith('push', null);
@@ -418,7 +316,8 @@ Deno.test('false marks of a Facade are a problem until a full exchange without t
     assertEquals(state(), { ...works, problem: 'false-marks' });
     await disconnect();
     assertEquals(link.status.problem, 'false-marks');
-    link.retry();
+    time.advance(DISTANCE_MS);
+    void link.checkNow();
     await rest();
     assertEquals(state(), { ...works, problem: 'false-marks' });
 
@@ -426,9 +325,354 @@ Deno.test('false marks of a Facade are a problem until a full exchange without t
     await facade.sql('DELETE FROM cleared');
     await facade.sql('UPDATE node SET filled = 0');
     calls();
-    link.retry();
+    time.advance(DISTANCE_MS);
+    void link.checkNow();
     await rest();
     assertEquals(calls().includes('merge'), true);
     assertEquals(state(), { ...works, problem: null });
+  });
+});
+
+Deno.test('hello alone does not make the link up again after a failure', async () => {
+  const seen: { up: boolean; at: number }[] = [];
+  let now = () => 0;
+  await withHome(async ({ link, time, calls, failWith }) => {
+    now = () => time.now;
+    link.start();
+    await rest();
+    const error = new LinkFailure('unreachable', 'silent');
+    failWith('changes', error);
+    time.advance(EVERY_MS);
+    await rest();
+    const from = time.now;
+    calls();
+    for (let i = 0; i < 7; i++) {
+      time.advance(EVERY_MS);
+      await rest();
+    }
+    assertEquals(calls().filter((name) => name === 'hello').length, 7);
+    assertEquals([link.status.up, link.status.since], [false, from]);
+    assertEquals(link.status.cause, {
+      call: 'changes',
+      waited: 0,
+      end: error.message,
+    });
+    failWith('changes', null);
+    time.advance(EVERY_MS);
+    await rest();
+    assertEquals([link.status.up, link.status.cause], [true, null]);
+    const changes = seen.filter((one, i) => one.up !== seen[i - 1]?.up);
+    assertEquals(changes, [
+      { up: false, at: 0 },
+      { up: true, at: 0 },
+      { up: false, at: from },
+      { up: true, at: time.now },
+    ]);
+  }, ({ up }) => seen.push({ up, at: now() }));
+});
+
+Deno.test('the status says which call failed, how long it waited and how it ended', async () => {
+  const cases = [
+    ['hello', new LinkFailure('unreachable', 'no_answer'), 'hello'],
+    ['hello', new LinkError('internal'), 'hello'],
+    // On the way, before any call.
+    ['visit', new LinkFailure('unreachable', 'silent'), 'connect'],
+    ['visit', new LinkFailure('wrong_peer'), 'connect'],
+  ] as const;
+  for (const [name, error, call] of cases) {
+    await withHome(async ({ link, time, failWith }) => {
+      const answer = Promise.withResolvers<never>();
+      failWith(name, answer.promise);
+      link.start();
+      await rest();
+      assertEquals(link.status.cause, null);
+      time.advance(12_000);
+      answer.reject(error);
+      await rest();
+      const expected = { call, waited: 12_000, end: error.message };
+      assertEquals(link.status.cause, expected);
+    });
+  }
+  // No call failed, but something at Home.
+  await withHome(async ({ home, link }) => {
+    await home.sql(
+      `CREATE TRIGGER no BEFORE UPDATE ON node BEGIN SELECT RAISE(ABORT, 'secret'); END`,
+    );
+    link.start();
+    await rest();
+    assertEquals(link.status.cause, {
+      call: null,
+      waited: 0,
+      end: 'something failed at Home itself',
+    });
+  });
+});
+
+Deno.test('Home checks in every 5 minutes, and between two visits there is nothing', async () => {
+  await withHome(async ({ link, time, visits, calls }) => {
+    link.start();
+    await rest();
+    assertEquals(visits(), 1);
+    for (let i = 0; i < 3; i++) {
+      const { next, checking, up, inSync } = link.status;
+      assertEquals({ next, checking, up, inSync }, {
+        next: time.now + EVERY_MS,
+        checking: false,
+        up: true,
+        inSync: true,
+      });
+      time.advance(EVERY_MS - 1);
+      await rest();
+      assertEquals(visits(), 0);
+      time.advance(1);
+      await rest();
+      // The session is still there, so it does not say hello again.
+      assertEquals(calls(), ['changes']);
+      assertEquals(link.status.lastExchange, time.now);
+    }
+  });
+});
+
+Deno.test('what changes at Home within a second goes in one visit, and soon', async () => {
+  await withHome(async ({ home, link, time, calls, visits }) => {
+    link.start();
+    await rest();
+    visits();
+    const store = new LinkStore(home.store);
+    await store.giveUp([newId()]);
+    const { waitingSince, inSync, next } = link.status;
+    assertEquals([waitingSince, inSync, next], [0, false, SOON_MS]);
+    time.advance(SOON_MS - 1);
+    await store.giveUp([newId()]);
+    await rest();
+    assertEquals(visits(), 0);
+    time.advance(1);
+    await rest();
+    assertEquals(calls(), ['changes', 'push']);
+    assertEquals([link.status.waitingSince, link.status.inSync], [null, true]);
+  });
+});
+
+Deno.test('whoever asks for a visit gets one that begins after they asked, and never a second one beside another', async () => {
+  await withHome(async ({ link, time, visits, failWith }) => {
+    link.start();
+    await rest();
+    visits();
+    time.advance(DISTANCE_MS);
+    const slow = Promise.withResolvers<never>();
+    failWith('visit', slow.promise);
+    let first = false, second = false;
+    void link.checkNow().then(() => first = true);
+    await rest();
+    void link.checkNow().then(() => second = true);
+    await rest();
+    assertEquals([visits(), first, second], [1, false, false]);
+    failWith('visit', null);
+    slow.reject(new LinkFailure('unreachable'));
+    await rest();
+    // Not directly after the one before.
+    assertEquals([visits(), first, second], [0, true, false]);
+    time.advance(DISTANCE_MS);
+    await rest();
+    assertEquals([visits(), first, second], [1, true, true]);
+    assertEquals(link.status.up, true);
+  });
+});
+
+Deno.test('a read makes Home check in at once, also one that comes during a visit', async () => {
+  await withHome(async ({ home, link, time, calls, failWith }) => {
+    link.start();
+    await rest();
+    calls();
+    time.advance(DISTANCE_MS);
+    assertEquals(await home.store.catchUps.now(), true);
+    await rest();
+    assertEquals(calls(), ['changes']);
+    time.advance(DISTANCE_MS);
+    const slow = Promise.withResolvers<never>();
+    failWith('changes', slow.promise);
+    const first = home.store.catchUps.now();
+    await rest();
+    const second = home.store.catchUps.now();
+    failWith('changes', null);
+    slow.reject(new LinkError('hello_needed'));
+    assertEquals([await first, await second], [true, true]);
+    // The same visit goes on: one connection.
+    assertEquals(calls().slice(0, 3), ['changes', 'hello', 'changes']);
+  });
+});
+
+Deno.test('reads one after the other are answered in one visit, which ends when no more come', async () => {
+  await withHome(async ({ home, link, time, visits, calls }) => {
+    link.start();
+    await rest();
+    visits();
+    time.advance(DISTANCE_MS);
+    for (let i = 0; i < 6; i++) {
+      assertEquals(await home.store.catchUps.now(), true);
+      time.advance(LINGER_MS - 1);
+      await rest();
+      assertEquals(link.status.checking, true);
+    }
+    assertEquals(visits(), 1);
+    time.advance(1);
+    await rest();
+    assertEquals([link.status.checking, calls()], [false, []]);
+    // Nobody waits for more after a visit that no read has asked for.
+    time.advance(DISTANCE_MS);
+    void link.checkNow();
+    await rest();
+    assertEquals([visits(), link.status.checking], [1, false]);
+  });
+});
+
+Deno.test('while the Facade is out of reach no read waits, but it makes Home try again soon', async () => {
+  await withHome(async ({ home, link, time, visits, failWith }) => {
+    link.start();
+    await rest();
+    failWith('visit', new LinkFailure('unreachable'));
+    for (let i = 0; i < 5; i++) {
+      time.advance(EVERY_MS);
+      await rest();
+    }
+    visits();
+    failWith('visit', null);
+    assertEquals(await home.store.catchUps.now(), false);
+    assertEquals(visits(), 0);
+    time.advance(5000);
+    await rest();
+    assertEquals(visits(), 1);
+    time.advance(DISTANCE_MS);
+    assertEquals(await home.store.catchUps.now(), true);
+  });
+});
+
+Deno.test('what the errand needs brings the next visit forward, and its failure is one of the visit', async () => {
+  let answer: () => Promise<number | null> = () => Promise.resolve(2000);
+  await withHome(
+    async ({ link, time, visits }) => {
+      link.start();
+      await rest();
+      assertEquals(link.status.next, time.now + 2000);
+      visits();
+      time.advance(2000);
+      answer = () => Promise.resolve(null);
+      await rest();
+      assertEquals([visits(), link.status.next], [1, time.now + EVERY_MS]);
+      answer = () => Promise.reject(new LinkFailure('unreachable'));
+      time.advance(EVERY_MS);
+      await rest();
+      assertEquals([link.status.up, link.status.next], [
+        false,
+        time.now + 5000,
+      ]);
+    },
+    undefined,
+    () => answer(),
+  );
+});
+
+Deno.test('while the clock of the Facade is wrong, Home looks at it again every hour', async () => {
+  // The Facade of these tests has the real time, and Home begins at 0.
+  await withHome(async ({ link, time, calls }) => {
+    link.start();
+    await rest();
+    calls();
+    const hellos: number[] = [];
+    for (let i = 1; i <= 26; i++) {
+      time.advance(EVERY_MS);
+      await rest();
+      if (calls().includes('hello')) hellos.push(i);
+    }
+    assertEquals(hellos, [13, 26]);
+  });
+});
+
+Deno.test('a visit that somebody asks for during another one does not begin directly after it', async () => {
+  await withHome(async ({ link, time, visits, failWith }) => {
+    link.start();
+    await rest();
+    time.advance(DISTANCE_MS);
+    const slow = Promise.withResolvers<never>();
+    failWith('changes', slow.promise);
+    void link.checkNow();
+    await rest();
+    time.advance(10 * DISTANCE_MS);
+    void link.checkNow();
+    failWith('changes', null);
+    // The visit begins again at `hello`, and is a good one.
+    slow.reject(new LinkError('hello_needed'));
+    visits();
+    await rest();
+    assertEquals([visits(), link.status.up], [0, true]);
+    assertEquals(link.status.next, time.now + DISTANCE_MS);
+    time.advance(DISTANCE_MS);
+    await rest();
+    assertEquals(visits(), 1);
+  });
+});
+
+Deno.test('a clock that is put back or forward does not change when Home checks in', async () => {
+  for (const jump of [-3_600_000, 3_600_000]) {
+    await withHome(async ({ home, link, time, visits }) => {
+      link.start();
+      await rest();
+      visits();
+      time.jump(jump);
+      time.advance(DISTANCE_MS);
+      void link.checkNow();
+      await rest();
+      assertEquals(visits(), 1);
+      time.jump(jump);
+      await new LinkStore(home.store).giveUp([newId()]);
+      time.advance(SOON_MS);
+      await rest();
+      assertEquals(visits(), 1);
+      // What people see is the time of the clock.
+      assertEquals(link.status.next, time.now + EVERY_MS);
+      assertEquals(link.status.lastExchange, time.now);
+      time.jump(jump);
+      assertEquals(link.status.next, time.now + EVERY_MS);
+      time.advance(EVERY_MS - 1);
+      await rest();
+      assertEquals(visits(), 0);
+      time.advance(1);
+      await rest();
+      assertEquals(visits(), 1);
+    });
+  }
+});
+
+Deno.test('when Home begins another run between two visits, the next one begins with hello', async () => {
+  await withHome(async ({ home, link, time, calls }) => {
+    link.start();
+    await rest();
+    calls();
+    await home.store.write(() => Promise.resolve(home.store.beginRun()));
+    time.advance(EVERY_MS);
+    await rest();
+    assertEquals(calls()[0], 'hello');
+    assertEquals([link.status.up, link.status.inSync], [true, true]);
+    time.advance(EVERY_MS);
+    await rest();
+    assertEquals(calls(), ['changes']);
+  });
+});
+
+Deno.test('a push that the Facade refuses again and again is the call that failed', async () => {
+  await withHome(async ({ home, link, time, failWith }) => {
+    link.start();
+    await rest();
+    const answer = Promise.withResolvers<never>();
+    failWith('push', answer.promise);
+    await new LinkStore(home.store).giveUp([newId()]);
+    time.advance(SOON_MS);
+    await rest();
+    time.advance(7000);
+    answer.reject(new LinkError('wrong_cut'));
+    await rest();
+    const { call, waited, end } = link.status.cause!;
+    assertEquals([call, waited], ['push', 7000]);
+    assertEquals(end, new LinkFailure('bad_answer').message);
   });
 });

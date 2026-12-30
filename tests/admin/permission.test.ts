@@ -142,7 +142,7 @@ Deno.test('the table of who may ask is the one of the types', () => {
       : 'admin';
     assertEquals(ROUTES[name].who, expected, name);
   }
-  assertEquals(names.length, 53);
+  assertEquals(names.length, 54);
 });
 
 Deno.test('every route has its file, and there are no others', () => {

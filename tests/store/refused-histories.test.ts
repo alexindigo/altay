@@ -19,6 +19,7 @@ import {
 import { loadRevision } from '#altay/store/revisions.ts';
 import { parseToken } from '#altay/store/token.ts';
 import {
+  asking,
   conflictsIn,
   DAY,
   event,
@@ -49,7 +50,7 @@ type World = {
 async function newWorld(): Promise<World> {
   const both = await pair();
   for (const node of [both.home, both.facade]) {
-    node.store.setCatchUp(() => Promise.resolve(true));
+    node.store.setCatchUp(asking(() => Promise.resolve(true)));
   }
   const phoneAt = async (node: TestNode, open: () => Promise<Collection>) => ({
     calendar: await open(),

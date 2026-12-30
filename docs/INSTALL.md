@@ -200,7 +200,9 @@ with a clock that is right.
    | 2 | 80   | The check of Let's Encrypt, at the first certificate and at each renewal. Nothing else is answered there |
    | 3 | 8443 | Home. Only the Home that you pair can use it                                                             |
 
-   Home needs no open port. It connects to the server by itself.
+   Home needs no open port. It connects to the server by itself, every 5 minutes
+   and when something changes. One quiet connection of Home to port 8443 stays
+   open in between, unless `ALTAY_LINK_NOTIFY` in section 10 says otherwise.
 3. **Start it** with Docker and Compose, after the build of section 2:
 
    ```sh
@@ -446,24 +448,52 @@ database. [defaults/altay.toml](../defaults/altay.toml) explains all of them. A
 variable wins over the file `altay.toml`, which Altay reads from the folder
 where it starts, or from the path in `ALTAY_CONFIG`.
 
-| # | Variable                                     | Meaning                                                         | Default                                             |
-| - | -------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------- |
-| 1 | `ALTAY_ROLE`                                 | `home` or `facade`                                              | `home`                                              |
-| 2 | `ALTAY_DATA`                                 | Folder of the database                                          | `data`, in the image `/data`                        |
-| 3 | `ALTAY_NAME`                                 | The name that apps use                                          | None. No device can be added without it             |
-| 4 | `ALTAY_HTTPS_BIND`, `ALTAY_HTTPS_PORT`       | Address and port for apps. `::` is IPv4 and IPv6                | `0.0.0.0`, `443`                                    |
-| 5 | `ALTAY_HTTPS_CERTIFICATE`, `ALTAY_HTTPS_KEY` | The certificate files                                           | None                                                |
-| 6 | `ALTAY_HTTP_BIND`, `ALTAY_HTTP_PORT`         | Address and port for the browser                                | `0.0.0.0`, `80`                                     |
-| 7 | `ALTAY_LINK_BIND`, `ALTAY_LINK_PORT`         | Facade only: where Home connects                                | `0.0.0.0`, `8443`                                   |
-| 8 | `ALTAY_LOG_LEVEL`                            | `error`, `warning`, `info` or `debug`                           | `info`                                              |
-| 9 | `ALTAY_INSTALLATION`                         | `compose`, `docker` or `service`: which commands the pages show | Set by the image, the Compose files and the service |
+| #  | Variable                                     | Meaning                                                         | Default                                             |
+| -- | -------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------- |
+| 1  | `ALTAY_ROLE`                                 | `home` or `facade`                                              | `home`                                              |
+| 2  | `ALTAY_DATA`                                 | Folder of the database                                          | `data`, in the image `/data`                        |
+| 3  | `ALTAY_NAME`                                 | The name that apps use                                          | None. No device can be added without it             |
+| 4  | `ALTAY_HTTPS_BIND`, `ALTAY_HTTPS_PORT`       | Address and port for apps. `::` is IPv4 and IPv6                | `0.0.0.0`, `443`                                    |
+| 5  | `ALTAY_HTTPS_CERTIFICATE`, `ALTAY_HTTPS_KEY` | The certificate files                                           | None                                                |
+| 6  | `ALTAY_HTTP_BIND`, `ALTAY_HTTP_PORT`         | Address and port for the browser                                | `0.0.0.0`, `80`                                     |
+| 7  | `ALTAY_LINK_BIND`, `ALTAY_LINK_PORT`         | Facade only: where Home connects                                | `0.0.0.0`, `8443`                                   |
+| 8  | `ALTAY_LINK_NOTIFY`                          | Home only: `stream` or `poll`, see below                        | `stream`                                            |
+| 9  | `ALTAY_LOG_LEVEL`                            | `error`, `warning`, `info` or `debug`                           | `info`                                              |
+| 10 | `ALTAY_INSTALLATION`                         | `compose`, `docker` or `service`: which commands the pages show | Set by the image, the Compose files and the service |
 
 A wrong or unknown setting stops the start, and the log names all of them at
 once. The log never has names of people, calendars or files, and no passwords.
 The codes of the first setup and of the pairing are the only secrets in it.
 
-The log of a Facade says `paired` when a Home was paired, `link-up` when Home is
-connected, and `link-down` one to two minutes after the connection has ended.
+Home checks in with the Facade every 5 minutes, and at once when something
+changes at home. In between, one quiet connection stays open, on which the
+Facade only says that something is new. Then Home checks in about a second
+later, so a change made away gets home at once. With `ALTAY_LINK_NOTIFY=poll`
+there is no such connection, and that change waits for the next check. Nothing
+else depends on it: when it breaks, Home makes it again, and the checks go on.
+
+Both logs say `link-up` when that works, and `link-down` when it no longer does:
+once for each outage, and not at every try. `link-up` then says with `after` how
+long it took. With the level `debug`, Home also says `link-checked` after each
+check, and `wake-signal` when the quiet connection opens or closes.
+
+| # | Log of | `link-down` says                                                                                                       |
+| - | ------ | ---------------------------------------------------------------------------------------------------------------------- |
+| 1 | Home   | Which call failed (`call`; `connect` is the way there), how long Home waited (`waited`) and how it ended (`end`)       |
+| 2 | Facade | After 11 minutes without a check: how long nothing came (`waited`), and whether Home at least still said hello (`end`) |
+
+For example, `a connection was made, but nothing came back on it` means that
+something between the two machines, such as a router or a firewall, let the
+connection begin and then lost what was sent. Altay goes on trying by itself:
+after 5 seconds, 15 seconds, a minute, and then every 5 minutes.
+
+`wake-signal state=away` in the log of Home means that this line loses
+connections while the quiet one is open. Home then does without it and tries it
+again about every hour. Nothing is lost, but a change made away can take up to 5
+minutes to get home. If the line is always like that, `ALTAY_LINK_NOTIFY=poll`
+ends the tries.
+
+The log of a Facade also says `paired` when a Home was paired.
 `certificate-ready` means that it has a certificate. When it cannot get or renew
 one, it says `certificate-failed` with the reason, once and not at every try,
 and `validUntil` if an older certificate still works. It tries again by itself,

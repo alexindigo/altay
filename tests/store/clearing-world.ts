@@ -31,6 +31,7 @@ import {
 } from '#altay/store/import.ts';
 import { loadRevision } from '#altay/store/revisions.ts';
 import {
+  asking,
   clearedIn,
   type Clock,
   DAY,
@@ -612,7 +613,7 @@ export async function restore(world: World, side: Side): Promise<void> {
   await notice(world); // what both had until now
   const node = nodeAt(world, side);
   await node.restore(backup.file);
-  node.store.setCatchUp(() => Promise.resolve(true));
+  node.store.setCatchUp(asking(() => Promise.resolve(true)));
   delete world.at[side];
   world.lists[side] = [];
   if (side === 'home') world.since = new Map(backup.since);

@@ -14,6 +14,7 @@ import { CertificateAtHome } from '#altay/program/certificate-at-home.ts';
 import { databaseIn } from '#altay/program/data-folder.ts';
 import { LinkAtHome } from '#altay/program/link-at-home.ts';
 import { createLog } from '#altay/program/log.ts';
+import { NOTIFY } from '#altay/program/settings.ts';
 import { forgetHome } from '#altay/program/unpair.ts';
 import { openReader, openWriter, rows } from '#altay/store/database.ts';
 import {
@@ -23,6 +24,7 @@ import {
 } from '#altay/store/link/keep.ts';
 import {
   addDevice,
+  afterCheckIn,
   browserAt,
   calendarOf,
   Household,
@@ -47,68 +49,97 @@ import { event, type Home } from './setup.ts';
 
 const kinds = (lines: string[]) => lines.map((line) => line.split(' ')[1]);
 
-Deno.test('from two empty folders to phones at home and away', async () => {
-  await using house = new Household();
-  const { home: folder } = house;
-  await house.startFacade();
-  let one: Phone, two: Phone;
-  await folder.run(async (home) => {
-    const browser = await setUp(home);
-    const before = await browser.call('GET /server');
-    assertEquals([before.link.state, before.certificate.state], [
-      'none',
-      'none',
-    ]);
-    const { certificate } = await pair(browser, house.pairingCode());
-    assert('source' in certificate && certificate.source === 'server');
+for (const notify of NOTIFY) {
+  Deno.test(`from two empty folders to phones at home and away, with notify = ${notify}`, async () => {
+    await using house = new Household();
+    const { home: folder } = house;
+    folder.environment.ALTAY_LINK_NOTIFY = notify;
+    await house.startFacade();
+    let one: Phone, two: Phone;
+    await folder.run(async (home) => {
+      const browser = await setUp(home);
+      const before = await browser.call('GET /server');
+      assertEquals([before.link.state, before.certificate.state], [
+        'none',
+        'none',
+      ]);
+      const { certificate } = await pair(browser, house.pairingCode());
+      assert('source' in certificate && certificate.source === 'server');
 
-    const [first, second] = [
-      await addDevice(browser),
-      await addDevice(browser),
-    ];
-    const near = house.near(home);
-    const path = await calendarOf(near, first);
-    [one, two] = [new Phone(first, path), new Phone(second, path)];
-    assertEquals(await one.save(near, 'a.ics', event('a', 'Breakfast')), 201);
-    await until(async () => {
-      await two.refresh(house.away).catch(() => {});
-      return two.titles()['a.ics'] === 'Breakfast';
-    }, 'the event of Home at the Facade');
+      const [first, second] = [
+        await addDevice(browser),
+        await addDevice(browser),
+      ];
+      const near = house.near(home);
+      const path = await calendarOf(near, first);
+      [one, two] = [new Phone(first, path), new Phone(second, path)];
+      assertEquals(await one.save(near, 'a.ics', event('a', 'Breakfast')), 201);
+      await until(async () => {
+        await two.refresh(house.away).catch(() => {});
+        return two.titles()['a.ics'] === 'Breakfast';
+      }, 'the event of Home at the Facade');
 
-    // A phone comes home and brings what it saw outside.
+      // A phone comes home and brings what it saw outside.
+      assertEquals(
+        await two.save(house.away, 'b.ics', event('b', 'Dentist')),
+        201,
+      );
+      await two.refresh(house.away);
+      await two.refresh(near);
+      assertEquals(two.titles(), { 'a.ics': 'Breakfast', 'b.ics': 'Dentist' });
+
+      if (notify === 'stream') {
+        // Also when nobody at home asks. Without the signal it could take 5 minutes.
+        await until(
+          () =>
+            Promise.resolve(
+              home.log.some((line) => /wake-signal state=open/.test(line)),
+            ),
+          'the wake signal',
+        );
+        const count = () => {
+          const db = openReader(databaseIn(folder.data));
+          try {
+            return rows(db, 'SELECT 1 FROM revisions').length;
+          } finally {
+            db.close();
+          }
+        };
+        const before = count();
+        await two.save(house.away, 'q.ics', event('q', 'Quick'));
+        await until(() => Promise.resolve(count() > before), 'it is at home');
+        await one.refresh(near);
+        assertEquals(one.titles()['q.ics'], 'Quick');
+      } else {
+        assert(!home.log.some((line) => line.includes('wake-signal')));
+      }
+
+      // A device that is removed at home cannot come in anywhere.
+      const lost = await addDevice(browser);
+      const login = async () =>
+        (await house.away.send('PROPFIND', '/dav/', { person: lost })).status;
+      await until(async () => await login() !== 401, 'the new device');
+      await browser.call('DELETE /devices/:device', { path: [lost.id] });
+      await until(async () => await login() === 401, 'the removal');
+    });
+
+    // Home is away. The Facade goes on alone, also after a restart, with its certificate.
+    await house.stopFacade();
+    await house.startFacade();
     assertEquals(
-      await two.save(house.away, 'b.ics', event('b', 'Dentist')),
+      await one!.save(house.away, 'c.ics', event('c', 'Alone')),
       201,
     );
-    await two.refresh(house.away);
-    await two.refresh(near);
-    assertEquals(two.titles(), { 'a.ics': 'Breakfast', 'b.ics': 'Dentist' });
-
-    // A device that is removed at home cannot come in anywhere.
-    const lost = await addDevice(browser);
-    const login = async () =>
-      (await house.away.send('PROPFIND', '/dav/', { person: lost })).status;
-    await until(async () => await login() !== 401, 'the new device');
-    await browser.call('DELETE /devices/:device', { path: [lost.id] });
-    await until(async () => await login() === 401, 'the removal');
+    await folder.run(async (home) => {
+      const near = house.near(home);
+      await until(async () => {
+        await two.refresh(near).catch(() => {});
+        return two.titles()['c.ics'] === 'Alone';
+      }, 'the event of the Facade at Home');
+    });
+    assert(!kinds(house.facadeLog).includes('error'));
   });
-
-  // Home is away. The Facade goes on alone, also after a restart, with its certificate.
-  await house.stopFacade();
-  await house.startFacade();
-  assertEquals(
-    await one!.save(house.away, 'c.ics', event('c', 'Alone')),
-    201,
-  );
-  await folder.run(async (home) => {
-    const near = house.near(home);
-    await until(async () => {
-      await two.refresh(near).catch(() => {});
-      return two.titles()['c.ics'] === 'Alone';
-    }, 'the event of the Facade at Home');
-  });
-  assert(!kinds(house.facadeLog).includes('error'));
-});
+}
 
 /** Something else that speaks TLS at the port of the Facade. */
 async function strangerAt(at: string, port: number): Promise<AsyncDisposable> {
@@ -170,7 +201,8 @@ Deno.test('the public name leads to Home for Home itself, and the link has an ad
     await house.stopFacade();
     house.facadeAt = NEW_FACADE_AT;
     await house.startFacade();
-    await until(
+    await afterCheckIn(
+      browser,
       async () => (await linkOf(browser))?.unanswered,
       'nobody at the old address',
     );
@@ -440,7 +472,7 @@ Deno.test('a database that was put back by hand waits for the admin, also after 
     assert(await asks(browser));
     await house.startFacade();
     await browser.call('POST /recovery/confirm');
-    await until(async () => {
+    await afterCheckIn(browser, async () => {
       const state = await browser.call('GET /recovery');
       return state.state === 'review' && !state.waiting;
     }, 'everything from the Facade');
@@ -489,7 +521,7 @@ Deno.test('a renewal that fails is in the log once, and both go on with the good
   await folder.run(async (home) => {
     const browser = browserAt(home);
     await browser.signIn('anna', PASSWORD);
-    const { validUntil, reason } = await until(async () => {
+    const { validUntil, reason } = await afterCheckIn(browser, async () => {
       const { certificate } = await browser.call('GET /server');
       return certificate.state === 'failed' && certificate;
     }, 'the failure in the pages');

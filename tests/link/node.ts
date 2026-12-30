@@ -189,7 +189,7 @@ export class SimNode {
   }
 
   #open(): void {
-    const { role, limits, time, network } = this.#setup;
+    const { role, limits, network } = this.#setup;
     this.strikeIn = 0;
     this.struck = false;
     const store = this.store = new Store({
@@ -206,8 +206,11 @@ export class SimNode {
     this.vault = new StoreVault(store, plainContent);
     this.#picture = null;
     if (role === 'facade') {
-      this.facade = new FacadeLink(this.link, time.timing);
-      network.connectFacade(this.facade.handlers);
+      this.facade = new FacadeLink(
+        this.link,
+        this.#setup.time.timing.steady,
+      );
+      network.connectFacade(this.facade.handlers, this.facade.listen);
     } else if (this.link.isPaired()) this.startHome();
   }
 
@@ -215,7 +218,7 @@ export class SimNode {
     const { time, network } = this.#setup;
     this.home = new HomeLink({
       store: this.link,
-      transport: network.transport(),
+      ...network.transports(),
       timing: time.timing,
       report: (error) => {
         if (!(error instanceof Struck) && !this.struck) {
@@ -257,15 +260,15 @@ export class SimNode {
     store.setCatchUp = (run) => {
       setCatchUp.call(
         store,
-        run && (async () => {
+        run && (() => {
+          const question = run();
+          if (!question.isSoon) return question;
           const over = new AbortController();
           const late = this.#setup.time.timing.wait(5000, over.signal)
             .then(() => false);
-          try {
-            return await Promise.race([run(), late]);
-          } finally {
-            over.abort();
-          }
+          const done = Promise.race([question.done, late])
+            .finally(() => over.abort());
+          return { done, isSoon: true };
         }),
       );
     };

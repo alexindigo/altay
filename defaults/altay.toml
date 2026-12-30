@@ -30,12 +30,16 @@ bind = "0.0.0.0"
 # ALTAY_HTTP_PORT
 port = 80
 
-# Facade only: where Home connects.
+# Between Home and the Facade.
 [link]
+# Facade only: where Home connects.
 # ALTAY_LINK_BIND
 bind = "0.0.0.0"
 # ALTAY_LINK_PORT
 port = 8443
+# Home only. "stream": one quiet connection stays open, on which the Facade says that something is new. "poll": there is
+# none, and Home only checks every 5 minutes. Changes made at home are sent at once either way. ALTAY_LINK_NOTIFY
+notify = "stream"
 
 [log]
 # "error", "warning", "info" or "debug". ALTAY_LOG_LEVEL

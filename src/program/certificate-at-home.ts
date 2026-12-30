@@ -2,7 +2,7 @@
 // same (Home-Facade API, 8.6). Certificate files of the operator come first.
 import { rootCertificates } from 'node:tls';
 import type { Certificate } from '#altay/admin/types.ts';
-import type { HomeLink } from '#altay/link/home.ts';
+import type { LinkCalls } from '#altay/net/link-client.ts';
 import { checkChain, leadsTo, lifetime } from '#altay/net/acme/chain.ts';
 import {
   createPrivateKeyPem,
@@ -14,16 +14,10 @@ import type { StoredHomeCertificate } from '#altay/store/link/keep.ts';
 import { type CertificateFiles, validUntil } from './certificate-files.ts';
 import { withChain } from './key-change.ts';
 
-/**
- * When to ask again. While the Facade is getting one, somebody may be waiting for it. A renewal can fail at any time, and
- * only the answer says so.
- */
-const PAUSES: Record<TlsStatus['state'], number> = {
-  none: 5_000,
-  pending: 5_000,
-  failed: 60_000,
-  ready: 60_000,
-};
+/** While the Facade is getting one, somebody may be waiting for it. */
+const SOON_MS = 5_000;
+const isComing = ({ state }: TlsStatus) =>
+  state === 'none' || state === 'pending';
 
 export type CertificateAtHomeOptions = {
   stored: Pick<StoredHomeCertificate, 'read' | 'change'>;
@@ -91,16 +85,19 @@ export class CertificateAtHome {
     return { state: isPaired && name !== '' ? 'waiting' : 'none' };
   }
 
-  /** Tells the Facade what is wanted, and takes what it has. Returns when to ask again. */
-  async ask(link: Pick<HomeLink, 'call'>): Promise<number> {
-    if (this.#options.name === '') return PAUSES.ready;
+  /**
+   * Part of each visit: tells the Facade what is wanted, and takes what it has. Returns in how many milliseconds to ask
+   * again, or `null` when the next visit is soon enough: also for the news that a renewal has failed.
+   */
+  async ask(link: Pick<LinkCalls, 'call'>): Promise<number | null> {
+    if (this.#options.name === '') return null;
     const wanted = await this.#wanted();
     // Repeating it changes nothing, and after a restore the Facade may have another one.
     await link.call('putTls', wanted);
     const status = await link.call('getTls', {});
     this.#status = status;
     this.#take(status, wanted);
-    return this.#problem === null ? PAUSES[status.state] : PAUSES.failed;
+    return isComing(status) ? SOON_MS : null;
   }
 
   /** The Facade is gone, and what it said too. Its last chain works until it ends. */

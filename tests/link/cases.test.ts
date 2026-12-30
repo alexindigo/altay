@@ -1,5 +1,6 @@
 // The fixed cases of section 13 of the Home-Facade API and of the model of the protocol, with two real stores. Each
 // states what the design promises. The numbers are those of the model.
+import { DISTANCE_MS } from '#altay/link/timing.ts';
 import type { Position } from '#altay/contract/ids.ts';
 import { run } from '#altay/store/database.ts';
 import type { Role } from '#altay/store/log.ts';
@@ -12,7 +13,9 @@ const P = 'p0';
 const SEED = Number(Deno.env.get('ALTAY_SEED') ?? 1);
 
 function check(ok: boolean, what: string, w: World): void {
-  if (!ok) throw new Error(`${what}\n${w.story()}`);
+  if (ok) return;
+  const link = JSON.stringify(w.home.home?.status);
+  throw new Error(`${what}\n${w.story()}\n${link}`);
 }
 
 /** Every world is closed, also after a failure. */
@@ -75,7 +78,9 @@ async function syncAll(w: World): Promise<void> {
 }
 
 /** Fails when that never happens. */
+/** Home goes there if it is not there already, and everything arrives in order. */
 async function deliverUntil(w: World, is: () => boolean): Promise<void> {
+  if (!is() && w.network.isQuiet()) await w.visit();
   for (let i = 0; i < 80 && !is(); i++) await w.deliver();
   check(is(), 'it never happens', w);
 }
@@ -119,6 +124,7 @@ async function apart(
   const f = at(w, 1, 'facade');
   await syncAll(w);
   await w.setLink(false);
+  await w.visit(); // Now Home knows, and no read waits for the Facade.
   return { w, h, f, x };
 }
 
@@ -215,8 +221,9 @@ test('7 a delayed copy of an old first push', async (open) => {
   const w = await open();
   const h = at(w, 0, 'home');
   await put(w, h, 'x');
-  const old = w.network.queue.find((e) => e.name === 'push')!;
-  check(old !== undefined, 'no push was sent', w);
+  const push = () => w.network.queue.find((e) => e.name === 'push');
+  await deliverUntil(w, () => push() !== undefined);
+  const old = push()!;
   await w.calm();
   const last = await put(w, h, 'x');
   await w.calm();
@@ -512,9 +519,11 @@ test('22 a read on an idle link', async (open) => {
   await w.setLink(true);
   await w.calm();
   const { answers } = h;
+  // Not directly after the visit before.
+  w.time.advance(DISTANCE_MS);
   const { clock } = w;
   await w.sync(h, P);
-  await w.calm();
+  while (w.network.queue.length > 0) await w.deliver();
   check(h.answers > answers && w.clock === clock, 'no answer', w);
   check(copyOf(h, 'x') === last, 'old state', w);
   await settled(w);
@@ -525,15 +534,21 @@ test('22b an older reply is still on the way', async (open) => {
   await w.setLink(true);
   await w.calm();
   await put(w, h, 'x'); // its push says that this is `head`
+  const push = () => w.network.queue.findIndex((e) => e.name === 'push');
+  await deliverUntil(w, () => push() >= 0);
   const last = await put(w, h, 'x');
   await w.sync(h, P);
   at(w, 0, 'facade');
+  const { answers } = h;
+  // Nobody can ask Home from there, so it gets 503, also when an older push has arrived.
   await w.sync(h, P);
-  check(h.wait !== null, 'the read does not wait', w);
-  await w.deliver(w.network.queue.findIndex((e) => e.name === 'push'));
+  await w.deliver(push());
+  await w.sync(h, P);
+  check(h.wait === null && h.answers === answers, 'not refused', w);
   check(copyOf(h, 'x') === last, 'went back', w);
   await w.calm();
-  check(h.wait === null, 'the read still waits', w);
+  await w.sync(h, P);
+  check(h.answers > answers, 'still refused', w);
   check(copyOf(h, 'x') === last, 'old state', w);
   await settled(w);
 });
@@ -543,6 +558,7 @@ test('22c the same at Home', async (open) => {
   await w.setLink(true);
   await w.calm();
   h.paths.get(P)!.token = null; // so that its listing asks the Facade
+  w.time.advance(DISTANCE_MS);
   await w.sync(h, P);
   check(h.wait !== null, 'the read does not wait', w);
   // The Facade answers, and the answer stays on the way.
@@ -577,7 +593,8 @@ test('23 a new calendar, then a phone crossing', async (open) => {
   check(h.paths.get('p2')?.items.size === 1, 'the calendar is gone', w);
   await w.setLink(true);
   await w.sync(h, 'p2');
-  check(h.wait !== null, 'the read does not wait', w);
+  check(h.wait === null, 'the read waits', w); // 503: nobody can ask Home from there.
+  check(h.paths.get('p2')?.items.size === 1, 'the calendar is gone', w);
   await w.calm();
   check(h.paths.get('p2')?.items.size === 1, 'the calendar is gone', w);
   await settled(w);

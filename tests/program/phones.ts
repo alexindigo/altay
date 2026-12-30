@@ -17,7 +17,18 @@ export class Phone {
 
   constructor(readonly login: Login, readonly calendar: string) {}
 
+  /** After a failure it asks again for the same changes. */
   async refresh(home: Node): Promise<void> {
+    const before = this.#token;
+    try {
+      await this.#refresh(home);
+    } catch (error) {
+      this.#token = before;
+      throw error;
+    }
+  }
+
+  async #refresh(home: Node): Promise<void> {
     let parts = await this.#changes(home, this.#token ?? '');
     if (parts === 'invalid-token') {
       this.#token = null;

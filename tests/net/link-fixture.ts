@@ -6,7 +6,7 @@ import {
   type Credential,
   pinOfCertificate,
 } from '#altay/net/certificate.ts';
-import type { AllPage } from '#altay/net/link-calls.ts';
+import type { AllPage, CallName, RequestOf } from '#altay/net/link-calls.ts';
 import { connectPinned, LinkClient } from '#altay/net/link-client.ts';
 import {
   type LinkHandlers,
@@ -19,6 +19,7 @@ import {
   type PairingStore,
 } from '#altay/net/pairing.ts';
 import type { LinkPeer } from '#altay/net/pairing-code.ts';
+import type { Listen, WakeTimes } from '#altay/net/wake-stream.ts';
 
 export const HOME = 'h'.repeat(26);
 export const FACADE = 'f'.repeat(26);
@@ -77,7 +78,7 @@ export type Fixture = {
   home: Credential;
   homePin: string;
   reports: [string, unknown][];
-  client(credential?: Credential): LinkClient;
+  client(credential?: Credential): OneByOne;
 };
 
 export async function withLink(
@@ -85,6 +86,8 @@ export async function withLink(
     handlers?: Partial<LinkHandlers>;
     paired?: boolean;
     now?: () => number;
+    listen?: Listen;
+    wakeTimes?: WakeTimes;
   },
   run: (fixture: Fixture) => Promise<void>,
 ): Promise<void> {
@@ -103,6 +106,8 @@ export async function withLink(
     credential: facade,
     pairing,
     handlers: { ...defaults, ...options.handlers },
+    listen: options.listen ?? (() => () => {}),
+    wakeTimes: options.wakeTimes,
     report: (call, error) => reports.push([call, error]),
   });
   const peer = {
@@ -118,7 +123,8 @@ export async function withLink(
       home,
       homePin,
       reports,
-      client: (credential = home) => new LinkClient(peer, credential),
+      client: (credential = home) =>
+        new OneByOne(new LinkClient(peer, credential)),
     });
   } finally {
     await server.close();
@@ -164,5 +170,20 @@ export async function raw(
     });
   } finally {
     socket.destroy();
+  }
+}
+
+/** Each call as a visit of its own, for tests that are not about visits. */
+export class OneByOne {
+  constructor(readonly link: LinkClient) {}
+  hello(state: State, signal?: AbortSignal) {
+    return this.link.visit((calls) => calls.hello(state), signal);
+  }
+  call<Name extends Exclude<CallName, 'hello'>>(
+    name: Name,
+    request: RequestOf<Name>,
+    signal?: AbortSignal,
+  ) {
+    return this.link.visit((calls) => calls.call(name, request), signal);
   }
 }

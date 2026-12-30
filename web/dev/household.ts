@@ -397,8 +397,9 @@ const healthy = (): Linked => ({
   port: 8443,
   unanswered: false,
   since: NOW - 3 * DAY,
-  retrying: false,
-  lastSync: NOW,
+  checking: false,
+  nextCheck: NOW + 3 * MINUTE,
+  lastSync: NOW - 2 * MINUTE,
   inSync: true,
   problem: null,
   clockDifference: 400,
@@ -543,8 +544,31 @@ const down = (): Partial<Household> => ({
 
 const reconnecting = (): Partial<Household> => {
   const base = down();
-  return { ...base, link: { ...base.link as Linked, retrying: true } };
+  return {
+    ...base,
+    link: { ...base.link as Linked, checking: true, nextCheck: null },
+  };
 };
+
+const checking = (): Partial<Household> => ({
+  link: { ...healthy(), checking: true, nextCheck: null },
+});
+
+const firstCheck = (): Partial<Household> => ({
+  link: {
+    ...healthy(),
+    checking: true,
+    nextCheck: null,
+    lastSync: null,
+    inSync: false,
+    minutes: minutes(() => 'unknown'),
+  },
+  certificate: { state: 'waiting' },
+});
+
+const sending = (): Partial<Household> => ({
+  link: { ...healthy(), inSync: false, nextCheck: NOW },
+});
 
 const restored = (): Partial<Household> => ({
   collections: collections().map((one) =>
@@ -608,6 +632,9 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   everyday: () => ({}),
   down,
   reconnecting,
+  checking,
+  'first-check': firstCheck,
+  sending,
   attention: () => ({
     link: {
       ...healthy(),
