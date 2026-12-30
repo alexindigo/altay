@@ -407,11 +407,15 @@ export class Page {
         return { x, y, hit: el === top || el.contains(top) || !!el.labels?.[0]?.contains(top) };
       })()`);
     assert(spot.hit, `Something covers "${name}"`);
+    await this.clickAt(spot);
+  }
+
+  async clickAt({ x, y }: { x: number; y: number }): Promise<void> {
     for (const type of ['mousePressed', 'mouseReleased']) {
       await this.#send('Input.dispatchMouseEvent', {
         type,
-        x: spot.x,
-        y: spot.y,
+        x,
+        y,
         button: 'left',
         clickCount: 1,
       });
