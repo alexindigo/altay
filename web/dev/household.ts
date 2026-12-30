@@ -75,7 +75,8 @@ export type Household = {
   collections: StoredCollection[];
   items: StoredItem[];
   unreadable: UnreadableEdit[];
-  removals: Removal[];
+  /** Whether there is a device of that name again is seen when somebody asks. */
+  removals: Omit<Removal, 'again'>[];
   link: Link;
   certificate: Certificate;
   /** The disk of Home. */
@@ -452,7 +453,7 @@ const mixed = (): Partial<Household> => {
   };
 };
 
-const oldTablet = (): Removal => ({
+const oldTablet = (): Household['removals'][number] => ({
   device: 'theo-tablet',
   name: "Theo's old iPad",
   person: ref('theo'),
@@ -634,6 +635,25 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     devices: [...devices(), ...unconnected()],
   }),
   'short-address': () => ({ profileMs: 1500 }),
+  'unconnected-down': () => ({
+    ...down(),
+    devices: [...devices(), ...unconnected()],
+  }),
+  /** Set up again, and the public server does not know. */
+  replaced: () => ({
+    ...down(),
+    devices: [...devices(), ...unconnected()],
+    removals: [{
+      ...oldTablet(),
+      device: 'jun-old',
+      name: "Jun's new iPhone",
+      person: ref('jun'),
+    }],
+  }),
+  /** The longest name that a server can have. */
+  'long-name': () => ({
+    publicName: `${`${'x'.repeat(60)}.`.repeat(4)}example`,
+  }),
   first: () => ({
     ...localOnly(),
     people: [{ ...people[0] }],

@@ -14,7 +14,7 @@ import {
   run,
   transaction,
 } from './database.ts';
-import { LastUse } from './last-use.ts';
+import { LastUse, storeFirst } from './last-use.ts';
 import {
   createNode,
   currentRun,
@@ -215,12 +215,21 @@ export class Store {
   }
 
   /**
-   * At once, also while another write prepares. Only for tables that no other write reads, and never
+   * At once, also while another write prepares. Only for what no other write relies on before its `commit`, and never
    * for the log.
    */
   commitNow<T>(change: (db: Database) => T): T {
     if (this.#closed) throw new Error('the store is closed');
     return this.#transact(() => change(this.#db), false);
+  }
+
+  /**
+   * On the disk when this returns, and `false` for a device that was removed meanwhile. It does not wait for the turn of
+   * another write. If the disk stands still, everybody waits until it goes on, as for each change (SQLite writes in
+   * this thread), but only this once for each device. Throws `StorageFullError`.
+   */
+  storeFirstUse(id: Id): boolean {
+    return this.commitNow((db) => storeFirst(db, id, this.clock()));
   }
 
   /** Nothing new can be saved, only deleted. The disk is asked again until there is room. */

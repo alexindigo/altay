@@ -105,6 +105,8 @@ Deno.test('access can be taken away on a full disk', async () => {
   const ninas = await gadget(node, nina, 'nina');
   const his = await gadget(node, jun, 'jun');
   const { path } = await openNamed(node, his, 'Family');
+  // A device that has never connected could not begin now.
+  await signIn(node, ninas);
   const own = await collectionNamed(node, "Jun's calendar");
   isFull = true;
   const session = await signIn(node, his);

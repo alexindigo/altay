@@ -23,10 +23,12 @@ const headers = {
   'Date': new Date(NOW).toUTCString(),
 };
 
+const missing = () => new Response('Not found', { status: 404, headers });
+
 async function file(path: string): Promise<Response> {
   const name = path === '/' ? 'index.html' : path.slice(1);
   if (!/^[\w./-]+$/.test(name) || name.includes('..')) {
-    return new Response('Not found', { status: 404, headers });
+    return missing();
   }
   try {
     const type = types[name.split('.').pop() ?? ''] ??
@@ -35,7 +37,7 @@ async function file(path: string): Promise<Response> {
       headers: { ...headers, 'Content-Type': type },
     });
   } catch {
-    return new Response('Not found', { status: 404, headers });
+    return missing();
   }
 }
 
@@ -121,12 +123,14 @@ export function createDevServer(): (request: Request) => Promise<Response> {
         },
       });
     }
-    return new Response('Not found', { status: 404, headers });
+    return missing();
   }
 
   return async function answer(request) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith('/p/')) return handOver(url);
+    if (url.pathname.startsWith('/p/')) {
+      return request.method === 'GET' ? handOver(url) : missing();
+    }
     if (url.pathname === '/dev/') return guide();
     if (url.pathname === '/dev/start') return start(url);
     if (!url.pathname.startsWith('/api/v1/')) return await file(url.pathname);

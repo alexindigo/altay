@@ -503,6 +503,52 @@ Deno.test('a device that never connected gets a new password, and the old one en
   assert(await vault.unlock('jun', third.password) !== null);
 });
 
+Deno.test('a device that has connected is in use, also after a crash', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { node } = web;
+  const { device, password } = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'iphone' },
+  });
+  assert(await node.vault.unlock('jun', password) !== null);
+  // Everything that is only in memory is gone.
+  node.store.lastUse.stored();
+  await mara.browser.refused('POST /devices/:device/setup', 'in_use', {
+    path: [device.id],
+  });
+  assert(await node.vault.unlock('jun', password) !== null);
+});
+
+Deno.test('until the public server knows, the old password of a device is named', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  await web.node.pair();
+  web.server.status = linkUp(web.node.clock.time);
+  const add = (name: string) =>
+    mara.browser.call('POST /devices', {
+      body: { person: jun.id, kind: 'iphone', name },
+    });
+  const again = (await add('Blue phone')).device;
+  const gone = (await add('Red phone')).device;
+  await mara.browser.call('POST /devices/:device/setup', { path: [again.id] });
+  await mara.browser.call('DELETE /devices/:device', { path: [gone.id] });
+  const { removals } = await mara.browser.call('GET /devices');
+  const found = removals.map((
+    { device, name, again },
+  ) => [device, name, again]);
+  assertEquals(
+    found.sort(([, a], [, b]) => String(a) < String(b) ? -1 : 1),
+    [[again.id, 'Blue phone', true], [gone.id, 'Red phone', false]],
+  );
+  const { attention } = await mara.browser.call('GET /overview');
+  assertEquals(
+    attention.flatMap((one) =>
+      one.kind === 'removal' ? [one.removal.device] : []
+    ).sort(),
+    [again.id, gone.id].sort(),
+  );
+});
+
 Deno.test('the page of a device says whether it may be in use at the public server', async () => {
   const { web, mara, jun } = await household();
   await using _ = web;

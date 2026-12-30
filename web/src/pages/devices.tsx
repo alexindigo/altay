@@ -45,6 +45,9 @@ const text = {
   pending: (name: string) => `${name} / Removal pending`,
   pendingText: (name: string, when: string) =>
     `Removed at home at ${when}. The public server, which keeps phones in sync away from home, has not confirmed the removal. ${name} may still connect there.`,
+  replaced: (name: string) => `${name} / Old password not ended yet`,
+  replacedText: (when: string) =>
+    `Set up again at ${when}. The public server, which keeps phones in sync away from home, has not heard of it yet. Until then the old password still works there, and the new one only at home.`,
   pendingLink: 'See link status',
   undo: 'Can I undo a removal?',
   undoText:
@@ -133,7 +136,7 @@ export function Devices() {
             </Show>
           </Section>
           <Show
-            when={data().removals.length}
+            when={data().removals.some(({ again }) => !again)}
             fallback={<Notice title={text.own} text={text.ownText} />}
           >
             <Disclosure title={text.undo}>
@@ -150,14 +153,13 @@ function PendingRemovals(props: { removals: Removal[] }) {
   const app = useApplication();
   return (
     <For each={props.removals}>
-      {({ name, removedAt }) => (
+      {({ name, removedAt, again }) => (
         <Notice
           tone='warn'
-          title={text.pending(name)}
-          text={text.pendingText(
-            name,
-            app.formats.moment(removedAt, app.now()),
-          )}
+          title={again ? text.replaced(name) : text.pending(name)}
+          text={again
+            ? text.replacedText(app.formats.moment(removedAt, app.now()))
+            : text.pendingText(name, app.formats.moment(removedAt, app.now()))}
           action={<Link to={address('server')}>{text.pendingLink}</Link>}
         />
       )}

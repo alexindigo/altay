@@ -1,21 +1,21 @@
 // What can be said without a reader. That another program reads the codes is in `browser/qr.browser.ts`.
-import { assert, assertEquals, assertThrows } from '@std/assert';
-import { encodeQr, qrPath, TooLongError } from '../../web/src/client/qr.ts';
+import { assert, assertEquals } from '@std/assert';
+import { encodeQr, qrPath } from '../../web/src/client/qr.ts';
 
 Deno.test('a code has the smallest size that has room', () => {
-  const sizeOf = (length: number) => encodeQr('a'.repeat(length)).length;
+  const sizeOf = (length: number) => encodeQr('a'.repeat(length))!.length;
   // Table 7 of the standard: bytes at level M.
   const most = [14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287];
   most.forEach((length, index) => {
     assertEquals(sizeOf(length), 21 + 4 * index);
     if (index > 0) assertEquals(sizeOf(most[index - 1] + 1), 21 + 4 * index);
   });
-  assertThrows(() => sizeOf(288), TooLongError);
+  assertEquals(encodeQr('a'.repeat(288)), null);
 });
 
 Deno.test('the three large squares and the lines between them are where a camera looks', () => {
   for (const length of [1, 40, 120, 287]) {
-    const code = encodeQr('x'.repeat(length));
+    const code = encodeQr('x'.repeat(length))!;
     const far = code.length - 7;
     for (const [top, left] of [[0, 0], [0, far], [far, 0]]) {
       const square = code.slice(top, top + 7).map((row) =>

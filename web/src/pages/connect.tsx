@@ -82,16 +82,25 @@ export function SetupPage(props: {
   const timer = setInterval(() => setNow(app.now()), 1000);
   onCleanup(() => clearInterval(timer));
 
+  let left = false;
+  onCleanup(() => {
+    left = true;
+  });
+  /** Has ended when no new address can come any more. */
+  let renewed: Promise<unknown> = Promise.resolve();
+
   async function renew(): Promise<void> {
-    const worked = await renewal.run(async () => {
+    const work = renewal.run(async () => {
       const next = await app.call(routes[props.asker].renew, {
         path: path(),
         body: { password: props.setup.password },
       });
+      if (left) return;
       setNow(app.now());
       setProfile(next);
     });
-    if (!worked) return;
+    renewed = Promise.all([renewed, work]);
+    if (!await work || left) return;
     app.announce(text.renewed);
     keepFocus();
   }
@@ -105,7 +114,10 @@ export function SetupPage(props: {
 
   function done(): void {
     if (profile()) {
-      app.call(routes[props.asker].end, { path: path() }).catch(() => {
+      const { end } = routes[props.asker];
+      const device = path();
+      // Home must hear of the end after the address that is still on its way, or that one would stay.
+      renewed.then(() => app.call(end, { path: device })).catch(() => {
         // Home forgets it by itself soon.
       });
     }

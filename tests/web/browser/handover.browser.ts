@@ -204,6 +204,64 @@ Deno.test('handover', async (t) => {
       },
     );
 
+    await step(
+      'Done while a new address is made: that one ends too',
+      {},
+      async (page) => {
+        await page.click('Set up iPhone');
+        await page.title('Connect iPhone');
+        // Notes what was made and ended, in the order in which it ends.
+        await page.evaluate(`(() => {
+        const real = window.fetch;
+        window.asked = [];
+        window.fetch = async (url, init) => {
+          const answer = await real(url, init);
+          const body = await answer.clone().json().catch(() => null);
+          window.asked.push([init.method, body?.path]);
+          return answer;
+        };
+      })()`);
+        await page.hold();
+        await page.click('New address');
+        await page.waitFor('window.letGo');
+        await page.click('Done');
+        await page.title('Devices');
+        await page.release();
+        await page.waitFor(
+          `['POST', 'DELETE'].every((method) => window.asked.some(([one]) => one === method))`,
+          'the new address and the end of it',
+        );
+        const made = await page.evaluate<string>(
+          `window.asked.find(([method]) => method === 'POST')[1]`,
+        );
+        assertEquals(await statusOf(`http://${HOME}${made}`), 404);
+      },
+    );
+
+    await step('details that are too long for a code are still there as text', {
+      scenario: 'long-name',
+    }, async (page) => {
+      await page.click('Set up DAVx5');
+      await page.title('Connect DAVx5');
+      await page.sees(LINES[0]);
+      await page.click('Fill it in with a QR code');
+      await page.sees('This is too long for a QR code.');
+      assertEquals(await scan(page), []);
+    });
+
+    await step('while the link is down the old password is named', {
+      scenario: 'unconnected-down',
+      hash: '#/devices/jun-new',
+    }, async (page) => {
+      await page.click('Set up again');
+      await page.waitFor(`document.querySelector('dialog')`);
+      await page.click('Set up again');
+      await page.title('Connect iPhone');
+      await page.click('Done');
+      await page.title('Devices');
+      await page.sees("Jun's new iPhone / Old password not ended yet");
+    });
+
     const davx5 = `davx5://jun:${
       DEVICE_PASSWORD.replaceAll(' ', '-')
     }@sync.vale.example/`;

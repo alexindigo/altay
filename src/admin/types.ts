@@ -368,6 +368,8 @@ export type Removal = {
   name: string;
   person: PersonRef;
   removedAt: Timestamp;
+  /** The person has a device with this name again: it was set up again, so only the old password waits for its end. */
+  again: boolean;
 };
 
 export type NewDevice = {

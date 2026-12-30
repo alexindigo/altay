@@ -18,6 +18,7 @@ import {
   type Profile,
   type Recovery,
   type RefusedEdit,
+  type Removal,
   type Routes,
   type SignedIn,
   USERNAME,
@@ -149,8 +150,29 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         field: 'password',
       });
     }
-    return newProfile(one)!;
+    const profile = newProfile(one);
+    if (!profile) throw new Refused('not_found', 'This device has no profile.');
+    return profile;
   }
+
+  /** Until the public server confirms it, also when that only takes a moment. */
+  function noteRemoval({ id, name, person }: StoredDevice): void {
+    if (home.link.state === 'none') return;
+    home.removals.push({
+      device: id,
+      name,
+      person: personRef(person),
+      removedAt: NOW,
+    });
+  }
+
+  const removals = (): Removal[] =>
+    home.removals.map((removal) => ({
+      ...removal,
+      again: home.devices.some(({ person, name }) =>
+        person === removal.person.id && name === removal.name
+      ),
+    }));
 
   function requireCertificate(): void {
     if (deviceList().ready) return;
@@ -174,6 +196,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       throw new Refused('in_use', 'This device has connected already.');
     }
     endProfile(old.id);
+    noteRemoval(old);
     const again = { ...old, id: newId('device') };
     home.devices = home.devices.map((one) => one === old ? again : one);
     return handOut(again);
@@ -280,7 +303,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       })),
       ...refusedEdits().map((edit) => ({ kind: 'refused' as const, edit })),
       ...home.unreadable.map((edit) => ({ kind: 'unreadable' as const, edit })),
-      ...home.removals.map((removal) => ({
+      ...removals().map((removal) => ({
         kind: 'removal' as const,
         removal,
       })),
@@ -321,7 +344,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
   function deviceList() {
     return {
       devices: home.devices.map(device),
-      removals: home.link.state === 'none' ? [] : home.removals,
+      removals: home.link.state === 'none' ? [] : removals(),
       ready: home.certificate.state === 'ready' ||
         (home.certificate.state === 'failed' &&
           home.certificate.validUntil !== null),
@@ -611,15 +634,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       const one = find(home.devices, id);
       home.devices = home.devices.filter((other) => other !== one);
       endProfile(id);
-      // Until the public server confirms it, also when that only takes a moment.
-      if (home.link.state !== 'none') {
-        home.removals.push({
-          device: id,
-          name: one.name,
-          person: personRef(one.person),
-          removedAt: NOW,
-        });
-      }
+      noteRemoval(one);
       return deviceList();
     },
     'GET /collections': () => home.collections.map(collection),

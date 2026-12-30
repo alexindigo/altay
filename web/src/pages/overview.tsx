@@ -76,6 +76,10 @@ const text = {
   removalText:
     'Removed at home. The public server, which syncs phones away from home, may still allow access until it reconnects.',
   checkRemoval: 'Check removal',
+  replaced: (name: string) => `${name} / Old password not ended yet`,
+  replacedText:
+    'Set up again at home. At the public server, which syncs phones away from home, the old password still works until it reconnects.',
+  checkReplaced: 'Check devices',
   certificate: 'The certificate could not be renewed',
   server: 'Public server',
   full: 'Home has no room left',
@@ -161,12 +165,17 @@ export function attentionWords(
           label: text.details,
         },
       };
-    case 'removal':
+    case 'removal': {
+      const { name, again } = attention.removal;
       return {
-        title: text.removal(attention.removal.name),
-        text: text.removalText,
-        action: { to: address('devices'), label: text.checkRemoval },
+        title: again ? text.replaced(name) : text.removal(name),
+        text: again ? text.replacedText : text.removalText,
+        action: {
+          to: address('devices'),
+          label: again ? text.checkReplaced : text.checkRemoval,
+        },
       };
+    }
     case 'certificate':
       return {
         title: attention.certificate.source === 'files'

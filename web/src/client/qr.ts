@@ -34,17 +34,15 @@ const ALIGNMENT = [
   [6, 32, 58],
 ];
 
-/** The text is too long for a code that a phone reads easily. */
-export class TooLongError extends Error {
-  override name = 'TooLongError';
-}
-
-/** The rows of the code from top to bottom, `true` for dark. Without the quiet zone. */
-export function encodeQr(text: string): boolean[][] {
+/**
+ * The rows of the code from top to bottom, `true` for dark. Without the quiet zone. `null`: the text is too long for a
+ * code that a phone reads easily.
+ */
+export function encodeQr(text: string): boolean[][] | null {
   const bytes = new TextEncoder().encode(text);
   const version =
     BLOCKS.findIndex((_, index) => bytes.length <= capacity(index + 1)) + 1;
-  if (version === 0) throw new TooLongError();
+  if (version === 0) return null;
   const bits = placeable(withCorrection(dataOf(bytes, version), version));
   return bestOf(MASKS.map((_, mask) => draw(version, bits, mask)));
 }

@@ -6,6 +6,7 @@ import {
   Refused,
   SETUP_CODE,
 } from '../../web/dev/home.ts';
+import { createDevServer } from '../../web/dev/server.ts';
 import { makeHousehold, NOW } from '../../web/dev/household.ts';
 import type {
   DeviceSetup,
@@ -89,6 +90,24 @@ Deno.test('a profile can be fetched again for a few minutes', () => {
   assertEquals(profile(codeOf(second)), null);
 });
 
+Deno.test('only GET gets a profile, and nothing else begins its last minutes', async () => {
+  const answer = createDevServer();
+  const ask = (path: string, init?: RequestInit) =>
+    answer(new Request(`http://altay.home${path}`, init));
+  const started = await ask('/dev/start?scenario=everyday');
+  const cookie = started.headers.get('set-cookie')!.split(';')[0];
+  const made = await ask('/api/v1/devices', {
+    method: 'POST',
+    headers: { cookie, origin: 'http://altay.home' },
+    body: JSON.stringify({ person: 'jun', kind: 'iphone' }),
+  });
+  const { profile } = await made.json() as DeviceSetup;
+  for (const method of ['HEAD', 'POST', 'DELETE']) {
+    assertEquals((await ask(profile!.path, { method })).status, 404, method);
+  }
+  assertEquals((await ask(profile!.path)).status, 200);
+});
+
 Deno.test('only a device that never connected is set up again', () => {
   const { call, profile } = start('unconnected');
   const again = call('POST /devices/jun-new/setup') as DeviceSetup;
@@ -100,6 +119,16 @@ Deno.test('only a device that never connected is set up again', () => {
   assertEquals(profile(again.profile!.path.slice(3)), null);
   assertEquals(typeof profile(path.slice(3).toUpperCase()), 'string');
   assertThrows(() => call('POST /devices/jun-phone/setup'), Refused, 'already');
+  // An app that has no profile gets none.
+  const { device, password } = call('POST /devices', {
+    person: 'jun',
+    kind: 'davx5',
+  }) as DeviceSetup;
+  const failure = assertThrows(
+    () => call(`POST /devices/${device.id}/profile`, { password }),
+    Refused,
+  );
+  assertEquals(failure.failure.error, 'not_found');
   assertThrows(() => call('POST /my/devices/jun-new/setup'), Refused);
 });
 

@@ -17,7 +17,8 @@ import type { Node } from './phones.ts';
 import { event, HomeFolder } from './setup.ts';
 
 const statusFor = async (node: Node, person: Login) => {
-  const answer = await node.send('PROPFIND', '/dav/', { person });
+  const headers = { depth: '0' };
+  const answer = await node.send('PROPFIND', '/dav/', { person, headers });
   await answer.body?.cancel();
   return answer.status;
 };
@@ -80,7 +81,7 @@ Deno.test('setting a device up again ends its old password at Home and at the Fa
     other = await add('davx5');
     // It is used away from home, and Home does not hear of that.
     await until(
-      async () => await statusFor(house.away, old) !== 401,
+      async () => await statusFor(house.away, old) === 207,
       'the device at the Facade',
     );
     const path = [first.id];
@@ -105,10 +106,10 @@ Deno.test('setting a device up again ends its old password at Home and at the Fa
       'the end of the old password at the Facade',
     );
     await until(
-      async () => await statusFor(house.away, fresh) !== 401,
+      async () => await statusFor(house.away, fresh) === 207,
       'the new password at the Facade',
     );
-    assert(await statusFor(near, fresh) !== 401);
+    assert(await statusFor(near, fresh) === 207);
   });
 
   // The backup knows only the old password. It must not come back, and nobody loses a calendar.

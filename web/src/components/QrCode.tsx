@@ -1,4 +1,4 @@
-import { createMemo } from 'solid-js';
+import { createMemo, Show } from 'solid-js';
 import { encodeQr, qrPath } from '../client/qr.ts';
 
 /** The standard asks for four empty places on each side. */
@@ -11,16 +11,27 @@ export function QrCode(props: {
   label: string;
 }) {
   const code = createMemo(() => encodeQr(props.text));
-  const size = () => code().length + 2 * QUIET;
   return (
-    <svg
-      class='qr'
-      role='img'
-      aria-label={props.label}
-      viewBox={`0 0 ${size()} ${size()}`}
-      shape-rendering='crispEdges'
+    <Show
+      when={code()}
+      fallback={
+        <p>This is too long for a QR code. Use the text on this page.</p>
+      }
     >
-      <path d={qrPath(code(), QUIET)} />
-    </svg>
+      {(rows) => {
+        const size = () => rows().length + 2 * QUIET;
+        return (
+          <svg
+            class='qr'
+            role='img'
+            aria-label={props.label}
+            viewBox={`0 0 ${size()} ${size()}`}
+            shape-rendering='crispEdges'
+          >
+            <path d={qrPath(rows(), QUIET)} />
+          </svg>
+        );
+      }}
+    </Show>
   );
 }

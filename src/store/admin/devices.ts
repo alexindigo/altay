@@ -120,12 +120,8 @@ export async function replaceDevice(
   person: Id | null,
 ): Promise<{ id: Id; password: Bytes }> {
   return await store.write(async (db) => {
-    const { name, kind, lastSeen, person: { id: owner } } = deviceOf(
-      db,
-      old,
-      person,
-    );
-    if (lastSeen !== null) throw new Refusal('in_use');
+    const { name, kind, person: { id: owner } } = deviceOf(db, old, person);
+    requireUnseen(db, old);
     const grants = readGrants(db);
     const { id, password, device } = await makeDevice(
       db,
@@ -136,10 +132,19 @@ export async function replaceDevice(
       grants,
       devices: [device],
       removedDevices: [old],
+      before: () => {
+        // It can connect while the new password is made.
+        requireUnseen(db, old);
+        noteRemovals(db, [old], store.clock());
+      },
       also: () => insertDetails(db, id, { person: owner, name, kind }),
     });
     return { id, password };
   });
+}
+
+function requireUnseen(db: Database, id: Id): void {
+  if (deviceIn(db, id).lastSeen !== null) throw new Refusal('in_use');
 }
 
 /** Whether somebody typed the password of this device, in any spelling. */
@@ -296,19 +301,21 @@ export function noteRemovals(
 
 /** The oldest first. Empty without a Facade, because then there is no log. */
 export function pendingRemovals(db: Database): Removal[] {
-  type RemovalRow = Omit<Removal, 'person'> & {
+  type RemovalRow = Omit<Removal, 'person' | 'again'> & {
     person: Id;
     personName: string;
     username: string;
+    again: 0 | 1;
   };
   return rows<RemovalRow>(
     db,
     `SELECT device, name, person, person_name AS personName, username,
-       time AS removedAt FROM removals WHERE ${WAITING} ORDER BY time, device`,
-  ).map(({ device, name, person, personName, username, removedAt }) => ({
-    device,
-    name,
+       time AS removedAt, EXISTS (SELECT 1 FROM device_details d
+         WHERE d.person = removals.person AND d.name = removals.name) AS again
+     FROM removals WHERE ${WAITING} ORDER BY time, device`,
+  ).map(({ person, personName, username, again, ...removal }) => ({
+    ...removal,
     person: { id: person, name: personName, username },
-    removedAt,
+    again: again === 1,
   }));
 }

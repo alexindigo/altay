@@ -43,7 +43,7 @@ Deno.test('another program reads the codes, from the shortest to the longest add
     const files: string[] = [];
     for (const [index, text] of texts.entries()) {
       const file = `${folder}/${index}.pgm`;
-      await Deno.writeFile(file, pictureOf(encodeQr(text)));
+      await Deno.writeFile(file, pictureOf(encodeQr(text)!));
       files.push(file);
     }
     const found = await readCodes(...files);

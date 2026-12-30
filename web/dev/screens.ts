@@ -308,6 +308,15 @@ export const screens: Screen[] = [
     '#/devices/jun-new',
     'unconnected',
   ),
+  extra('x-replaced', 'Old password not ended yet', '#/devices', 'replaced'),
+  extra('x-replaced-home', 'The same on the overview', '#/', 'replaced'),
+  extra(
+    'x-davx-too-long',
+    'Add / DAVx5, too long for a QR code',
+    '#/devices/add/jun',
+    'long-name',
+    { steps: { connect: 'DAVx5', unfold: true } },
+  ),
   extra(
     'x-again',
     'Set up again, on the iPhone',
