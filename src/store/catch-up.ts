@@ -22,6 +22,19 @@ type Question = {
   heard: Promise<void>;
 };
 
+/** Why a listing of this device has to wait. */
+type Refusal = {
+  /** When the last of these requests had asked. */
+  asked: number;
+  /** Those that named something which is not here. */
+  tokens: Set<string>;
+  /** Only the peer can say that nothing is missing, because it is not known what. */
+  needsPeer: boolean;
+};
+
+/** An app has one token for each path. More than this only comes from one that makes them up. */
+const MAX_TOKENS = 16;
+
 export type CatchUpOptions = {
   isPaired: () => boolean;
   clock: () => number;
@@ -38,16 +51,13 @@ export class CatchUps {
   #step = 0;
   /** The latest question that was answered. */
   #answered = 0;
-  /** Which device got `behind` for which path, and when it had asked. In memory only. */
-  readonly #refused = new Map<
-    string,
-    { asked: number; token: string | null }
-  >();
+  /** Which device got `behind` for which path. In memory only. */
+  readonly #refused = new Map<string, Refusal>();
   /**
-   * By device and path: the token that was refused last, once the question of that request was answered. The token is
-   * older than the question. So a position in it that is still missing is one that nobody has.
+   * By device and path: the tokens that were refused, once the question of those requests was answered. They are older
+   * than the question. So a position in one that is still missing is one that nobody has.
    */
-  readonly #judged = new Map<string, string>();
+  readonly #judged = new Map<string, ReadonlySet<string>>();
   #since = -Infinity;
   #open: Question | null = null;
 
@@ -120,10 +130,10 @@ export class CatchUps {
   #hear({ since, step }: Question): void {
     this.#since = Math.max(this.#since, since);
     this.#answered = Math.max(this.#answered, step);
-    for (const [who, { asked, token }] of this.#refused) {
+    for (const [who, { asked, tokens }] of this.#refused) {
       if (asked >= step) continue;
       this.#refused.delete(who);
-      if (token !== null) this.#judged.set(who, token);
+      if (tokens.size > 0) this.#judged.set(who, tokens);
     }
   }
 
@@ -140,22 +150,25 @@ export class CatchUps {
   ): boolean {
     if (this.isSettled(asked) || !isBehind()) return false;
     const who = `${device} ${path}`;
-    const before = this.#refused.get(who);
-    this.#refused.set(who, {
-      asked: Math.max(asked, before?.asked ?? 0),
-      token,
-    });
+    let refusal = this.#refused.get(who);
+    if (refusal === undefined) {
+      refusal = { asked, tokens: new Set(), needsPeer: false };
+      this.#refused.set(who, refusal);
+    }
+    refusal.asked = Math.max(asked, refusal.asked);
+    if (token === null) refusal.needsPeer = true;
+    else noteToken(refusal, token);
     return true;
   }
 
   /** This token was refused, and the peer was heard since. If it is still not covered, it never will be. */
   isJudged(device: Id, path: string, token: string): boolean {
-    return this.#judged.get(`${device} ${path}`) === token;
+    return this.#judged.get(`${device} ${path}`)?.has(token) ?? false;
   }
 
   /**
-   * `isCovered`: has this node everything that the token names? Then it is no longer behind what this device had seen
-   * when it was refused, also if the peer was not heard since.
+   * `isCovered`: has this node everything that the token names? When that is true of each one that was refused, it is no
+   * longer behind what this device had seen, also if the peer was not heard since.
    */
   wasRefused(
     device: Id,
@@ -164,6 +177,15 @@ export class CatchUps {
   ): boolean {
     const refusal = this.#refused.get(`${device} ${path}`);
     if (refusal === undefined || !this.#isPaired()) return false;
-    return refusal.token === null || !isCovered(refusal.token);
+    return refusal.needsPeer || ![...refusal.tokens].every(isCovered);
   }
+}
+
+function noteToken(refusal: Refusal, token: string): void {
+  const { tokens } = refusal;
+  tokens.add(token);
+  if (tokens.size <= MAX_TOKENS) return;
+  const [oldest] = tokens;
+  tokens.delete(oldest);
+  refusal.needsPeer = true;
 }

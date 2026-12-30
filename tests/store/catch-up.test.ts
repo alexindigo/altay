@@ -169,3 +169,41 @@ Deno.test('a refusal because of a token also ends when all that it names is here
   // Nothing says what a path would need.
   assert(isRefused('later', 'token'));
 });
+
+Deno.test('a device that was refused with several tokens is behind until all of them are covered', async () => {
+  const { waits } = catchUps();
+  const later = Promise.withResolvers<boolean>();
+  waits.set(() => ({ done: later.promise, isSoon: false }));
+  const { asked } = waits;
+  void waits.now();
+  for (const token of ['b', 'a']) {
+    assert(waits.refuse('d', 'work', asked, () => true, token));
+  }
+  const isRefused = (...here: string[]) =>
+    waits.wasRefused('d', 'work', (token) => here.includes(token));
+  assert(isRefused('a'));
+  assert(isRefused('b'));
+  assert(!isRefused('a', 'b'));
+  // A refusal without a token is not forgotten because of one with a token.
+  assert(waits.refuse('d', 'later', asked, () => true));
+  assert(waits.refuse('d', 'later', asked, () => true, 'a'));
+  assert(waits.wasRefused('d', 'later', () => true));
+  later.resolve(true);
+  await later.promise;
+  await Promise.resolve();
+  for (const token of ['a', 'b']) assert(waits.isJudged('d', 'work', token));
+  assert(waits.isJudged('d', 'later', 'a'));
+});
+
+Deno.test('a device that is refused with ever new tokens does not fill the memory, and stays behind', () => {
+  const { waits } = catchUps();
+  waits.set(() => ({ done: new Promise(() => {}), isSoon: false }));
+  for (let i = 0; i < 1000; i++) {
+    assert(waits.refuse('d', 'work', waits.asked, () => true, `${i}`));
+  }
+  let looked = 0;
+  const isCovered = () => ++looked > 0;
+  // Some of them are no longer known, so only the peer can say that nothing is missing.
+  assert(waits.wasRefused('d', 'work', isCovered));
+  assert(looked < 100);
+});
