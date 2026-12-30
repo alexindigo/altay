@@ -370,18 +370,21 @@ of them at home only.
 
 ### When Home and the public server exchange changes
 
-They are not connected all the time. Home checks in with the public server:
+Home checks in with the public server:
 
 - every 5 minutes,
 - within a second or two when something was changed at home,
+- a second or two after something was changed away, because the public server
+  tells it, unless [a setting](INSTALL.md#10-settings) switches that off,
 - at once when a phone comes home that has seen something newer away, and
 - when you press **Check now** on the overview or under **Public server**.
 
-So a change made at home is away almost at once. A change made away is at home
-after 5 minutes at most. The overview says when Home last checked, and when it
-will check again. A check that fails is tried again soon. The pages only say
-that the public server cannot be reached when that goes on for 10 minutes, or
-when a change made at home has waited for more than a minute.
+So a change is almost at once on the other side. If the public server cannot
+tell Home about it, a change made away is at home after 5 minutes at most. The
+overview says when Home last checked, and when it will check again. A check that
+fails is tried again soon. The pages only say that the public server cannot be
+reached when that goes on for 10 minutes, or when a change made at home has
+waited for more than a minute.
 
 ### While the public server cannot be reached
 
