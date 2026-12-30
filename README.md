@@ -71,19 +71,14 @@ sides, the later change is shown, and the other one is kept for you to look at.
 
 ## What is encrypted, and what is not
 
-| # | Where                       | What protects the data                                                                                                                                                                                                                      |
-| - | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | Between apps and Altay      | HTTPS. Without it, calendars and contacts are refused                                                                                                                                                                                       |
-| 2 | Between Home and the Facade | TLS, and each accepts only the other one that it was paired with                                                                                                                                                                            |
-| 3 | On the disk of the Facade   | Events, contacts and names of calendars are encrypted. A copy of the disk still shows how many devices and entries there are, about how large they are and when they changed. It also has your public name and the key of the certificate   |
-| 4 | In a Facade that is running | **Not protected from someone who controls the server.** The Facade can open the data of a person while one of their devices is syncing. Someone who breaks in can read it then, and learn the passwords of these devices. Phones sync often |
-| 5 | At Home, and in backups     | **Not protected.** The keys are stored with the data. Whoever has the machine or a backup can read everything                                                                                                                               |
+Apps reach Altay only over HTTPS. The Facade stores your calendars and contacts
+encrypted, and opens them while a phone syncs there. So the public server sees
+the data of a phone during that time: choose one that only you use, or run only
+Home.
 
-So choose a public server that you trust, or run only Home. After a break-in,
-Altay replaces the keys and has the certificate revoked, and you add the devices
-again. The guide has
-[the steps](docs/GUIDE.md#the-public-server-was-broken-into). What somebody has
-read by then stays read.
+Home and its backups are not encrypted, so keep them where only you can open
+them. The guide has
+[the details](docs/GUIDE.md#what-is-encrypted-and-what-is-not).
 
 ## Screenshots
 
@@ -107,7 +102,7 @@ Connecting an iPhone:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-dark.webp">
-  <img alt="The profile for an iPhone, and the device password that is shown only once" src="docs/screenshots/iphone-light.webp">
+  <img alt="The steps for connecting an iPhone, with a QR code that leads it to its profile" src="docs/screenshots/iphone-light.webp">
 </picture>
 
 ## Guides

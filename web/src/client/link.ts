@@ -137,9 +137,9 @@ export const problemWords: Record<
       'The public server gave an answer that Home does not understand. Restart Altay on both machines.',
   },
   'false-marks': {
-    title: 'The public server sent false information',
+    title: 'Home ignored something from the public server',
     text:
-      'It sent removals or changes in the name of Home that Home never made. Home did not use them. Somebody may have access to that machine: remove the pairing and pair a fresh public server.',
+      'It sent removals or changes that Home never made, and Home did not use them. Somebody may have access to that machine: remove the pairing and pair a fresh public server.',
   },
 };
 

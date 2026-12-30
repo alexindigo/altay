@@ -1,36 +1,44 @@
 // Connecting an app: which one, and then what to do in it.
-import { createSignal, For, onCleanup, Show } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { createSignal, For, Show } from 'solid-js';
 import type { DeviceKind, DeviceSetup } from '../../../src/admin/types.ts';
 import { passwordLines } from '../client/format.ts';
+import { davx5Address, type Here } from '../client/handover.ts';
+import type { TaskState } from '../client/task.ts';
 import { Outcome } from './Form.tsx';
 import { Heading } from './Heading.tsx';
 import { Icon } from './Icon.tsx';
 import { Actions, Button } from './Link.tsx';
-import { Panel } from './Panel.tsx';
+import { Notice } from './Notice.tsx';
+import { Disclosure, Panel } from './Panel.tsx';
+import { QrCode } from './QrCode.tsx';
 import { deviceIcon } from './Roster.tsx';
 import { Row } from './Row.tsx';
 
-const FIVE_MINUTES = 5 * 60_000;
-
-type Client = { label: string; profile: boolean; steps: string[] };
+type Client = {
+  label: string;
+  profile: boolean;
+  /** Where the steps begin that are the same on every way. */
+  steps: string[];
+};
 
 export const clients: Record<DeviceKind, Client> = {
   iphone: {
     label: 'iPhone',
     profile: true,
     steps: [
-      'Open this page in Safari on the iPhone and download the profile.',
-      'Open Settings, then Profile Downloaded. Tap Install.',
-      'Check Calendar and Contacts.',
+      'Safari asks about a configuration profile. Tap Allow.',
+      'Open Settings, tap Profile Downloaded, then Install.',
+      'Open Calendar and Contacts. Your calendars and contacts appear there.',
     ],
   },
   mac: {
     label: 'Mac',
     profile: true,
     steps: [
-      'Download the profile on the Mac and open it.',
-      'In System Settings, search for Device Management. Open the downloaded profile and install it.',
-      'Check Calendar and Contacts.',
+      'Open the file that was downloaded.',
+      'In System Settings, search for Device Management. Open the profile there and install it.',
+      'Open Calendar and Contacts. Your calendars and contacts appear there.',
     ],
   },
   davx5: {
@@ -83,22 +91,31 @@ export function ConnectionChoices(props: {
   );
 }
 
+/** The way of the profile to the phone or the Mac. */
+export type ProfileOffer = {
+  /** The whole address. `null` when no other machine can open it. */
+  address: string | null;
+  /** The same, for a button on this machine. */
+  path: string;
+  /** Such as `10:57 AM`. */
+  until: string;
+  ended: boolean;
+  renewal: TaskState;
+  onRenew(): void;
+  /** Somebody took the profile on this machine. */
+  onTaken(): void;
+};
+
 export function Connection(props: {
   setup: DeviceSetup;
   back: { to: string; label: string };
-  /** The address of the profile. */
-  profile: string | null;
+  here: Here;
+  profile: ProfileOffer | null;
   onDone(): void;
 }) {
-  const client = () => clients[props.setup.device.kind];
+  const kind = () => props.setup.device.kind;
+  const client = () => clients[kind()];
   const person = () => props.setup.device.person;
-  const [over, setOver] = createSignal(false);
-  let timer = 0;
-  onCleanup(() => clearTimeout(timer));
-  /** Home keeps the profile for a few minutes after the first request. */
-  function fetched(): void {
-    timer ||= setTimeout(() => setOver(true), FIVE_MINUTES);
-  }
   return (
     <>
       <Heading title={`Connect ${client().label}`} back={props.back} />
@@ -106,72 +123,325 @@ export function Connection(props: {
         title={props.setup.device.name}
         tool={<span class='dateline'>{person().name}</span>}
       >
-        <div class='split'>
-          <div>
-            <h3>
-              {props.profile
-                ? 'Calendar and Contacts profile'
-                : 'Account details'}
-            </h3>
-            <ol>
-              <For each={client().steps}>{(step) => <li>{step}</li>}</For>
-            </ol>
-            <Show when={props.profile}>
-              {(profile) => (
-                <>
-                  <Show
-                    when={!over()}
-                    fallback={
-                      <p role='status'>
-                        The profile is no longer kept. Enter the password by
-                        hand.
-                      </p>
-                    }
-                  >
-                    <a
-                      class='primary'
-                      href={profile()}
-                      // An iPhone only offers to install a profile that it opens itself.
-                      download={props.setup.device.kind === 'mac'
-                        ? 'altay.mobileconfig'
-                        : undefined}
-                      onClick={fetched}
-                    >
-                      <Icon name='download' />
-                      Get {client().label} profile
-                    </a>
-                  </Show>
-                  <small>
-                    Download once. It contains the password. Keep it private.
-                  </small>
-                </>
-              )}
+        <Show
+          when={props.profile}
+          fallback={<ByHand setup={props.setup} here={props.here} />}
+        >
+          {(profile) => (
+            <Show
+              when={kind() === 'mac'}
+              fallback={
+                <Show
+                  when={props.here === 'iphone'}
+                  fallback={
+                    <ToIphone profile={profile()} setup={props.setup} />
+                  }
+                >
+                  <OnIphone profile={profile()} />
+                </Show>
+              }
+            >
+              <ToMac profile={profile()} setup={props.setup} />
             </Show>
-          </div>
-          <div>
-            <h3>Device password</h3>
-            <p>
-              Shown only once. {props.profile
-                ? 'The profile fills this in for you.'
-                : 'Use this instead of your web password.'}
-            </p>
-            <Secret password={props.setup.password} />
-            <p>
-              Username: <strong>{person().username}</strong>
-              <br />
-              Server: <strong>{props.setup.server}</strong>
-            </p>
-          </div>
-        </div>
+          )}
+        </Show>
       </Panel>
+      <Show when={props.profile}>
+        <Disclosure title='Set it up by hand instead'>
+          <div class='stack'>
+            <p>
+              Add a CalDAV account for calendars and a CardDAV account for
+              contacts, both with these details.
+            </p>
+            <Login setup={props.setup} />
+          </div>
+        </Disclosure>
+      </Show>
       <Actions>
         <Button style='primary' onPress={() => props.onDone()}>Done</Button>
         <small>
-          Done closes these details. If you lose the password, remove this
-          device and add it again.
+          Choose Done when the calendars have arrived. The password is not shown
+          again. If the device did not connect, open it later and choose Set up
+          again.
         </small>
       </Actions>
     </>
+  );
+}
+
+// An iPhone, seen from another machine
+
+function ToIphone(props: { profile: ProfileOffer; setup: DeviceSetup }) {
+  return (
+    <Show
+      when={props.profile.address}
+      fallback={<NotFromHere what='The iPhone' server={props.setup.server} />}
+    >
+      {(address) => (
+        <div class='split'>
+          <div>
+            <h3>On the iPhone</h3>
+            <Steps
+              first={[
+                'Connect it to the Wi-Fi at home.',
+                'Open Camera and point it at the code. Tap the link that appears.',
+              ]}
+              then={clients.iphone.steps}
+            />
+            <Disclosure title='If it does not work'>
+              <ul>
+                <li>
+                  The address does not open, or the page is empty: the iPhone is
+                  not in your home network. Check the Wi-Fi, and switch off a
+                  VPN.
+                </li>
+                <li>
+                  Another browser opened: type the address in Safari.
+                </li>
+                <li>
+                  Settings does not show the profile: look under General, VPN
+                  &amp; Device Management.
+                </li>
+              </ul>
+            </Disclosure>
+          </div>
+          <div class='handover'>
+            <Lasting profile={props.profile} what='This address works'>
+              <QrCode
+                text={address()}
+                label='QR code with the address of the profile. The same address follows as text.'
+              />
+              <Address text={address()}>
+                Without a camera, type this address in Safari:
+              </Address>
+            </Lasting>
+          </div>
+        </div>
+      )}
+    </Show>
+  );
+}
+
+// An iPhone, seen on itself
+
+function OnIphone(props: { profile: ProfileOffer }) {
+  return (
+    <>
+      <div class='handover'>
+        <Lasting profile={props.profile} what='The button works'>
+          <GetProfile profile={props.profile} label='iPhone' />
+          <Steps
+            first={['Tap Get iPhone profile.']}
+            then={clients.iphone.steps}
+          />
+        </Lasting>
+      </div>
+      <Show when={!props.profile.ended && props.profile.address}>
+        {(address) => (
+          <Disclosure title='For another iPhone'>
+            <div class='stack'>
+              <Address text={address()}>
+                Do not use the button. In the Wi-Fi at home, type this address
+                in Safari on the other iPhone:
+              </Address>
+            </div>
+          </Disclosure>
+        )}
+      </Show>
+    </>
+  );
+}
+
+// A Mac, this one or another one
+
+function ToMac(props: { profile: ProfileOffer; setup: DeviceSetup }) {
+  return (
+    <div class='split'>
+      <div>
+        <h3>On the Mac</h3>
+        <Steps
+          first={['Get the profile, with the button or the address.']}
+          then={clients.mac.steps}
+        />
+      </div>
+      <div class='handover'>
+        <Lasting
+          profile={props.profile}
+          what={props.profile.address
+            ? 'The button and the address work'
+            : 'The button works'}
+        >
+          <p>If this is the Mac:</p>
+          <GetProfile profile={props.profile} label='Mac' />
+          <Show
+            when={props.profile.address}
+            fallback={
+              <NotFromHere what='Another Mac' server={props.setup.server} />
+            }
+          >
+            {(address) => (
+              <Address text={address()}>
+                On another Mac in your home network, open this address:
+              </Address>
+            )}
+          </Show>
+        </Lasting>
+      </div>
+    </div>
+  );
+}
+
+// Parts of these
+
+function Steps(props: { first: string[]; then: string[] }) {
+  return (
+    <ol>
+      <For each={[...props.first, ...props.then]}>
+        {(step) => <li>{step}</li>}
+      </For>
+    </ol>
+  );
+}
+
+function GetProfile(props: { profile: ProfileOffer; label: string }) {
+  return (
+    <a
+      class='primary'
+      href={props.profile.path}
+      // An iPhone only offers to install a profile that it opens itself.
+      download={props.label === 'Mac' ? 'altay.mobileconfig' : undefined}
+      onClick={() => props.profile.onTaken()}
+    >
+      <Icon name='download' />
+      Get {props.label} profile
+    </a>
+  );
+}
+
+function Address(props: { text: string; children: JSX.Element }) {
+  return (
+    <div>
+      <p>{props.children}</p>
+      <strong class='address'>{props.text}</strong>
+    </div>
+  );
+}
+
+/** What is only good for minutes, how long that is, and a new one when it is over. */
+function Lasting(props: {
+  profile: ProfileOffer;
+  what: string;
+  children: JSX.Element;
+}) {
+  const renew = (style: 'primary' | 'secondary') => (
+    <Actions>
+      <Button
+        icon='retry'
+        style={style}
+        busy={props.profile.renewal.busy}
+        onPress={() => props.profile.onRenew()}
+      >
+        New address
+      </Button>
+      <Outcome
+        done={null}
+        problem={props.profile.renewal.problem?.message ?? null}
+      />
+    </Actions>
+  );
+  return (
+    <Show
+      when={!props.profile.ended}
+      fallback={
+        <>
+          <p role='status'>
+            <strong>The time is over.</strong> Choose New address to go on.
+          </p>
+          {renew('primary')}
+        </>
+      }
+    >
+      {props.children}
+      <small>
+        {props.what} until{' '}
+        {props.profile.until}, or until 5 minutes after the profile was loaded.
+      </small>
+      {renew('secondary')}
+    </Show>
+  );
+}
+
+function NotFromHere(props: { what: string; server: string }) {
+  return (
+    <Notice
+      tone='warn'
+      title={`${props.what} cannot get the profile from here`}
+      text={
+        <>
+          You have opened Altay with an address that works only on this
+          computer. Open <strong>{props.server}</strong>{' '}
+          instead, find this device there and choose Set up again. Or set it up
+          by hand.
+        </>
+      }
+    />
+  );
+}
+
+// Every other app
+
+function ByHand(props: { setup: DeviceSetup; here: Here }) {
+  const kind = () => props.setup.device.kind;
+  const filled = () =>
+    davx5Address({
+      server: props.setup.server,
+      username: props.setup.device.person.username,
+      password: props.setup.password,
+    });
+  return (
+    <div class='split'>
+      <div>
+        <h3>Account details</h3>
+        <Show when={kind() === 'davx5' && props.here === 'android'}>
+          <a class='primary' href={filled()}>Open DAVx5</a>
+          <p>
+            It opens with everything filled in. Or do it by hand:
+          </p>
+        </Show>
+        <Steps first={[]} then={clients[kind()].steps} />
+        <Show when={kind() === 'davx5' && props.here !== 'android'}>
+          <Disclosure title='Fill it in with a QR code'>
+            <div class='handover'>
+              <p>
+                This opens DAVx5 with everything filled in. It needs a scanner
+                app that can open links of other apps, such as Binary Eye. Many
+                camera apps cannot.
+              </p>
+              <QrCode
+                text={filled()}
+                label='QR code with the server, the username and the password, for DAVx5. The same details are on this page as text.'
+              />
+            </div>
+          </Disclosure>
+        </Show>
+      </div>
+      <Login setup={props.setup} />
+    </div>
+  );
+}
+
+function Login(props: { setup: DeviceSetup }) {
+  return (
+    <div class='stack'>
+      <h3>Device password</h3>
+      <p>Use this instead of your web password.</p>
+      <Secret password={props.setup.password} />
+      <p>
+        Username: <strong>{props.setup.device.person.username}</strong>
+        <br />
+        Server: <strong>{props.setup.server}</strong>
+      </p>
+    </div>
   );
 }
 

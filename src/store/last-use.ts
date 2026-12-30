@@ -1,6 +1,9 @@
 // When devices and browsers last asked Home for something. It is kept in memory and stored together with the next change
 // that has to be written anyway, or when the store closes: who only reads never waits for the disk, and does not wake it.
 // After a crash the times since the last change are lost. They are only for people to read.
+//
+// The first time of a device is more than that: it says that its password is in use. So it is on the disk before the
+// device gets in, with one small write in its whole life (`Store.storeFirstUse`).
 import type { Id } from '#altay/contract/ids.ts';
 import { type Database, row, run } from './database.ts';
 
@@ -18,6 +21,15 @@ export function isUseDue(last: number | null, now: number): boolean {
   return last === null || last <= now - USE_STEP_MS || last > now;
 }
 
+/** Part of a transaction. `false`: the device has been removed meanwhile. */
+export function storeFirst(db: Database, id: Id, now: number): boolean {
+  const first =
+    'UPDATE device_details SET seen = ? WHERE device = ? AND seen IS NULL';
+  // Another request of the same device may have been faster.
+  return run(db, first, now, id) === 1 ||
+    row(db, 'SELECT 1 FROM device_details WHERE device = ?', id) !== undefined;
+}
+
 export class LastUse {
   readonly #times = new Map<Id, { kind: Kind; time: number }>();
 
@@ -29,14 +41,21 @@ export class LastUse {
     );
   }
 
-  /** Does nothing for a device that the pages do not manage. */
-  noteDevice(db: Database, id: Id, now: number): void {
-    const found = row<{ last: number | null }>(
+  /**
+   * `false` when it is the first time, which is not noted here but has to be stored at once. Does nothing for a device
+   * that the pages do not manage.
+   */
+  noteDevice(db: Database, id: Id, now: number): boolean {
+    const found = row<{ seen: number | null; last: number | null }>(
       db,
-      'SELECT last_use(device, seen) AS last FROM device_details WHERE device = ?',
+      `SELECT seen, last_use(device, seen) AS last FROM device_details
+       WHERE device = ?`,
       id,
     );
-    if (found !== undefined) this.#note('device', id, found.last, now);
+    if (found === undefined) return true;
+    if (found.seen === null) return false;
+    this.#note('device', id, found.last, now);
+    return true;
   }
 
   noteSession(id: Id, last: number, now: number): void {

@@ -6,7 +6,7 @@ import { Heading, Section } from '../components/Heading.tsx';
 import { Notice } from '../components/Notice.tsx';
 import { Roster } from '../components/Roster.tsx';
 import { AccessRows } from '../components/Sharing.tsx';
-import { DeviceFacts, seenWords } from './devices.tsx';
+import { DeviceFacts, seenWords, SetUpAgain, Unconnected } from './devices.tsx';
 import { Ready, useApplication, useResource } from './support.tsx';
 
 const text = {
@@ -78,21 +78,35 @@ export function MyDevices() {
 }
 
 export function MyDevicePage(props: { id: string }) {
+  const app = useApplication();
+  const path = [props.id];
   const device = useResource((call) =>
-    call('GET /my/devices/:device', { path: [props.id] })
+    call('GET /my/devices/:device', { path })
   );
+  const back = { to: address('myDevices'), label: text.devices };
   return (
-    <Ready of={device}>
-      {(data) => (
-        <>
-          <Heading
-            title={data().name}
-            back={{ to: address('myDevices'), label: text.devices }}
-          />
-          <DeviceFacts device={data()} />
-        </>
+    <SetUpAgain
+      asker='person'
+      back={back}
+      make={() => app.call('POST /my/devices/:device/setup', { path })}
+    >
+      {(again, task) => (
+        <Ready of={device}>
+          {(data) => (
+            <>
+              <Heading title={data().name} back={back} />
+              <Unconnected
+                device={data()}
+                busy={task().busy}
+                problem={task().problem?.message ?? null}
+                onAgain={again}
+              />
+              <DeviceFacts device={data()} />
+            </>
+          )}
+        </Ready>
       )}
-    </Ready>
+    </SetUpAgain>
   );
 }
 

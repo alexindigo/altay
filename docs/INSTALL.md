@@ -147,8 +147,10 @@ is gone when there is an admin.
    and the name of the first calendar. An address book is made with it.
 3. Under **People**, add the others in your family.
 4. Under **Devices**, add each phone and computer. Every device gets its own
-   password of four words, which is shown only this once. If it is lost, add the
-   device again. An iPhone or a Mac can load a profile instead of typing.
+   password of four words, which is shown only this once. If it is lost before
+   the device has connected, open the device and choose **Set up again**. After
+   that, remove the device and add it again. An iPhone loads a profile with a QR
+   code instead of typing, and a Mac with a button.
 
 A device can only be added when Altay has a public name and a certificate that
 is valid.
@@ -489,7 +491,10 @@ normally within a day.
   does not download unchanged items.
 - When a device or a browser was last at home is written to the disk only with
   the next change that somebody makes, or when Altay is stopped. After a power
-  cut the pages can show an earlier time, until the device comes again.
+  cut the pages can show an earlier time, until the device comes again. Only the
+  first connection of a device is written at once, so a device that is in use
+  never looks as if it had never connected. If the disk of Home is full, a new
+  device cannot connect until there is room.
 - Device passwords are four words, so checking one is slow on purpose: about a
   third of a second or more, and 64 MiB of memory. Altay does it once for each
   device after a restart, and again when a device was away for more than a day.

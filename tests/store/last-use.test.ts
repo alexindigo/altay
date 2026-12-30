@@ -1,5 +1,8 @@
 // When a device or a browser was here last: known at once, and on the disk only with a real change.
-import { assert, assertEquals, assertThrows } from '@std/assert';
+import { assert, assertEquals, assertRejects, assertThrows } from '@std/assert';
+import { Refusal } from '#altay/admin/refusal.ts';
+import { NotNowError } from '#altay/contract/vault.ts';
+import { replaceDevice } from '#altay/store/admin/devices.ts';
 import { writeAccess } from '#altay/store/access.ts';
 import { type Database, row, run } from '#altay/store/database.ts';
 import { isUseDue, USE_STEP_MS } from '#altay/store/last-use.ts';
@@ -10,6 +13,7 @@ import {
   type Phone,
   single,
   type TestNode,
+  USER,
 } from './setup.ts';
 
 /** A phone that the pages know. */
@@ -77,6 +81,92 @@ Deno.test('a device is seen when it asks, and at most once a minute', async () =
   assertEquals(await known(node), node.clock.time);
 });
 
+Deno.test('the first time is on the disk before the device gets in, and only the first', async () => {
+  const { node, phone } = await knownPhone();
+  await using _ = node;
+  const begin = node.clock.time;
+  await login(node, phone);
+  assertEquals(await onDisk(node), begin);
+  assert(node.store.lastUse.isEmpty);
+  for (let i = 0; i < 3; i++) {
+    node.clock.tick(USE_STEP_MS);
+    await login(node, phone);
+    assertEquals(await onDisk(node), begin);
+  }
+  assertEquals(await known(node), node.clock.time);
+});
+
+Deno.test('the first time does not wait for the turn of another write', async () => {
+  const { node, phone } = await knownPhone();
+  await using _ = node;
+  const end = Promise.withResolvers<void>();
+  const writing = node.store.write(() => end.promise);
+  // Only so that a login that waits is seen, and does not wait for ever.
+  let isLate = false;
+  const patience = setTimeout(() => {
+    isLate = true;
+    end.resolve();
+  }, 10_000);
+  await login(node, phone);
+  clearTimeout(patience);
+  assertEquals([isLate, await onDisk(node)], [false, node.clock.time]);
+  end.resolve();
+  await writing;
+});
+
+Deno.test('a device that connects while its new password is made keeps the old one', async () => {
+  const { node, phone } = await knownPhone();
+  await using _ = node;
+  const { store } = node;
+  const { device } = phone.record;
+  // The last moment before the change.
+  const commit = store.commit.bind(store);
+  store.commit = (change, options) => {
+    store.commit = commit;
+    assert(store.storeFirstUse(device));
+    return commit(change, options);
+  };
+  const error = await assertRejects(
+    () => replaceDevice(store, device, null),
+    Refusal,
+  );
+  assertEquals(error.code, 'in_use');
+  await login(node, phone);
+});
+
+Deno.test('a device that is replaced while it connects does not get in', async () => {
+  const { node, phone } = await knownPhone();
+  await using _ = node;
+  const { store } = node;
+  // Right after its password was found to be right.
+  const read = store.read.bind(store);
+  store.read = async (work) => {
+    store.read = read;
+    const found = await read(work);
+    await replaceDevice(store, phone.record.device, null);
+    return found;
+  };
+  assertEquals(await node.vault.unlock(USER, phone.password), null);
+});
+
+Deno.test('a first time that the disk has no room for does not count, and is tried again', async () => {
+  let isFull = false;
+  const reserve: Reserve = {
+    refill: () => !isFull,
+    release: () => false,
+    hasRoom: () => !isFull,
+  };
+  const { node, phone } = await knownPhone({ reserve });
+  await using _ = node;
+  isFull = true;
+  // The app gets 503 and comes again. It is not told that its password is wrong.
+  await assertRejects(() => login(node, phone), NotNowError);
+  assertEquals([await known(node), node.store.isFull()], [null, true]);
+  isFull = false;
+  await login(node, phone);
+  assertEquals(await onDisk(node), node.clock.time);
+});
+
 Deno.test('nothing is noted of a device that the pages do not manage', async () => {
   const { node, phone } = await single();
   await using _ = node;
@@ -87,7 +177,10 @@ Deno.test('nothing is noted of a device that the pages do not manage', async () 
 Deno.test('a change that fails leaves the time for the next one', async () => {
   const { node, phone } = await knownPhone();
   await using _ = node;
-  const begin = node.clock.time;
+  const first = node.clock.time;
+  await login(node, phone);
+  node.clock.tick(USE_STEP_MS);
+  const second = node.clock.time;
   await login(node, phone);
   await node.store.write((db) => {
     assertThrows(() =>
@@ -95,9 +188,9 @@ Deno.test('a change that fails leaves the time for the next one', async () => {
     );
     return Promise.resolve();
   });
-  assertEquals([await onDisk(node), await known(node)], [null, begin]);
+  assertEquals([await onDisk(node), await known(node)], [first, second]);
   await change(node);
-  assertEquals([await onDisk(node), await known(node)], [begin, begin]);
+  assertEquals([await onDisk(node), await known(node)], [second, second]);
   assert(node.store.lastUse.isEmpty);
 });
 
@@ -110,7 +203,10 @@ Deno.test('on a full disk reading and deleting go on, and the end is no failure'
   };
   const { node, phone } = await knownPhone({ reserve });
   await using _ = node;
+  const first = node.clock.time;
+  await login(node, phone);
   isFull = true;
+  node.clock.tick(USE_STEP_MS);
   await login(node, phone);
   assertEquals(await known(node), node.clock.time);
   // The reserve is for deletions, and not for this.
@@ -119,7 +215,7 @@ Deno.test('on a full disk reading and deleting go on, and the end is no failure'
     node.store.commit(remove, { urgent: true });
     return Promise.resolve();
   });
-  assertEquals(await onDisk(node), null);
+  assertEquals(await onDisk(node), first);
   await node.restart();
-  assertEquals(await onDisk(node), null);
+  assertEquals(await onDisk(node), first);
 });

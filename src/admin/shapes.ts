@@ -21,6 +21,7 @@ import type {
   PersonChange,
   RemovePerson,
   RemoveServer,
+  RenewProfile,
   RestoreVersion,
   ServerAddress,
   Settings,
@@ -65,6 +66,7 @@ export const newDevice = object<NewDevice>({
   name: optional(any) as Shape<string>,
   kind: oneOf('iphone', 'mac', 'davx5', 'thunderbird'),
 });
+export const renewProfile = object<RenewProfile>({ password: any });
 export const deviceChange = object<DeviceChange>({ name: any });
 export const newCollection = object<NewCollection>({
   name: any,

@@ -17,10 +17,11 @@ there "Away".
 5. [Conflicts and edits that were not applied](#conflicts-and-edits-that-were-not-applied)
 6. [History](#history)
 7. [The public server](#the-public-server)
-8. [When something goes wrong](#when-something-goes-wrong)
-9. [Backup and restore](#backup-and-restore)
-10. [What you may notice, and why](#what-you-may-notice-and-why)
-11. [What has been tried](#what-has-been-tried)
+8. [What is encrypted, and what is not](#what-is-encrypted-and-what-is-not)
+9. [When something goes wrong](#when-something-goes-wrong)
+10. [Backup and restore](#backup-and-restore)
+11. [What you may notice, and why](#what-you-may-notice-and-why)
+12. [What has been tried](#what-has-been-tried)
 
 ## The web pages
 
@@ -47,8 +48,9 @@ address book that only they can see.
 - The **username** cannot be changed later. It cannot have spaces or `@`, `:`
   and `/`.
 - A **web password** is optional. With it, a member can sign in and see their
-  own devices and calendars, and change that password. They cannot change
-  anything else there. Apps never use the web password.
+  own devices and calendars, change that password, and set up a device of their
+  own again that never connected. They cannot change anything else there. Apps
+  never use the web password.
 - If a member forgets the web password, set a new one on the page of that
   person.
 - If the admin forgets theirs, `altay password <name>` on the machine at home
@@ -71,8 +73,15 @@ touching the others, and you see when each was last at home.
 
 Under **Devices**, choose **Add a device**, then the person and the app. The
 password is four words, such as `walnut-candle-oyster-velvet`. It is shown only
-once, and nobody has to remember it. If it is lost, remove the device and add it
-again. Capital letters, spaces and hyphens in it do not matter.
+once, and nobody has to remember it. Capital letters, spaces and hyphens in it
+do not matter.
+
+**The page was closed too early, or the password is lost?** Open the device. As
+long as it never connected, its page says so and has **Set up again**: the
+device gets a new password, and the old one stops working. With a public server,
+Home does not hear of a phone that connects only there. So the page asks first,
+because such a phone stops syncing until you have set it up again. A device that
+Home has seen has to be removed and added again.
 
 A device can be added only when Altay has a name and a valid certificate.
 
@@ -81,15 +90,31 @@ it appears on all their devices. In DAVx5 it has to be switched on first.
 
 ### iPhone
 
-The profile sets up calendars and contacts together:
+A profile sets up calendars and contacts together. Nobody has to sign in on the
+iPhone for it, so this is also the way for the phone of a child:
 
-1. On the iPhone, open the pages in Safari and sign in as admin.
-2. Add the device there, and choose **Get iPhone profile**. Allow the download.
+1. On a computer in your home network, add the device. The page shows a QR code.
+2. Connect the iPhone to the Wi-Fi at home, open **Camera**, point it at the
+   code and tap the link. Without a camera, type the address below the code in
+   Safari. Allow the download.
 3. Open **Settings**, then **Profile Downloaded**, and install it.
-4. Sign out of the pages again if it is not your phone.
+4. When the calendars are there, choose **Done** on the computer.
 
-The profile has the password in it. Altay forgets it after some minutes; do not
-keep a copy.
+The address works for 15 minutes, and only for 5 after the profile was loaded.
+**New address** makes another one and ends the one before. If the iPhone says
+that the address does not work, its time was over.
+
+If Safari cannot open the address, or shows an empty page, the iPhone is not in
+your home network. If you have opened the pages as `localhost`, there is no
+code, because no phone can open that address: use the name of Altay instead.
+
+On the iPhone itself, open the pages in Safari, sign in and add the device
+there. Then the page has a button instead of the code. Sign out of the pages
+again if it is not your phone.
+
+The profile has the password in it, so the address is a secret as long as it
+works. If you have opened the pages with `http://`, the profile crosses your
+home network without encryption. Do not keep a copy.
 
 By hand: in **Settings**, **Apps**, **Calendar**, open the accounts, add an
 account of the type **CalDAV**, and enter the server, the username and the
@@ -101,9 +126,9 @@ iPhone makes one. It is then under **Calendars** as "Reminders".
 
 ### Mac
 
-Open the pages on the Mac, add the device, download the profile and open it.
-Then search for **Device Management** in **System Settings** and install it
-there.
+Open the pages on the Mac, add the device, download the profile and open it. Or
+add it somewhere else, and open the address from the page on the Mac. Then
+search for **Device Management** in **System Settings** and install it there.
 
 Users of other servers report that the Contacts app of the Mac shows only one
 address book of an account. An iPhone shows all of them.
@@ -114,7 +139,11 @@ address book of an account. An iPhone shows all of them.
    network permission" when it asks.** Without it, DAVx5 cannot reach Altay at
    home.
 2. Add an account with **Login with URL and user name**. Enter the address, the
-   username and the password from the page.
+   username and the password from the page. If you have opened the page on the
+   phone itself, **Open DAVx5** fills them in. On a computer the page has a QR
+   code that does the same, for a scanner app that can open links of other apps,
+   such as Binary Eye. Both come from the source and the manual of DAVx5 and
+   were not tried on a phone yet.
 3. DAVx5 proposes the username as the name of the account. Enter your email
    address instead, because this name becomes the organizer of your events with
    guests.
@@ -233,6 +262,11 @@ somebody else; the pages show the real owner.
 
 The name and the color are the same for everybody. Whoever may change a calendar
 may also change these.
+
+**Replace the encryption key** on the page of a calendar stores changes from
+then on with a new key. What was stored before can still be read with the old
+one. You seldom need it: when a public server is removed because somebody may
+have had access to it, Altay replaces the keys of all calendars by itself.
 
 ### Somebody deletes a shared calendar
 
@@ -360,6 +394,21 @@ anything.
 
 If you do not know why the connection is down, the same page helps. When nobody
 answers, it says which address Home tries and what to look at.
+
+## What is encrypted, and what is not
+
+| # | Where                       | What protects the data                                                                                                                                                                                                                      |
+| - | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | Between apps and Altay      | HTTPS. Without it, calendars and contacts are refused                                                                                                                                                                                       |
+| 2 | Between Home and the Facade | TLS, and each accepts only the other one that it was paired with                                                                                                                                                                            |
+| 3 | On the disk of the Facade   | Events, contacts and names of calendars are encrypted. A copy of the disk still shows how many devices and entries there are, about how large they are and when they changed. It also has your public name and the key of the certificate   |
+| 4 | In a Facade that is running | **Not protected from someone who controls the server.** The Facade can open the data of a person while one of their devices is syncing. Someone who breaks in can read it then, and learn the passwords of these devices. Phones sync often |
+| 5 | At Home, and in backups     | **Not protected.** The keys are stored with the data. Whoever has the machine or a backup can read everything                                                                                                                               |
+
+So choose a public server that you trust, or run only Home. After a break-in,
+Altay replaces the keys and has the certificate revoked, and you add the devices
+again. [The steps](#the-public-server-was-broken-into) are below. What somebody
+has read by then stays read.
 
 ## When something goes wrong
 
@@ -538,7 +587,7 @@ Linux ran in a virtual machine, with an invented family.
 | # | What                            | How it was tried                                                                                                                                                                                                                                                                                                                                       |
 | - | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 1 | iPhone                          | Calendar, Contacts and Reminders of iOS 27.2 in the simulator of Apple, with accounts that were entered by hand. The simulator leaves out the switch for calendars, so a script set it. Also changing between Home and the public server, and an interrupted connection                                                                                |
-| 2 | The profile for iPhone          | Safari in the simulator loads it, and it appears in Settings. The simulator makes no accounts from a profile, so **whether it sets up the accounts is not known**                                                                                                                                                                                      |
+| 2 | The profile for iPhone          | Safari in the simulator loads it, and it appears in Settings. The simulator makes no accounts from a profile, so **whether it sets up the accounts is not known**. The QR code was read by another program from pictures of the page, not by the camera of an iPhone                                                                                   |
 | 3 | Mac                             | Only with requests that were recorded from Apple apps and published by others, some of them years old. The profile was not tried on a Mac                                                                                                                                                                                                              |
 | 4 | DAVx5                           | Version 4.5.24 on Android 17 in the emulator, with Etar, OpenTasks and the contacts app of Android: setting up, events and contacts, the first download of tasks, sharing, conflicts, interruptions, a restart of Altay, and changing between Home and the public server. Not tried: battery saving, older versions of Android and other calendar apps |
 | 5 | Thunderbird                     | Version 153.9 on Debian 13: setting up, events, tasks and contacts, sharing, conflicts, interruptions, a restart of Altay                                                                                                                                                                                                                              |

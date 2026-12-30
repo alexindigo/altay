@@ -1,0 +1,382 @@
+// The profile on its way from the page to the phone, and every place where a person could get stuck.
+import { assert, assertEquals, assertMatch } from '@std/assert';
+import { DEVICE_PASSWORD } from '../../../web/dev/home.ts';
+import { HOME, type Page } from './chromium.ts';
+import { readCodes } from './qr-reader.ts';
+import { type Start, withWorld } from './world.ts';
+
+const PROFILE = 'application/x-apple-aspen-config';
+const ADDRESS = /^http:\/\/altay\.home\/p\/([a-z]{4}-){2}[a-z]{4}$/;
+const LINES = ['commodore-earthworm-', 'amusement-chamomile'] as const;
+
+/** What a camera sees on the screen. */
+async function scan(page: Page): Promise<string[]> {
+  const file = await Deno.makeTempFile({ suffix: '.png' });
+  try {
+    await page.picture(file);
+    return await readCodes(file);
+  } finally {
+    await Deno.remove(file);
+  }
+}
+
+const addressOn = (page: Page) =>
+  page.evaluate<string>(`document.querySelector('.address').textContent`);
+
+Deno.test('handover', async (t) => {
+  await withWorld(async ({ open, chromium }) => {
+    async function step(
+      name: string,
+      start: Partial<Start>,
+      work: (page: Page) => Promise<void>,
+    ): Promise<void> {
+      await t.step(name, async () => {
+        const page = await open({
+          scenario: 'everyday',
+          hash: '#/devices/add/jun',
+          named: true,
+          ...start,
+        });
+        try {
+          await work(page);
+          assertEquals(page.errors, []);
+          assertEquals(page.outside, []);
+        } finally {
+          await page.close();
+        }
+      });
+    }
+
+    // Somebody who has never signed in.
+    const phone = await chromium.open({ phone: true });
+    await phone.goto(`http://${HOME}/dev/`);
+    const get = (address: string) =>
+      phone.evaluate<{ status: number; type: string }>(`(async () => {
+        const answer = await fetch(${JSON.stringify(address)});
+        return { status: answer.status, type: answer.headers.get('content-type') };
+      })()`);
+    const statusOf = async (address: string) => (await get(address)).status;
+
+    await step(
+      'a phone gets the profile without signing in',
+      {},
+      async (page) => {
+        await page.click('Set up iPhone');
+        await page.title('Connect iPhone');
+        const codes = await scan(page);
+        assertEquals(codes.length, 1, 'there is no QR code on the page');
+        assertMatch(codes[0], ADDRESS);
+        assertEquals(await addressOn(page), codes[0]);
+        await page.sees('until 10:57 AM');
+        // The button is for the phone itself, and this is none.
+        assertEquals(await page.has('Get iPhone profile'), false);
+        assertEquals(await get(codes[0]), { status: 200, type: PROFILE });
+        await page.click('Done');
+        await page.title('Devices');
+        await page.waitFor(
+          `(async () => (await fetch(${
+            JSON.stringify(codes[0])
+          })).status === 404)()`,
+          'the end of the address after Done',
+        );
+      },
+    );
+
+    await step(
+      'a camera reads the code in both themes and sizes',
+      {},
+      async (page) => {
+        await page.click('Set up iPhone');
+        await page.title('Connect iPhone');
+        const address = await addressOn(page);
+        for (const phone of [false, true]) {
+          for (const dark of [false, true]) {
+            await page.show({ phone, dark });
+            assertEquals(
+              await scan(page),
+              [address],
+              JSON.stringify({ phone, dark }),
+            );
+            // About 6 cm on a usual screen: enough for a camera 60 cm away.
+            assert(
+              await page.evaluate<number>(
+                `document.querySelector('.qr').getBoundingClientRect().width`,
+              ) >= 260,
+            );
+          }
+        }
+      },
+    );
+
+    await step('a new address when the time is over', {
+      scenario: 'short-address',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      const old = await addressOn(page);
+      await page.sees('The time is over.');
+      assertEquals(await scan(page), []);
+      assertEquals(await statusOf(old), 404);
+      await page.click('New address');
+      await page.waitFor(`document.querySelector('.qr')`);
+      const [fresh] = await scan(page);
+      assertMatch(fresh, ADDRESS);
+      assert(fresh !== old);
+      assertEquals(await statusOf(fresh), 200);
+      await page.waitFor(`document.activeElement.tagName === 'H1'`);
+      // Also before the time is over: the phone may have been too late.
+      await page.click('New address');
+      await page.waitFor(
+        `document.querySelector('.address').textContent !== ${
+          JSON.stringify(fresh)
+        }`,
+      );
+      assertEquals(await statusOf(fresh), 404);
+      assertEquals(await statusOf(await addressOn(page)), 200);
+    });
+
+    await step(
+      'a new address that fails says why, and can be tried again',
+      {},
+      async (page) => {
+        await page.click('Set up iPhone');
+        await page.title('Connect iPhone');
+        await page.answerNext(500, { error: 'internal', message: 'Not now.' });
+        await page.click('New address');
+        await page.sees('Not now.');
+        await page.click('New address');
+        await page.waitFor(
+          `!document.querySelector('.outcome.problem')?.textContent`,
+        );
+      },
+    );
+
+    await step('on the iPhone itself there is the button, and no code', {
+      agent: 'iphone',
+    }, async (page) => {
+      await page.show({ phone: true });
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      assertEquals(await scan(page), []);
+      const [href, download] = await page.evaluate<[string, string | null]>(
+        `(() => {
+        const button = document.querySelector('a.primary');
+        return [button.href, button.getAttribute('download')];
+      })()`,
+      );
+      assertMatch(href, ADDRESS);
+      // Safari would only save the file.
+      assertEquals(download, null);
+      assertEquals(await get(href), { status: 200, type: PROFILE });
+      // The button is wrong for the phone of somebody else.
+      await page.click('For another iPhone');
+      await page.sees('Do not use the button.');
+      assertEquals(await addressOn(page), href);
+    });
+
+    await step('from an address that no phone can open it says so', {
+      named: false,
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.sees('The iPhone cannot get the profile from here');
+      await page.sees('https://sync.vale.example/');
+      assertEquals(await scan(page), []);
+      await page.click('Set it up by hand instead');
+      await page.sees(LINES[0]);
+    });
+
+    await step(
+      'a Mac has the button, and the address for another one',
+      {},
+      async (page) => {
+        await page.click('Set up Mac');
+        await page.title('Connect Mac');
+        assertEquals(await scan(page), []);
+        assertEquals(
+          await page.evaluate(`document.querySelector('a.primary').href`),
+          await addressOn(page),
+        );
+        assertEquals(await statusOf(await addressOn(page)), 200);
+      },
+    );
+
+    await step(
+      'Done while a new address is made: that one ends too',
+      {},
+      async (page) => {
+        await page.click('Set up iPhone');
+        await page.title('Connect iPhone');
+        // Notes what was made and ended, in the order in which it ends.
+        await page.evaluate(`(() => {
+        const real = window.fetch;
+        window.asked = [];
+        window.fetch = async (url, init) => {
+          const answer = await real(url, init);
+          const body = await answer.clone().json().catch(() => null);
+          window.asked.push([init.method, body?.path]);
+          return answer;
+        };
+      })()`);
+        await page.hold();
+        await page.click('New address');
+        await page.waitFor('window.letGo');
+        await page.click('Done');
+        await page.title('Devices');
+        await page.release();
+        await page.waitFor(
+          `['POST', 'DELETE'].every((method) => window.asked.some(([one]) => one === method))`,
+          'the new address and the end of it',
+        );
+        const made = await page.evaluate<string>(
+          `window.asked.find(([method]) => method === 'POST')[1]`,
+        );
+        assertEquals(await statusOf(`http://${HOME}${made}`), 404);
+      },
+    );
+
+    await step('details that are too long for a code are still there as text', {
+      scenario: 'long-name',
+    }, async (page) => {
+      await page.click('Set up DAVx5');
+      await page.title('Connect DAVx5');
+      await page.sees(LINES[0]);
+      await page.click('Fill it in with a QR code');
+      await page.sees('This is too long for a QR code.');
+      assertEquals(await scan(page), []);
+    });
+
+    await step('while the link is down the old password is named', {
+      scenario: 'unconnected-down',
+      hash: '#/devices/jun-new',
+    }, async (page) => {
+      await page.click('Set up again');
+      await page.waitFor(`document.querySelector('dialog')`);
+      await page.click('Set up again');
+      await page.title('Connect iPhone');
+      await page.click('Done');
+      await page.title('Devices');
+      await page.sees("Jun's new iPhone / New password not everywhere yet");
+    });
+
+    const davx5 = `davx5://jun:${DEVICE_PASSWORD}@sync.vale.example/`;
+
+    await step(
+      'DAVx5 gets a code with everything, for a scanner that can open it',
+      {},
+      async (page) => {
+        await page.click('Set up DAVx5');
+        await page.title('Connect DAVx5');
+        assertEquals(await scan(page), []);
+        await page.sees(LINES[1]);
+        await page.click('Fill it in with a QR code');
+        assertEquals(await scan(page), [davx5]);
+      },
+    );
+
+    await step('on an Android phone DAVx5 opens at once', {
+      agent: 'android',
+    }, async (page) => {
+      await page.click('Set up DAVx5');
+      await page.title('Connect DAVx5');
+      assertEquals(
+        await page.evaluate(`document.querySelector('a.primary').href`),
+        davx5,
+      );
+      assertEquals(await page.has('Fill it in with a QR code'), false);
+    });
+
+    await step('a device that never connected is set up again', {
+      scenario: 'unconnected-local',
+      hash: '#/devices/jun-new',
+    }, async (page) => {
+      await page.sees('Not connected yet');
+      await page.click('Set up again');
+      await page.title('Connect iPhone');
+      await page.sees("Jun's new iPhone");
+      assertEquals(await statusOf(await addressOn(page)), 200);
+      await page.click('People');
+      await page.sees('Close this setup?');
+      await page.click('Stay here');
+      await page.click('Done');
+      await page.title('Devices');
+      // Still one, under its name.
+      assertEquals(
+        await page.evaluate(
+          `[...document.querySelectorAll('.identity')].filter((one) => one.textContent.includes("Jun's new iPhone")).length`,
+        ),
+        1,
+      );
+      await page.click("Jun's new iPhone");
+      await page.sees('Not connected yet');
+    });
+
+    await step(
+      'with a public server it asks first, because Home may not know',
+      {
+        scenario: 'unconnected',
+        hash: '#/devices/jun-new',
+      },
+      async (page) => {
+        await page.sees('Home has not seen this device yet');
+        await page.click('Set up again');
+        await page.sees('If the device is already in use away from home');
+        await page.press('Escape');
+        await page.waitFor(`!document.querySelector('dialog')`);
+        assertEquals(await page.focused(), 'Set up again');
+        await page.title("Jun's new iPhone");
+        await page.click('Set up again');
+        await page.waitFor(`document.querySelector('dialog')`);
+        await page.click('Set up again');
+        await page.title('Connect iPhone');
+      },
+    );
+
+    await step('a member sets up their own iPhone on the iPhone', {
+      scenario: 'unconnected-local',
+      hash: '#/my/devices/jun-new',
+      as: 'jun',
+      agent: 'iphone',
+    }, async (page) => {
+      await page.click('Set up again');
+      await page.title('Connect iPhone');
+      const href = await page.evaluate<string>(
+        `document.querySelector('a.primary').href`,
+      );
+      assertEquals(await statusOf(href), 200);
+      await page.click('New address');
+      await page.waitFor(
+        `document.querySelector('a.primary').href !== ${JSON.stringify(href)}`,
+      );
+      await page.click('Done');
+      await page.title('My devices');
+      await page.sees("Jun's new iPhone");
+    });
+
+    await step('a device in use is not set up again', {
+      hash: '#/devices/jun-phone',
+    }, async (page) => {
+      await page.title("Jun's Pixel 8");
+      assertEquals(await page.has('Set up again'), false);
+      assertEquals(await page.has('Remove device'), true);
+    });
+
+    await step('it connected while the page was open', {
+      scenario: 'unconnected-local',
+      hash: '#/devices/jun-new',
+    }, async (page) => {
+      await page.sees('Not connected yet');
+      await page.answerNext(409, {
+        error: 'in_use',
+        message: 'This device has connected already.',
+      });
+      await page.click('Set up again');
+      await page.sees('This device has connected already.');
+      await page.title("Jun's new iPhone");
+      // Nothing is lost here, so nobody is asked.
+      await page.click('People');
+      await page.title('People');
+    });
+
+    await phone.close();
+  });
+});

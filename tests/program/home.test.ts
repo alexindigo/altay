@@ -3,6 +3,7 @@ import {
   assertEquals,
   assertRejects,
   assertStringIncludes,
+  equal,
 } from '@std/assert';
 import { databaseIn } from '#altay/program/data-folder.ts';
 import { run } from '#altay/store/database.ts';
@@ -90,8 +91,9 @@ Deno.test('who only reads changes nothing on the disk, and is seen all the same'
     cookie = browser.cookie;
     const person = await addDevice(browser);
     assertEquals(await seenIn(browser), [null]);
-    const before = files();
+    // Only the first connection of a device is written, at once.
     const calendar = await calendarOf({ send: home.send }, person);
+    const before = files();
     const list = await home.send('PROPFIND', calendar, {
       person,
       headers: { depth: '1' },
@@ -100,7 +102,8 @@ Deno.test('who only reads changes nothing on the disk, and is seen all the same'
     assertEquals(list.status, 207);
     seen = await seenIn(browser);
     assert(seen[0] !== null);
-    assertEquals(files(), before);
+    // Not `assertEquals`: it would try to show the difference.
+    files().forEach((bytes, index) => assert(equal(bytes, before[index])));
   });
   // The time is not lost when Home is stopped.
   await folder.run(async (home) => {

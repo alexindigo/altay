@@ -42,6 +42,9 @@ Deno.test('an app and a browser that only read make Home write nothing', async (
     body: { person: jun.id, kind: 'davx5' },
   });
   const phone = { id: device.id, username: 'jun', password };
+  // Only the first connection of a device is written at once.
+  const first = node.clock.time;
+  await openNamed(node, phone, "Jun's calendar");
   let commits = 0;
   node.store.onCommit(() => commits++);
   for (let i = 1; i <= 3; i++) {
@@ -51,7 +54,7 @@ Deno.test('an app and a browser that only read make Home write nothing', async (
     await jun.browser.call('GET /my/devices');
     // Whatever was only put off would have its turn now.
     await node.store.write(() => Promise.resolve());
-    assertEquals(commits, 0);
+    assertEquals([commits, await seenIn(node)], [0, [first]]);
 
     // The pages know the times all the same.
     const now = node.clock.time;

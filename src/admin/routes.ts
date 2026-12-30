@@ -46,7 +46,13 @@ import { isReady, viewOverview, viewServer } from './overview.ts';
 import { moveServer, pairServer, unpairServer } from './pairing.ts';
 import { Refusal } from './refusal.ts';
 import * as shapes from './shapes.ts';
-import type { DeviceList, Recovery, Routes, Server } from './types.ts';
+import type {
+  DeviceList,
+  Recovery,
+  Routes,
+  Server,
+  Surroundings,
+} from './types.ts';
 import { cleanColor, cleanName } from './values.ts';
 
 type Run<Name extends RouteName, Asker> = (
@@ -97,6 +103,15 @@ function deviceList(home: Administration): Promise<DeviceList> {
 
 function serverOf({ server, address, now }: Administration): Server {
   return viewServer(server, address, now);
+}
+
+/** With what the page of one device has to know if Home has never seen it. */
+async function devicePage<View>(
+  home: Administration,
+  view: (db: Database) => Promise<View>,
+): Promise<View & Surroundings> {
+  const hasAway = home.server.link() !== null;
+  return { ...await look(home, view), hasAway };
 }
 
 /** `null` without a public server, and when its clock was never read. */
@@ -151,7 +166,28 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
   'GET /my/devices/:device': person(
     nothing,
     ({ home, visitor, path: [device] }) =>
-      look(home, (db) => viewMyDevice(db, visitor.person.id, device)),
+      devicePage(home, (db) => viewMyDevice(db, visitor.person.id, device)),
+  ),
+  'POST /my/devices/:device/setup': creates(
+    person(
+      nothing,
+      ({ home, visitor, path: [device] }) =>
+        home.setUpAgain(device, visitor.person.id),
+    ),
+  ),
+  'POST /my/devices/:device/profile': creates(
+    person(
+      shapes.renewProfile,
+      ({ home, visitor, body, path: [device] }) =>
+        home.renewProfile(device, visitor.person.id, body),
+    ),
+  ),
+  'DELETE /my/devices/:device/profile': person(
+    nothing,
+    async ({ home, visitor, path: [device] }) => {
+      await home.endProfile(device, visitor.person.id);
+      return null;
+    },
   ),
   'GET /my/collections': person(
     nothing,
@@ -224,23 +260,38 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
   ),
   'GET /devices/:device': admin(
     nothing,
-    ({ home, path: [id] }) => look(home, (db) => viewDevice(db, id)),
+    ({ home, path: [id] }) => devicePage(home, (db) => viewDevice(db, id)),
   ),
   'PATCH /devices/:device': admin(
     shapes.deviceChange,
     async ({ home, body, path: [id] }) => {
       await renameDevice(home.store, id, cleanName(body.name));
-      return await look(home, (db) => viewDevice(db, id));
+      return await devicePage(home, (db) => viewDevice(db, id));
     },
   ),
   'DELETE /devices/:device': admin(nothing, async ({ home, path: [id] }) => {
     await home.removeDevice(id);
     return await deviceList(home);
   }),
-  'DELETE /profiles/:ticket': admin(nothing, ({ home, path: [ticket] }) => {
-    home.profiles.drop(ticket);
-    return Promise.resolve(null);
-  }),
+  'POST /devices/:device/setup': creates(
+    admin(
+      nothing,
+      ({ home, path: [device] }) => home.setUpAgain(device, null),
+    ),
+  ),
+  'POST /devices/:device/profile': creates(
+    admin(
+      shapes.renewProfile,
+      ({ home, body, path: [device] }) => home.renewProfile(device, null, body),
+    ),
+  ),
+  'DELETE /devices/:device/profile': admin(
+    nothing,
+    async ({ home, path: [device] }) => {
+      await home.endProfile(device, null);
+      return null;
+    },
+  ),
 
   'GET /collections': admin(nothing, ({ home }) => look(home, listCollections)),
   'POST /collections': creates(

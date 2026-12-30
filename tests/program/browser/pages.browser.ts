@@ -1,7 +1,9 @@
 // The built pages with a whole Home behind them, in a real browser: from the code in the log to a phone that syncs.
 //   deno task test:pages     needs `web/dist` and Chromium
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
-import { startChromium } from '../../web/browser/chromium.ts';
+import { HOME, startChromium } from '../../web/browser/chromium.ts';
+import { readCodes } from '../../web/browser/qr-reader.ts';
+import { until } from '../household.ts';
 import { event, HomeFolder, ICS, NAME } from '../setup.ts';
 
 Deno.test('from the code in the log to a phone that syncs', async () => {
@@ -54,6 +56,55 @@ Deno.test('from the code in the log to a phone that syncs', async () => {
         body: event('a', 'Lunch'),
       });
       assertEquals(saved.status, 201);
+
+      // From the screen of a computer to a phone on which nobody has signed in.
+      const named = `http://${HOME}:${home.ports.http}`;
+      const computer = await chromium.open();
+      await computer.goto(`${named}/`);
+      await computer.fill('Username', 'ada');
+      await computer.fill('Web password', 'a long web password');
+      await computer.click('Sign in');
+      await computer.title('Overview');
+      await computer.goto(`${named}/#/devices/add`);
+      await computer.title('Add a device');
+      await computer.click('Set up iPhone');
+      await computer.title('Connect iPhone');
+      const picture = `${folder.dir}/screen.png`;
+      await computer.picture(picture);
+      const [address] = await readCodes(picture);
+      const phone = await chromium.open({ phone: true });
+      await phone.goto(`${named}/p/bdkm-rtwx-hjqs`);
+      await phone.title('This address does not work');
+      await phone.sees('choose Set up again');
+      // The page above may connect to nothing, so somebody else asks.
+      const load = async () => {
+        const answer = await fetch(address.replace(HOME, '127.0.0.1'));
+        return { status: answer.status, text: await answer.text() };
+      };
+      const { status, text: profile } = await load();
+      assertEquals(status, 200);
+      const inside = (key: string) =>
+        new RegExp(`<key>${key}</key>\\s*<string>([^<]+)`).exec(profile)![1];
+      assertEquals(inside('CalDAVHostName'), NAME);
+      const answer = await home.send('PROPFIND', '/dav/calendars/ada/', {
+        headers: { depth: '0' },
+        person: {
+          username: inside('CardDAVUsername'),
+          password: inside('CardDAVPassword'),
+        },
+      });
+      assertEquals(answer.status, 207);
+      await answer.body?.cancel();
+      await computer.click('Done');
+      await computer.title('Devices');
+      await until(
+        async () => (await load()).status === 404,
+        'the end of the address after Done',
+      );
+      assertEquals([...computer.errors, ...phone.errors], []);
+      assertEquals([...computer.outside, ...phone.outside], []);
+      await computer.close();
+      await phone.close();
       assertEquals(page.errors, []);
       assertEquals(page.outside, []);
     });

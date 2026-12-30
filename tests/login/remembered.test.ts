@@ -57,3 +57,23 @@ Deno.test('what nobody uses for a day is forgotten', async () => {
   now = 5 + UNUSED_MS;
   assertEquals(memory.find(slot('a')), null);
 });
+
+Deno.test('a clock that is set back keeps nothing for longer, wherever it stands in the list', async () => {
+  let now = 0;
+  const memory = new Remembered(() => now);
+  await memory.keep(slot('a'), RESULT);
+  memory.settle(slot('a'), true);
+  now = UNUSED_MS / 2;
+  await memory.keep(slot('b'), RESULT);
+  memory.settle(slot('b'), true);
+  now = 0;
+  assertEquals(await memory.find(slot('a')), RESULT);
+  now = UNUSED_MS;
+  assertEquals(memory.find(slot('b')), null);
+  // Also when the first sign of it is a new entry.
+  await memory.keep(slot('c'), RESULT);
+  now = 0;
+  await memory.keep(slot('d'), RESULT);
+  now = UNUSED_MS;
+  assertEquals(memory.find(slot('c')), null);
+});

@@ -1,7 +1,8 @@
 // Configuration profiles for iPhone and Mac: both accounts in one file. It has the password in it, so it is kept in
 // memory only, and only for minutes.
 import type { Id } from '#altay/contract/ids.ts';
-import { newSecret } from './browser.ts';
+import { cleanCode, newCode } from './handover-code.ts';
+import type { Timestamp } from './types.ts';
 
 /** Where apps find Altay. */
 export type Address = { name: string; port: number };
@@ -90,13 +91,13 @@ export const AGAIN_MS = 5 * 60_000;
 type Waiting = {
   text: string;
   device: Id;
-  until: number;
+  until: Timestamp;
   /** Asked for already. */
   isTaken?: boolean;
   timer: ReturnType<typeof setTimeout>;
 };
 
-/** Profiles that wait for the browser of the admin. */
+/** Profiles that wait for the phone. The code is all that somebody needs to get one. */
 export class Profiles {
   readonly #clock: () => number;
   readonly #waiting = new Map<string, Waiting>();
@@ -105,42 +106,48 @@ export class Profiles {
     this.#clock = clock;
   }
 
-  /** Returns the ticket. */
-  add(device: Id, text: string): string {
+  /** One for each device: the code before this one ends. */
+  add(device: Id, text: string): { code: string; until: Timestamp } {
     this.#dropOld();
-    const ticket = newSecret();
-    this.#keep(ticket, { text, device, until: this.#clock() + PROFILE_MS });
-    return ticket;
+    this.dropDevice(device);
+    const code = newCode();
+    const until = this.#clock() + PROFILE_MS;
+    this.#keep(code, { text, device, until });
+    return { code, until };
   }
 
-  /** Again only within minutes, and never longer than without the first request. */
-  take(ticket: string): string | null {
+  /**
+   * Again only within minutes, and never longer than without the first request. `typed`: a code in any spelling that
+   * `cleanCode` knows.
+   */
+  take(typed: string): string | null {
     this.#dropOld();
-    const found = this.#waiting.get(ticket);
-    if (found === undefined) return null;
+    const code = cleanCode(typed);
+    const found = code === null ? undefined : this.#waiting.get(code);
+    if (code === null || found === undefined) return null;
     const { text, device, isTaken } = found;
     if (!isTaken) {
       const until = Math.min(found.until, this.#clock() + AGAIN_MS);
-      this.drop(ticket);
-      this.#keep(ticket, { text, device, until, isTaken: true });
+      this.#drop(code);
+      this.#keep(code, { text, device, until, isTaken: true });
     }
     return text;
   }
 
-  #keep(ticket: string, one: Omit<Waiting, 'timer'>): void {
+  #keep(code: string, one: Omit<Waiting, 'timer'>): void {
     // Also when nobody asks for anything any more.
     const wait = one.until - this.#clock();
-    const timer = setTimeout(() => this.drop(ticket), wait);
+    const timer = setTimeout(() => this.#drop(code), wait);
     Deno.unrefTimer(timer);
-    this.#waiting.set(ticket, { ...one, timer });
+    this.#waiting.set(code, { ...one, timer });
   }
 
-  drop(ticket: string): void {
-    clearTimeout(this.#waiting.get(ticket)?.timer);
-    this.#waiting.delete(ticket);
+  #drop(code: string): void {
+    clearTimeout(this.#waiting.get(code)?.timer);
+    this.#waiting.delete(code);
   }
 
-  /** The password in it is worth nothing any more. */
+  /** Nobody needs it any more, or the password in it is worth nothing. */
   dropDevice(device: Id): void {
     this.#dropWhere((one) => one.device === device);
   }
@@ -155,8 +162,8 @@ export class Profiles {
   }
 
   #dropWhere(isGone: (waiting: Waiting) => boolean): void {
-    for (const [ticket, waiting] of this.#waiting) {
-      if (isGone(waiting)) this.drop(ticket);
+    for (const [code, waiting] of this.#waiting) {
+      if (isGone(waiting)) this.#drop(code);
     }
   }
 }

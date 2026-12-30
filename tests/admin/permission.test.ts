@@ -19,6 +19,9 @@ const PERSON: RouteName[] = [
   'DELETE /session',
   'GET /my/devices',
   'GET /my/devices/:device',
+  'POST /my/devices/:device/setup',
+  'POST /my/devices/:device/profile',
+  'DELETE /my/devices/:device/profile',
   'GET /my/collections',
   'PUT /my/password',
   'GET /my/sessions',
@@ -33,13 +36,15 @@ type Target = { path: string[]; body?: unknown };
 
 async function targets(
   { web, mara, jun, family }: Household,
-): Promise<{ of: Record<string, Target>; secrets: string[] }> {
+): Promise<
+  { of: Record<string, Target>; secrets: string[]; profile: string }
+> {
   const { browser } = mara;
   const setup = await browser.call('POST /devices', {
     body: { person: mara.id, kind: 'iphone', name: "Mara's secret phone" },
   });
   const device = setup.device.id;
-  const ticket = setup.profile!.split('/').at(-1)!;
+  const profile = setup.profile!.path;
   const [session] = await browser.call('GET /my/sessions');
   const { id: calendar } = await browser.call('POST /collections', {
     body: {
@@ -60,7 +65,16 @@ async function targets(
     'POST /devices': one([], { person: mara.id, kind: 'davx5' }),
     'PATCH /devices/:device': one([device], { name: 'Mine' }),
     '/devices/:device': one([device]),
-    '/profiles/:ticket': one([ticket]),
+    '/devices/:device/setup': one([device]),
+    'POST /devices/:device/profile': one([device], {
+      password: setup.password,
+    }),
+    'DELETE /devices/:device/profile': one([device]),
+    '/my/devices/:device/setup': one([device]),
+    'POST /my/devices/:device/profile': one([device], {
+      password: setup.password,
+    }),
+    'DELETE /my/devices/:device/profile': one([device]),
     'POST /collections': one([], {
       name: 'x',
       color: '#108176',
@@ -100,12 +114,12 @@ async function targets(
     calendar,
     'Surprise',
     device,
-    ticket,
+    profile,
     session.id,
     setup.password,
     web.node.dir,
   ];
-  return { of, secrets };
+  return { of, secrets, profile };
 }
 
 const targetOf = (of: Record<string, Target>, name: RouteName): Target =>
@@ -126,7 +140,7 @@ Deno.test('the table of who may ask is the one of the types', () => {
       : 'admin';
     assertEquals(ROUTES[name].who, expected, name);
   }
-  assertEquals(names.length, 48);
+  assertEquals(names.length, 53);
 });
 
 Deno.test('every route has its file, and there are no others', () => {
@@ -136,8 +150,7 @@ Deno.test('every route has its file, and there are no others', () => {
       const [, pattern, method] = /^api\/v1(\/.*)\/([a-z]+)\.ts$/.exec(path)!;
       return `${method.toUpperCase()} ${pattern.replaceAll('#', ':')}`;
     });
-  const expected = [...names, 'GET /profiles/:ticket'];
-  assertEquals(files.sort(), expected.sort());
+  assertEquals(files.sort(), names.sort());
 });
 
 /** Asks everything, and checks that nothing changed and nothing was told. */
@@ -147,7 +160,7 @@ async function askAll(
   routes: RouteName[],
   code: string,
 ): Promise<void> {
-  const { of, secrets } = await targets(all);
+  const { of, secrets, profile } = await targets(all);
   const before = await dump(all.web.node);
   for (const name of routes) {
     const { status, text, headers } = await browser.raw(
@@ -159,14 +172,9 @@ async function askAll(
     assertEquals(headers.get('set-cookie'), null);
     requireSilence(text, secrets, name);
   }
-  const ticket = targetOf(of, 'DELETE /profiles/:ticket').path;
-  const profile = await browser.send('GET', `/profiles/${ticket}`);
-  assertEquals(JSON.parse(profile.text).error, code);
-  requireSilence(profile.text, secrets, 'profile');
   assertEquals(await dump(all.web.node), before);
-  // The refused requests have not ended it either.
-  const own = await all.mara.browser.send('GET', `/profiles/${ticket}`);
-  assertEquals(own.status, 200);
+  // The refused requests have neither ended the address of the profile nor made another one.
+  assertEquals((await all.web.phone(profile)).status, 200);
 }
 
 Deno.test('a stranger gets nothing', async () => {
@@ -214,6 +222,8 @@ Deno.test('what belongs to others does not exist for a member', async () => {
   for (
     const [theirs, name] of [
       [device, 'GET /my/devices/:device'],
+      [device, 'POST /my/devices/:device/setup'],
+      [device, 'DELETE /my/devices/:device/profile'],
       [session, 'DELETE /my/sessions/:browser'],
     ] as const
   ) {

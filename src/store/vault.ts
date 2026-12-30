@@ -38,13 +38,21 @@ import { isSealable, moveItem, toResult } from './edit.ts';
 import type { Database } from './database.ts';
 import { readNode, saltOf } from './log.ts';
 import { currentKeyring, type Device, findPlace, openPlace } from './place.ts';
-import type { Store } from './store.ts';
+import { StorageFullError, type Store } from './store.ts';
 
 /** A new Facade has nothing to show until its first full exchange ends. Apps get 503. */
 export class NotFilledError extends NotNowError {
   override name = 'NotFilledError';
   constructor() {
     super('nothing is here yet');
+  }
+}
+
+/** The first connection of a device could not be written down, so it does not count. Apps get 503 and come again. */
+export class FirstUseError extends NotNowError {
+  override name = 'FirstUseError';
+  constructor() {
+    super('there is no room to note a new device');
   }
 }
 
@@ -77,18 +85,32 @@ export class StoreVault implements Vault {
     const salt = store.look(saltForApps);
     const attempt = { phrase, username, salt, address };
     const { verifier, unlock, settle } = await store.logins.open(attempt);
-    const device = await store.read(async (db) => {
+    const found = await store.read(async (db) => {
       const record = deviceByVerifier(db, verifier);
       if (record === undefined) return null;
       const keyring = await openKeyring(unlock, record);
       if (keyring.username !== username) return null;
       const { account } = keyring;
-      store.lastUse.noteDevice(db, record.device, store.clock());
-      return { id: record.device, unlock, account, username };
+      const isNoted = store.lastUse.noteDevice(
+        db,
+        record.device,
+        store.clock(),
+      );
+      return { isNoted, id: record.device, unlock, account, username };
     });
-    settle(device !== null);
-    if (device === null) return null;
+    settle(found !== null);
+    if (found === null) return null;
+    const { isNoted, ...device } = found;
+    if (!isNoted && !this.#storeFirstUse(device.id)) return null;
     return new StoredSession(store, this.#content, device);
+  }
+
+  #storeFirstUse(device: string): boolean {
+    try {
+      return this.#store.storeFirstUse(device);
+    } catch (error) {
+      throw error instanceof StorageFullError ? new FirstUseError() : error;
+    }
   }
 }
 

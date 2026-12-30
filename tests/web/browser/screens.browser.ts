@@ -46,8 +46,18 @@ async function follow(page: Page, steps: Screen['steps']): Promise<void> {
     await page.click('Somebody may have had access to it.');
     return await page.sees('remove each device and add it again');
   }
-  if (steps === 'code' || steps === 'person') {
+  if (steps === 'again') {
+    await page.click('Set up again');
+
+    return await page.title('Connect iPhone');
+  }
+  if (steps === 'over') {
+    await page.click('Set up iPhone');
+    return await page.sees('The time is over.');
+  }
+  if (steps === 'code' || steps === 'person' || steps === 'typed-code') {
     await page.fill('One-time code', SETUP_CODE);
+    if (steps === 'typed-code') return;
     await page.click('Continue');
     await page.title('Your account');
     if (steps === 'code') return;
@@ -59,6 +69,11 @@ async function follow(page: Page, steps: Screen['steps']): Promise<void> {
   }
   await page.click(`Set up ${steps.connect}`);
   await page.title(`Connect ${steps.connect}`);
+  if (steps.unfold) {
+    await page.evaluate(
+      `document.querySelectorAll('main details').forEach((one) => one.open = true)`,
+    );
+  }
 }
 
 async function accessibilityProblems(page: Page): Promise<string[]> {

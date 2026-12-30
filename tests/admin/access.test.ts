@@ -347,6 +347,7 @@ Deno.test('a removed device is out at once, and shown until the Facade knows', a
     name: "Jun's iPhone",
     person: { id: jun, name: 'Jun Vale', username: 'jun' },
     removedAt: node.clock.time,
+    again: false,
   };
   assertEquals(await node.read(pendingRemovals), [removal]);
   await refused(() => removeDevice(node.store, phone.id), 'not_found');

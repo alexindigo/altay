@@ -8,7 +8,10 @@
 // | 4  | POST   /setup/code                 | Anyone  | SetupCode        | null          | bad_code, paused, setup_done                |
 // | 5  | POST   /setup                      | Anyone  | Setup            | SignedIn      | bad_code, paused, setup_done                |
 // | 6  | GET    /my/devices                 | Person  |                  | MyDevice[]    |                                             |
-// | 7  | GET    /my/devices/:device         | Person  |                  | MyDeviceView  | not_found                                   |
+// | 7  | GET    /my/devices/:device         | Person  |                  | MyDevicePage  | not_found                                   |
+// | 50 | POST   /my/devices/:device/setup   | Person  |                  | DeviceSetup   | not_found, in_use, no_certificate           |
+// | 51 | POST   /my/devices/:device/profile | Person  | RenewProfile     | Profile       | not_found, no_certificate                   |
+// | 52 | DELETE /my/devices/:device/profile | Person  |                  | null          | not_found                                   |
 // | 8  | GET    /my/collections             | Person  |                  | AccessRow[]   |                                             |
 // | 9  | PUT    /my/password                | Person  | NewPassword      | null          | bad_password, paused                        |
 // | 10 | GET    /my/sessions                | Person  |                  | Browser[]     |                                             |
@@ -21,11 +24,12 @@
 // | 17 | DELETE /people/:person             | Admin   | RemovePerson     | null          | not_found, last_admin                       |
 // | 18 | GET    /devices                    | Admin   |                  | DeviceList    |                                             |
 // | 19 | POST   /devices                    | Admin   | NewDevice        | DeviceSetup   | no_certificate                              |
-// | 20 | GET    /devices/:device            | Admin   |                  | DeviceView    | not_found                                   |
-// | 21 | PATCH  /devices/:device            | Admin   | DeviceChange     | DeviceView    | not_found                                   |
+// | 20 | GET    /devices/:device            | Admin   |                  | DevicePage    | not_found                                   |
+// | 21 | PATCH  /devices/:device            | Admin   | DeviceChange     | DevicePage    | not_found                                   |
 // | 22 | DELETE /devices/:device            | Admin   |                  | DeviceList    | not_found                                   |
-// | 23 | GET    /profiles/:ticket           | Admin   |                  | (a file)      | not_found                                   |
-// | 24 | DELETE /profiles/:ticket           | Admin   |                  | null          |                                             |
+// | 53 | POST   /devices/:device/setup      | Admin   |                  | DeviceSetup   | not_found, in_use, no_certificate           |
+// | 23 | POST   /devices/:device/profile    | Admin   | RenewProfile     | Profile       | not_found, no_certificate                   |
+// | 24 | DELETE /devices/:device/profile    | Admin   |                  | null          | not_found                                   |
 // | 25 | GET    /collections                | Admin   |                  | Collection[]  |                                             |
 // | 26 | POST   /collections                | Admin   | NewCollection    | CollectionView|                                             |
 // | 27 | GET    /collections/:id            | Admin   |                  | CollectionView| not_found                                   |
@@ -57,10 +61,13 @@
 // | 46 | PUT    /settings                   | Admin   | Settings         | Settings      |                                             |
 // | 47 | DELETE /items/:item/refused/:version      | Admin |             | null          | not_found                                   |
 //
+// Beside them there is one address that is not under `/api/v1/` and needs no session: `GET /p/<code>`, the profile of
+// `Profile`. See `handover.ts`.
+//
 // Rules for all routes:
 //
-// - Requests and answers are JSON in UTF-8, except route 23. `null` is sent as status 204 without a body. Creating
-//   something answers 201, anything else 200. Every answer has `Cache-Control: no-store`.
+// - Requests and answers are JSON in UTF-8. `null` is sent as status 204 without a body. Creating something answers
+//   201, anything else 200. Every answer has `Cache-Control: no-store`.
 // - A failed request answers `Failure` with the status in `ERROR_STATUS`. Any route can also fail with
 //   `bad_request`, `invalid`, `bad_origin`, `storage_full` and `internal`; every route that is not for anyone with
 //   `signed_out`; every route for an admin with `admin_only`.
@@ -135,6 +142,8 @@ export const ERROR_STATUS = {
   collection_removed: 409,
   /** Home has no valid certificate, so no app could connect. */
   no_certificate: 409,
+  /** Home has seen the device, so its password stays. */
+  in_use: 409,
   /** This is not a whole pairing code. */
   bad_pairing_code: 400,
   /** Neither an IP address nor a name. */
@@ -338,6 +347,14 @@ export type Device = MyDevice & { person: PersonRef };
 
 export type DeviceView = Device & { collections: AccessRow[] };
 
+/**
+ * `hasAway`: there is a public server, and Home does not hear of requests there. So a device that Home has never seen
+ * may be in use all the same.
+ */
+export type Surroundings = { hasAway: boolean };
+export type DevicePage = DeviceView & Surroundings;
+export type MyDevicePage = MyDeviceView & Surroundings;
+
 export type DeviceList = {
   devices: Device[];
   /** Removed at Home, but the public server has not confirmed it yet. Always empty without a public server. */
@@ -351,6 +368,8 @@ export type Removal = {
   name: string;
   person: PersonRef;
   removedAt: Timestamp;
+  /** The person has a device with this name again: it was set up again, so only the old password waits for its end. */
+  again: boolean;
 };
 
 export type NewDevice = {
@@ -367,14 +386,27 @@ export type DeviceSetup = {
   password: string;
   /** What to enter in the app, such as `https://sync.example.com/`. */
   server: string;
-  /**
-   * Path of the configuration profile with both accounts, for an iPhone or a Mac: route 23, as an attachment of type
-   * `application/x-apple-aspen-config`. Home keeps it in memory only. A browser may ask for it more than once, so it
-   * works for 5 minutes after the first request. It ends before that when route 24 is called, and in any case 15
-   * minutes after the device was added.
-   */
-  profile: string | null;
+  /** For an iPhone or a Mac. */
+  profile: Profile | null;
 };
+
+/**
+ * A configuration profile with both accounts and the password, of type `application/x-apple-aspen-config`. Whoever has
+ * the address gets it without signing in, so that it reaches a phone on which nobody has signed in. Home keeps it in
+ * memory only. A device has one address at a time.
+ */
+export type Profile = {
+  /** Such as `/p/bdkm-rtwx-hjqs`. */
+  path: string;
+  /**
+   * The latest end, 15 minutes after it was made. It ends before that 5 minutes after the first request, because a
+   * browser may ask twice, and with route 24 or 52.
+   */
+  until: Timestamp;
+};
+
+/** Another address, for whoever still has the password from `DeviceSetup`: `invalid` if it is not that of the device. */
+export type RenewProfile = { password: string };
 
 export type DeviceChange = { name: string };
 
@@ -734,7 +766,7 @@ export type AcceptLoss = { collections: Id[] };
 
 // The same table for the compiler
 
-/** `request` is the body. Parts of the path that begin with `:` are IDs. Route 23 is a file and not in this list. */
+/** `request` is the body. Parts of the path that begin with `:` are IDs. */
 export type Routes = {
   'GET /session': { request: null; answer: SessionState };
   'POST /session': { request: SignIn; answer: SignedIn };
@@ -742,7 +774,13 @@ export type Routes = {
   'POST /setup/code': { request: SetupCode; answer: null };
   'POST /setup': { request: Setup; answer: SignedIn };
   'GET /my/devices': { request: null; answer: MyDevice[] };
-  'GET /my/devices/:device': { request: null; answer: MyDeviceView };
+  'GET /my/devices/:device': { request: null; answer: MyDevicePage };
+  'POST /my/devices/:device/setup': { request: null; answer: DeviceSetup };
+  'POST /my/devices/:device/profile': {
+    request: RenewProfile;
+    answer: Profile;
+  };
+  'DELETE /my/devices/:device/profile': { request: null; answer: null };
   'GET /my/collections': { request: null; answer: AccessRow[] };
   'PUT /my/password': { request: NewPassword; answer: null };
   'GET /my/sessions': { request: null; answer: Browser[] };
@@ -755,10 +793,16 @@ export type Routes = {
   'DELETE /people/:person': { request: RemovePerson; answer: null };
   'GET /devices': { request: null; answer: DeviceList };
   'POST /devices': { request: NewDevice; answer: DeviceSetup };
-  'GET /devices/:device': { request: null; answer: DeviceView };
-  'PATCH /devices/:device': { request: DeviceChange; answer: DeviceView };
+  'GET /devices/:device': { request: null; answer: DevicePage };
+  'PATCH /devices/:device': { request: DeviceChange; answer: DevicePage };
   'DELETE /devices/:device': { request: null; answer: DeviceList };
-  'DELETE /profiles/:ticket': { request: null; answer: null };
+  /**
+   * A new password for a device that Home has never seen. The old one ends: at Home at once, at the public server with
+   * the next exchange. The device keeps its name and has another ID afterwards.
+   */
+  'POST /devices/:device/setup': { request: null; answer: DeviceSetup };
+  'POST /devices/:device/profile': { request: RenewProfile; answer: Profile };
+  'DELETE /devices/:device/profile': { request: null; answer: null };
   'GET /collections': { request: null; answer: Collection[] };
   'POST /collections': { request: NewCollection; answer: CollectionView };
   'GET /collections/:id': { request: null; answer: CollectionView };

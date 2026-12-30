@@ -107,7 +107,7 @@ Deno.test('after 10 tries there is a pause, which more tries do not make longer'
 
 Deno.test('other names never end a pause, and memory has a limit', () => {
   let now = 1000;
-  const tries = new Tries(() => now, 100);
+  const tries = new Tries(() => now, { names: 100 });
   for (let i = 0; i < MAX_TRIES; i++) tries.begin('a');
   assertEquals(tries.pausedUntil('a'), 1000 + PAUSE_MS);
   now += 5;
@@ -268,7 +268,12 @@ Deno.test('a profile has both accounts, as Apple describes them', () => {
 Deno.test('a profile can be asked for again within minutes, and never after 15', () => {
   let now = 0;
   const profiles = new Profiles(() => now);
-  const first = profiles.add('one', 'A');
+  const add = (device: string, text: string) => {
+    const { code, until } = profiles.add(device, text);
+    assertEquals(until, now + PROFILE_MS);
+    return code;
+  };
+  const first = add('one', 'A');
   assertEquals(profiles.take('x'), null);
   assertEquals(profiles.take(first), 'A');
   now += AGAIN_MS - 1;
@@ -276,23 +281,19 @@ Deno.test('a profile can be asked for again within minutes, and never after 15',
   assertEquals(profiles.take(first), 'A');
   now += 1;
   assertEquals(profiles.take(first), null);
-  const second = profiles.add('one', 'B');
+  const second = add('one', 'B');
   now += PROFILE_MS - 1;
   assertEquals(profiles.take(second), 'B');
   now += 1;
   assertEquals(profiles.take(second), null);
-  const third = profiles.add('one', 'C');
-  const fourth = profiles.add('two', 'D');
-  const fifth = profiles.add('two', 'E');
-  profiles.take(fifth);
+  const third = add('one', 'C');
+  const fourth = add('two', 'D');
   profiles.dropDevice('one');
-  profiles.drop(fifth);
-  assertEquals([third, fourth, fifth].map((one) => profiles.take(one)), [
-    null,
-    'D',
-    null,
-  ]);
-  const last = profiles.add('two', 'F');
+  assertEquals([third, fourth].map((one) => profiles.take(one)), [null, 'D']);
+  // A device has one address at a time.
+  const fifth = add('two', 'E');
+  assertEquals([fourth, fifth].map((one) => profiles.take(one)), [null, 'E']);
+  const last = add('two', 'F');
   profiles.clear();
   assertEquals(profiles.take(last), null);
 });

@@ -75,7 +75,8 @@ export type Household = {
   collections: StoredCollection[];
   items: StoredItem[];
   unreadable: UnreadableEdit[];
-  removals: Removal[];
+  /** Whether there is a device of that name again is seen when somebody asks. */
+  removals: Omit<Removal, 'again'>[];
   link: Link;
   certificate: Certificate;
   /** The disk of Home. */
@@ -85,6 +86,8 @@ export type Household = {
   /** Collections with a key that a removed server knew. */
   keysLeft: number;
   browsers: Browser[];
+  /** How long the next address of a profile lasts, when that is not 15 minutes. */
+  profileMs?: number;
   settings: Settings;
   recovery:
     | { state: 'none' }
@@ -180,6 +183,15 @@ function devices(): StoredDevice[] {
     },
   ];
 }
+
+const unconnected = (): StoredDevice[] =>
+  (['jun', 'mara'] as const).map((person) => ({
+    id: `${person}-new`,
+    name: `${person === 'jun' ? 'Jun' : 'Mara'}'s new iPhone`,
+    kind: 'iphone',
+    person,
+    lastSeen: null,
+  }));
 
 const inHalfAYear = (at: number) => at + DEFAULT_CONFLICT_DAYS * DAY;
 
@@ -441,7 +453,7 @@ const mixed = (): Partial<Household> => {
   };
 };
 
-const oldTablet = (): Removal => ({
+const oldTablet = (): Household['removals'][number] => ({
   device: 'theo-tablet',
   name: "Theo's old iPad",
   person: ref('theo'),
@@ -616,6 +628,32 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   }),
   'edit-to-deleted': () => ({ items: [deletedConcert()] }),
   local: localOnly,
+  /** Added, and then nothing: the page was closed too early. */
+  unconnected: () => ({ devices: [...devices(), ...unconnected()] }),
+  'unconnected-local': () => ({
+    ...localOnly(),
+    devices: [...devices(), ...unconnected()],
+  }),
+  'short-address': () => ({ profileMs: 1500 }),
+  'unconnected-down': () => ({
+    ...down(),
+    devices: [...devices(), ...unconnected()],
+  }),
+  /** Set up again, and the public server does not know. */
+  replaced: () => ({
+    ...down(),
+    devices: [...devices(), ...unconnected()],
+    removals: [{
+      ...oldTablet(),
+      device: 'jun-old',
+      name: "Jun's new iPhone",
+      person: ref('jun'),
+    }],
+  }),
+  /** The longest name that a server can have. */
+  'long-name': () => ({
+    publicName: `${`${'x'.repeat(60)}.`.repeat(4)}example`,
+  }),
   first: () => ({
     ...localOnly(),
     people: [{ ...people[0] }],

@@ -29,7 +29,6 @@ const text = {
   welcomeText:
     'Start on your home network. Copy the one-time setup code from the startup log on your home machine.',
   code: 'One-time code',
-  codeHint: 'Keep this code private.',
   next: 'Continue',
   checking: 'Checking...',
   account: 'Your account',
@@ -180,7 +179,7 @@ function CodeStep() {
             go(app, 'person');
           })}
       >
-        <Field label={text.code} name='code' hint={text.codeHint} />
+        <Field label={text.code} name='code' />
       </Form>
     </Entry>
   );

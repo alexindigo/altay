@@ -4,6 +4,7 @@ import type { Reserve } from '#altay/store/reserve.ts';
 import type { Id } from '#altay/contract/ids.ts';
 import { Administration } from '#altay/admin/administration.ts';
 import { createApi } from '#altay/admin/app.ts';
+import { createHandover, isHandoverRequest } from '#altay/admin/handover.ts';
 import type { RouteName } from '#altay/admin/handler.ts';
 import type {
   Exchange,
@@ -216,10 +217,16 @@ export class Web implements AsyncDisposable {
     readonly home: Administration,
     readonly server: FakeServer,
     readonly exchange: FakeExchange,
-    handler: (request: Request) => Promise<Response>,
+    handler: (
+      request: Request,
+      remoteAddress: string,
+    ) => Response | Promise<Response>,
   ) {
     const quiet = { port: 0, hostname: '127.0.0.1', onListen: () => {} };
-    this.#http = Deno.serve(quiet, handler);
+    this.#http = Deno.serve(
+      quiet,
+      (request, { remoteAddr }) => handler(request, remoteAddr.hostname),
+    );
   }
 
   static async open(
@@ -241,12 +248,18 @@ export class Web implements AsyncDisposable {
       cleanUp: () => web.cleanUps++,
     });
     parts.defer(() => home.close());
+    const api = await createApi(home);
+    const { profiles } = home;
+    const handover = createHandover({ profiles, clock: node.store.clock });
     const web: Web = new Web(
       node,
       home,
       server,
       exchange,
-      await createApi(home),
+      (request, remoteAddress) =>
+        isHandoverRequest(new URL(request.url).pathname)
+          ? handover(request, { remoteAddress })
+          : api(request),
     );
     parts.move();
     return web;
@@ -254,6 +267,13 @@ export class Web implements AsyncDisposable {
 
   get origin(): string {
     return `http://127.0.0.1:${this.#http.addr.port}`;
+  }
+
+  /** What a phone gets on which nobody has signed in. `path` is the whole path of an address. */
+  async phone(path: string, init?: RequestInit): Promise<Raw> {
+    const response = await fetch(`${this.origin}${path}`, init);
+    const { status, headers } = response;
+    return { status, text: await response.text(), headers };
   }
 
   browser(userAgent?: string): Browser {

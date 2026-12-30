@@ -76,18 +76,22 @@ const text = {
   removalText:
     'Removed at home. The public server, which syncs phones away from home, may still allow access until it reconnects.',
   checkRemoval: 'Check removal',
+  replaced: (name: string) => `${name} / New password not everywhere yet`,
+  replacedText:
+    'Set up again at home. The public server, which syncs phones away from home, gets the new password when it reconnects. Until then the old one works there.',
+  checkReplaced: 'Check devices',
   certificate: 'The certificate could not be renewed',
   server: 'Public server',
   full: 'Home has no room left',
   fullText:
     'New changes from phones are refused until there is room again. Deletions still work. Make space on the home machine, and this notice goes away by itself.',
-  keys: 'Some keys are not replaced yet',
+  keys: 'The public server is not fully removed yet',
   keysText: (count: number) =>
     `${
       count === 1
-        ? '1 calendar or address book still has'
-        : `${count} calendars or address books still have`
-    } a key that the removed public server knew. Altay tries again by itself.`,
+        ? 'One calendar or address book is'
+        : `${count} calendars or address books are`
+    } not done. Altay goes on by itself, and this notice goes away.`,
   clocks: 'The server clocks differ',
   clocksText: (difference: number) =>
     `They are ${
@@ -101,7 +105,7 @@ const text = {
   pausedLink: 'Decide',
   unexpected: 'Did you restore Home?',
   unexpectedText:
-    'The public server has changes that Home does not know. That is normal if you put back a backup or a snapshot of the whole machine. If you did not, somebody else may control the public server.',
+    'The public server has changes that Home does not know. That is normal if you put back a backup or a snapshot of the whole machine. If you did not, somebody else may be using the public server.',
   didRestore: 'Yes, I did',
   didNot: 'No',
 };
@@ -161,12 +165,17 @@ export function attentionWords(
           label: text.details,
         },
       };
-    case 'removal':
+    case 'removal': {
+      const { name, again } = attention.removal;
       return {
-        title: text.removal(attention.removal.name),
-        text: text.removalText,
-        action: { to: address('devices'), label: text.checkRemoval },
+        title: again ? text.replaced(name) : text.removal(name),
+        text: again ? text.replacedText : text.removalText,
+        action: {
+          to: address('devices'),
+          label: again ? text.checkReplaced : text.checkRemoval,
+        },
       };
+    }
     case 'certificate':
       return {
         title: attention.certificate.source === 'files'
