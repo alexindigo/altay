@@ -73,6 +73,8 @@ jobs:
       - name: Check and build the web pages
         working-directory: web
         run: deno install --frozen && deno task check && deno task build
+      - name: Get a program that reads QR codes
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zbar-tools
       - name: Try every page in a browser
         working-directory: web
         run: deno task test
