@@ -3,7 +3,7 @@ import { assert, assertEquals } from '@std/assert';
 import { PASSWORD, SETUP_CODE } from '../../../web/dev/home.ts';
 import { encodePairingCode } from '../../../src/net/pairing-code.ts';
 import type { Page } from './chromium.ts';
-import { smallFields } from './layout.ts';
+import { layoutProblems, smallFields } from './layout.ts';
 import { type Start, withWorld } from './world.ts';
 
 /** For work on one of them: a part of its name. */
@@ -775,7 +775,7 @@ Deno.test('tasks', async (t) => {
       await page.click('Pair server');
       await page.title('Public server');
       await page.sees('Waiting for the certificate');
-      await page.sees('No sync since Home started');
+      await page.sees('No check since Home started');
       await page.sees('2001:db8::7, port 8443');
       await page.click('Remove server');
       await page.click(
@@ -785,6 +785,25 @@ Deno.test('tasks', async (t) => {
       await page.title('Overview');
       await page.sees('Home only');
     });
+
+    for (const hash of ['#/', '#/server']) {
+      const name =
+        `a check that fails says so, and fits beside the button at ${hash}`;
+      await task(name, { hash }, async (page) => {
+        const said =
+          `document.querySelector('.checks .outcome.problem')?.textContent ?? ''`;
+        await page.evaluate(
+          `window.fetch = () => Promise.reject(new TypeError('offline'))`,
+        );
+        await page.click('Check now');
+        await page.waitFor(`${said} !== ''`);
+        assertEquals(await page.has('Checking...'), false);
+        for (const phone of [false, true]) {
+          await page.show({ phone });
+          assertEquals(await page.evaluate(layoutProblems), []);
+        }
+      });
+    }
 
     await task('tell Home the new address of the public server', {
       scenario: 'down',

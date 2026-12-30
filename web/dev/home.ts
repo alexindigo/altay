@@ -757,7 +757,8 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         port: 8443,
         unanswered: false,
         since: NOW,
-        retrying: false,
+        checking: true,
+        nextCheck: null,
         lastSync: null,
         inSync: false,
         problem: null,
@@ -781,6 +782,15 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         state: 'up',
         problem: null,
       };
+      return server();
+    },
+    'POST /server/check': () => {
+      if (home.link.state === 'none') {
+        throw new Refused('not_paired', 'There is no public server.');
+      }
+      if (home.link.state === 'up') {
+        home.link = { ...home.link, checking: false, lastSync: NOW };
+      }
       return server();
     },
     'DELETE /server': () => {

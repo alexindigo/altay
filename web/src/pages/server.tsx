@@ -11,7 +11,13 @@ import {
 } from '../client/link.ts';
 import { address } from '../client/routes.ts';
 import { Confirmation } from '../components/Confirmation.tsx';
-import { CheckBox, Field, Form, LongField } from '../components/Form.tsx';
+import {
+  CheckBox,
+  Field,
+  Form,
+  LongField,
+  Outcome,
+} from '../components/Form.tsx';
 import { Heading, Section } from '../components/Heading.tsx';
 import { Button, Link } from '../components/Link.tsx';
 import { Notice } from '../components/Notice.tsx';
@@ -99,9 +105,11 @@ const text = {
   saveAddress: 'Save address',
   connecting: 'Connecting...',
   addressSaved: 'The address was changed.',
+  checkNow: 'Check now',
+  checking: 'Checking...',
   changes: 'Where are my changes?',
   changesText:
-    'Both servers keep a copy. When the link drops, each can accept edits. They exchange changes again when the link returns.',
+    'Both servers keep a copy, and both accept edits. Home checks in with the public server every 5 minutes, and at once when something changes at home. So a change made away can take up to 5 minutes to get home. If the public server cannot be reached, nothing is lost: they exchange their changes later.',
   removeTitle: 'Remove the public server?',
   removeText: (name: string) =>
     `The public server keeps phones in sync away from home. Home will stop waiting for it, even if it is offline. Changes made away that never reached Home will be lost, including from phones when they refresh. Apps will check the full list again. Make sure Home has its own certificate for ${name}.`,
@@ -131,6 +139,24 @@ export function useStatus() {
       : <strong>{text.title}</strong>,
     ...describeLink(link, now, app.formats, context),
   }];
+}
+
+/** Home checks in now. Whoever shows the state gets the new one. */
+export function CheckNow(props: { onChecked: (server: Server) => void }) {
+  const app = useApplication();
+  const task = useTask();
+  const check = () =>
+    void task.run(async () => {
+      props.onChecked(await app.call('POST /server/check'));
+    });
+  return (
+    <>
+      <Button busy={task.state().busy} onPress={check}>
+        {task.state().busy ? text.checking : text.checkNow}
+      </Button>
+      <Outcome done={null} problem={task.state().problem?.message ?? null} />
+    </>
+  );
 }
 
 export function ServerPage() {
@@ -189,6 +215,7 @@ function Paired(props: { server: Server; resource: PageResource<Server> }) {
         links={status(props.server, {
           certificate: props.server.certificate.state,
         })}
+        action={<CheckNow onChecked={props.resource.accept} />}
       />
       <Show when={linkNotice(props.server.link)}>
         {(words) => (

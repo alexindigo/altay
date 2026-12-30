@@ -100,10 +100,9 @@ Deno.test('position', () => {
   assertThrows(() => position(`${RUN}.9999999999999999`), BadShape);
 });
 
-Deno.test('changes waits 30 seconds at most', () => {
-  const request = { after: null, wait: 30, rejected: [] };
+Deno.test('changes names where the log goes on, and what was refused', () => {
+  const request = { after: null, rejected: [] };
   assertEquals(calls.changes.request(request), request);
-  assertThrows(() => calls.changes.request({ ...request, wait: 31 }), BadShape);
 });
 
 Deno.test('putTls takes a DNS name in lower case', () => {

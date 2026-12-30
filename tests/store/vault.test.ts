@@ -16,6 +16,7 @@ import { NotFilledError } from '#altay/store/vault.ts';
 import {
   addToHome,
   allOf,
+  asking,
   dump,
   etagOf,
   event,
@@ -497,12 +498,12 @@ Deno.test('a token that knows more than this node, with and without the link', a
   const calendar = await both.atFacade();
   const behind: Behind = { kind: 'behind', retryAfter: 60 };
   assertEquals(await calendar.changes(token), behind);
-  facade.store.setCatchUp(() => Promise.resolve(false));
+  facade.store.setCatchUp(asking(() => Promise.resolve(false)));
   assertEquals(await calendar.changes(token), behind);
-  facade.store.setCatchUp(async () => {
+  facade.store.setCatchUp(asking(async () => {
     await importRevisions(facade.store, await home.held());
     return true;
-  });
+  }));
   // Caught up: another node's token gets a full list, which is not older.
   assertEquals(await calendar.changes(token), { kind: 'invalid-token' });
   assertEquals(Object.keys(await shownIn(calendar)), ['x']);
@@ -522,7 +523,7 @@ Deno.test('a path that arrives while the request waits is found', async () => {
   const entries = [entry, newEntry('new')];
   const next = await withCollections(phone, entries);
   await addToHome(both.home, [entries[1]], [next]);
-  facade.store.setCatchUp(async () => {
+  facade.store.setCatchUp(asking(async () => {
     await importRevisions(facade.store, await both.home.held());
     await facade.store.write((db) =>
       Promise.resolve(facade.store.commit(() => {
@@ -530,6 +531,6 @@ Deno.test('a path that arrives while the request waits is found', async () => {
       }))
     );
     return true;
-  });
+  }));
   assertEquals((await open(facade, phone, 'new')).props, propsNamed('new'));
 });

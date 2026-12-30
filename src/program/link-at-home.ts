@@ -12,7 +12,6 @@ import type { LinkProblem } from '#altay/link/failure.ts';
 import {
   HomeLink,
   type LinkStatus,
-  type LinkTransport,
   type Past as LinkPast,
 } from '#altay/link/home.ts';
 import type { LookupFunction } from 'node:net';
@@ -23,9 +22,10 @@ import {
   placeOf,
   urlOf,
 } from '#altay/net/link-address.ts';
-import { enroll, LinkClient } from '#altay/net/link-client.ts';
+import { enroll, type LinkCalls, LinkClient } from '#altay/net/link-client.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import type { PairingCode } from '#altay/net/pairing-code.ts';
+import { within } from '#altay/net/settled.ts';
 import { type Database, row, rows, run } from '#altay/store/database.ts';
 import { ownedCollections } from '#altay/store/admin/household.ts';
 import {
@@ -41,9 +41,12 @@ import { readNode } from '#altay/store/log.ts';
 import type { Store } from '#altay/store/store.ts';
 import type { CertificateAtHome } from './certificate-at-home.ts';
 import { atPairing, atUnpairing } from './key-change.ts';
+import { LinkLog } from './link-log.ts';
+import { Asked, downSince } from './link-trouble.ts';
 import { kindOf, type Log } from './log.ts';
 
-const AGAIN_MS = 60_000;
+/** How long somebody who has asked for a visit waits for its end. It goes on without them. */
+const PATIENCE_MS = 20_000;
 
 const SHOWN: Record<LinkProblem, Shown | null> = {
   'facade-full': 'storage-full',
@@ -202,11 +205,17 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
 
   async acceptLoss(collections: Id[]): Promise<void> {
     await this.#links.giveUp(collections);
-    this.#running?.retry();
+    this.retry();
   }
 
   retry(): void {
-    this.#running?.retry();
+    void this.#running?.checkNow();
+  }
+
+  async checkNow(): Promise<boolean> {
+    if (this.#running === null) return false;
+    await within(this.#running.checkNow(), PATIENCE_MS);
+    return true;
   }
 
   forget(db: Database): void {
@@ -252,45 +261,39 @@ type Where = Pick<View, 'address' | 'port'>;
 /** What a connection leaves to the one after it, when only the address has changed. */
 type Past = { link: LinkPast; history: LinkHistory };
 
-/** The connection to one address, from its start to its end. Another address begins another one. */
+/** The link to one address, from its start to its end. Another address begins another one. */
 class Running {
   readonly #link: HomeLink;
-  readonly #certificate: CertificateAtHome;
+  readonly #linkLog: LinkLog;
   readonly #log: Log;
   /** Of the whole pairing. */
   readonly #history: LinkHistory;
-  readonly #stop = new AbortController();
-  readonly #asking: Promise<void>;
-  /** Ends the pause before the next question about the certificate. */
-  #wake: () => void = () => {};
-  #isTrying = false;
-  /** The last try ended without any answer. */
-  #isUnanswered = false;
   readonly #where: Where;
-  #last = { up: false, problem: null as LinkProblem | null };
+  #lastProblem: LinkProblem | null = null;
+  readonly #asked: Asked;
 
   constructor(
     store: LinkStore,
-    client: LinkTransport,
+    client: LinkClient,
     where: Where,
     certificate: CertificateAtHome,
     log: Log,
     past?: Past,
   ) {
     this.#history = past?.history ?? new LinkHistory();
+    this.#asked = new Asked(past !== undefined); // Another address, which somebody has entered.
     this.#where = where;
-    this.#certificate = certificate;
     this.#log = log;
+    this.#linkLog = new LinkLog(log, past?.link.since);
     this.#link = new HomeLink({
       store,
-      transport: this.#watched(client),
+      transport: client,
+      errand: (calls) => this.#askFor(certificate, calls),
       onStatus: (status) => this.#note(status),
       report: (error) => log.error('link-failed', kindOf(error)),
       past: past?.link,
     });
-    this.#history.note('down', Date.now());
     this.#link.start();
-    this.#asking = this.#askAgainAndAgain();
   }
 
   get status(): LinkStatus {
@@ -298,14 +301,16 @@ class Running {
   }
 
   view(): View {
-    const { up, since, lastExchange, inSync, problem, clockDifference } =
-      this.status;
+    const { status } = this;
+    const { cause, problem, lastExchange, inSync, clockDifference } = status;
+    const since = this.#noteDown(status);
     return {
-      state: up ? 'up' : 'down',
+      state: since === null ? 'up' : 'down',
       ...this.#where,
-      unanswered: !up && this.#isUnanswered,
-      since,
-      retrying: !up && this.#isTrying,
+      unanswered: cause?.call === 'connect' && problem === null,
+      since: since ?? status.since,
+      checking: status.checking,
+      nextCheck: status.next,
       lastSync: lastExchange,
       inSync,
       problem: problem && SHOWN[problem],
@@ -314,11 +319,14 @@ class Running {
     };
   }
 
-  retry(): void {
-    this.#link.retry();
+  checkNow(): Promise<void> {
+    return this.#asked.until(
+      () => this.#link.checkNow(),
+      () => this.status.up,
+    );
   }
 
-  /** Resolves when the link is up, or when it is known why not, or at the end. */
+  /** Resolves when Home has been there, or when it is known why not, or at the end. */
   tried(): Promise<void> {
     return this.#link.tried();
   }
@@ -329,77 +337,44 @@ class Running {
   }
 
   async close(): Promise<void> {
-    this.#stop.abort();
-    this.#wake();
     await this.#link.close();
-    await this.#asking;
   }
 
-  /** The link says when it is up, but not when it begins to try again. */
-  #watched(client: LinkTransport): LinkTransport {
-    const watch = async <T>(work: Promise<T>): Promise<T> => {
-      try {
-        return await work;
-      } catch (error) {
-        this.#isTrying = false;
-        throw error;
+  /** The certificate is asked for at each visit. What is wrong with it does not make the visit a bad one. */
+  async #askFor(
+    certificate: CertificateAtHome,
+    calls: Pick<LinkCalls, 'call'>,
+  ): Promise<number | null> {
+    try {
+      return await certificate.ask(calls);
+    } catch (error) {
+      if (error instanceof LinkFailure) throw error;
+      if (!(error instanceof LinkError)) {
+        this.#log.error('certificate-failed', kindOf(error));
       }
-    };
-    return {
-      hello: (state, signal) => {
-        this.#isTrying = true;
-        return watch(client.hello(state, signal)).then((answer) => {
-          this.#isUnanswered = false;
-          return answer;
-        }, (error) => {
-          this.#isUnanswered = error instanceof LinkFailure &&
-            error.reason === 'unreachable';
-          throw error;
-        });
-      },
-      call: (name, request, signal) =>
-        watch(client.call(name, request, signal)),
-    };
+      return null;
+    }
   }
 
-  #note({ up, problem }: LinkStatus): void {
-    this.#history.note(up ? 'up' : 'down', Date.now());
-    const last = this.#last;
-    this.#last = { up, problem };
-    if (up && !last.up) {
-      this.#log.info('link-up');
-      this.#wake();
-    } else if (!up && last.up) this.#log.info('link-down');
-    if (problem !== null && problem !== last.problem) {
+  #note(status: LinkStatus): void {
+    const { up, checking, problem } = status;
+    this.#linkLog.note(status);
+    // At the latest when the next good visit begins it is known whether this was worth a word.
+    this.#noteDown(status);
+    if (up && !checking) {
+      this.#history.note('up', Date.now());
+      this.#asked.noteGood();
+    }
+    if (problem !== null && problem !== this.#lastProblem) {
       this.#log.warning('link-problem', { problem });
     }
+    this.#lastProblem = problem;
   }
 
-  async #askAgainAndAgain(): Promise<void> {
-    while (!this.#stop.signal.aborted) {
-      let pause = AGAIN_MS;
-      if (this.status.up) {
-        try {
-          pause = await this.#certificate.ask(this.#link);
-        } catch (error) {
-          // The link itself reports what is wrong with it, and wakes this when it is up again.
-          const isLink = error instanceof LinkError ||
-            error instanceof LinkFailure || this.#stop.signal.aborted;
-          if (!isLink) this.#log.error('certificate-failed', kindOf(error));
-        }
-      }
-      await this.#rest(pause);
-    }
-  }
-
-  #rest(ms: number): Promise<void> {
-    if (this.#stop.signal.aborted) return Promise.resolve();
-    return new Promise((resolve) => {
-      const timer = setTimeout(resolve, ms);
-      this.#wake = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-    });
+  /** Returns since when, if it is worth a word. */
+  #noteDown(status: LinkStatus): number | null {
+    const since = downSince(status, Date.now(), this.#asked.isOpen);
+    if (since !== null) this.#history.note('down', since);
+    return since;
   }
 }

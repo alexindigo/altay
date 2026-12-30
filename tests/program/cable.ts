@@ -9,6 +9,15 @@ export class Cable implements Disposable {
   #at: string;
   #listener: Deno.TcpListener | null;
   readonly #ends = new Set<Deno.TcpConn>();
+  /** How many connections Home has made. */
+  made = 0;
+  /**
+   * As the line of a trial: a connection that begins beside another one, or within these milliseconds after something
+   * has passed, opens, and then everything on it is lost.
+   */
+  losesWithin = 0;
+  lost = 0;
+  #lastPassed = -Infinity;
 
   constructor(at = '127.0.0.1') {
     this.#at = at;
@@ -46,15 +55,22 @@ export class Cable implements Disposable {
   }
 
   async #join(near: Deno.TcpConn): Promise<void> {
+    const isBeside = this.#ends.size > 0;
     this.#ends.add(near);
+    this.made++;
+    const since = Date.now() - this.#lastPassed;
+    if (this.losesWithin > 0 && (isBeside || since < this.losesWithin)) {
+      this.lost++;
+      return; // It stays open, and nobody reads it.
+    }
     try {
       const far = await Deno.connect(this.target);
       this.#ends.add(far);
       // It was cut while this one was being made.
       if (!this.#ends.has(near)) return this.#close(far);
       await Promise.allSettled([
-        near.readable.pipeTo(far.writable),
-        far.readable.pipeTo(near.writable),
+        near.readable.pipeThrough(this.#watch()).pipeTo(far.writable),
+        far.readable.pipeThrough(this.#watch()).pipeTo(near.writable),
       ]);
       this.#close(far);
     } catch {
@@ -62,6 +78,15 @@ export class Cable implements Disposable {
     } finally {
       this.#close(near);
     }
+  }
+
+  #watch() {
+    return new TransformStream<Uint8Array<ArrayBuffer>>({
+      transform: (bytes, controller) => {
+        this.#lastPassed = Date.now();
+        controller.enqueue(bytes);
+      },
+    });
   }
 
   #close(end: Deno.TcpConn): void {

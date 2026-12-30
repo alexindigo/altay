@@ -108,6 +108,12 @@ export const QUICK_LOGINS = {
 };
 
 /** One store, its vault and its folder. Without a reserve unless a test wants one. */
+/** A peer that can be asked at any time. */
+export const asking = (run: () => Promise<boolean>): CatchUp => () => ({
+  done: run(),
+  isSoon: true,
+});
+
 export class TestNode {
   readonly dir: string;
   readonly clock: Clock;

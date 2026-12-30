@@ -368,16 +368,31 @@ works once, for 15 minutes.
 It carries all calendars and address books. There is no setting yet to keep one
 of them at home only.
 
-### While the connection is down
+### When Home and the public server exchange changes
+
+They are not connected all the time. Home checks in with the public server:
+
+- every 5 minutes,
+- within a second or two when something was changed at home,
+- at once when a phone comes home that has seen something newer away, and
+- when you press **Check now** on the overview or under **Public server**.
+
+So a change made at home is away almost at once. A change made away is at home
+after 5 minutes at most. The overview says when Home last checked, and when it
+will check again. A check that fails is tried again soon. The pages only say
+that the public server cannot be reached when that goes on for 10 minutes, or
+when a change made at home has waited for more than a minute.
+
+### While the public server cannot be reached
 
 Both servers go on alone. Nothing is lost, and Home tries again by itself.
 
 | # | What                                                    | While it is down                                                                                        |
 | - | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | 1 | Reading and changing what is there                      | Works at home and away                                                                                  |
-| 2 | Changes from the other side                             | Arrive when the connection is back                                                                      |
-| 3 | New calendars, new devices, sharing                     | Work at home at once. Away, after the connection is back                                                |
-| 4 | **Removing a device or taking access away**             | Works at home at once. **Away, the device can still connect** until the connection is back              |
+| 2 | Changes from the other side                             | Arrive when Home reaches it again                                                                       |
+| 3 | New calendars, new devices, sharing                     | Work at home at once. Away, when Home reaches it again                                                  |
+| 4 | **Removing a device or taking access away**             | Works at home at once. **Away, the device can still connect** until Home reaches it again               |
 | 5 | A phone that has already seen something newer elsewhere | Its refresh waits, so that nothing goes backwards. It can still send changes. Not every app can do this |
 
 If it is the internet connection of your home that is down, DAVx5 at home waits
@@ -393,7 +408,7 @@ change both: the entry in the public DNS, and the address in the pages, under
 **Public server**, with **Change**. The pairing stays, and no device needs
 anything.
 
-If you do not know why the connection is down, the same page helps. When nobody
+If you do not know why Home cannot reach it, the same page helps. When nobody
 answers, it says which address Home tries and what to look at.
 
 ## What is encrypted, and what is not
@@ -418,7 +433,8 @@ has read by then stays read.
 1. Under **Devices**, open it and choose **Remove device**. At home its password
    stops working at once.
 2. With a public server, look whether the page says **Removal pending**. Then
-   the phone can still sync there until the connection is back.
+   the phone can still sync there until Home has reached the public server.
+   **Check now** under **Public server** tries it at once.
 3. What is already on the phone stays on it. Altay cannot erase it. Use Find My
    on an iPhone or Find Hub on Android.
 4. Look at the history for changes and deletions that nobody of you made, and
@@ -476,9 +492,9 @@ cannot connect at home either, until there is a new public server or a
 
 ### The certificate could not be renewed
 
-The overview says so within a minute or two. Your phones notice nothing: both
-servers go on with the certificate that they have, and the page says until when
-it works. That is normally about 30 days.
+The overview says so after the next check, within 5 minutes. Your phones notice
+nothing: both servers go on with the certificate that they have, and the page
+says until when it works. That is normally about 30 days.
 
 Most often the public name does not lead to the public server any more, or its
 port 80 is closed. The page and the log of the public server say what the
@@ -561,15 +577,15 @@ deleted since then can come back.
 | 6 | You moved an event on an iPhone, and a change by somebody else is undone | The iPhone writes its own older copy after a move. Altay usually notices, but not if the change came before its last restart or from the other server. The change is in the history |
 | 7 | After a restart or an update, every app looks through all calendars once | Altay no longer knows what each app had seen. Unchanged events are not downloaded again                                                                                             |
 
-**While the connection between Home and the public server is down**
+**While Home cannot reach the public server, or between two checks**
 
 | #  | You notice                                             | Why                                                                                                                                                                                                                                                                     |
 | -- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 8  | You saved an event at home, left, and it disappears    | The phone had not refreshed before you left, and the public server does not know the event yet. It comes back when the connection does                                                                                                                                  |
+| 8  | You saved an event at home, left, and it disappears    | The phone had not refreshed before you left, and the public server does not know the event yet. It comes back with the next check                                                                                                                                       |
 | 9  | A calendar does not refresh                            | The phone has seen something newer on the other server. Altay lets it wait instead of showing it an older state                                                                                                                                                         |
 | 10 | On Android or with KDE, events disappear and come back | KDE, and DAVx5 with its normal settings, do not tell Altay what they have already seen, so Altay cannot let them wait. In DAVx5, empty **Past event time limit** in the settings of the account, and the phone keeps the new state. It then also loads all older events |
-| 11 | A new calendar is missing away from home               | The public server does not know it yet. A phone that has it already keeps it, and DAVx5 says "Couldn't refresh collection list" until the connection is back                                                                                                            |
-| 12 | An event changes once more when the connection is back | It was changed on both sides, and the later change is shown everywhere now                                                                                                                                                                                              |
+| 11 | A new calendar is missing away from home               | The public server does not know it yet. A phone that has it already keeps it, and DAVx5 says "Couldn't refresh collection list" until Home has reached it                                                                                                               |
+| 12 | An event changes once more after a check               | It was changed on both sides, and the later change is shown everywhere now                                                                                                                                                                                              |
 
 **After a restore, a new public server, or a removed calendar**
 

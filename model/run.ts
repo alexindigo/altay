@@ -1,4 +1,5 @@
 // Random runs: deno run model/run.ts --runs 200000 --steps 80 --seed 1
+//   --visits      Home checks in from time to time, instead of having a call open
 //   --clears      conflicts are cleared, refused edits kept, false marks sent
 //   --stress      restores, new Facades and broken exchanges are frequent
 //   --shorten     half of the phones shorten their ETags
@@ -123,6 +124,7 @@ function main(): void {
   const shorten = Deno.args.includes('--shorten');
   const stress = Deno.args.includes('--stress');
   const clears = Deno.args.includes('--clears');
+  const visits = Deno.args.includes('--visits');
   for (const op of without) {
     if (!OPS.includes(op)) throw new Error(`unknown step ${op}`);
   }
@@ -131,7 +133,7 @@ function main(): void {
   const seenCodes = new Map<string, number>();
   const checks = new Tally();
   for (let seed = first; seed < first + runs; seed++) {
-    const config: Config = { seed, mutation, shorten, clears };
+    const config: Config = { seed, mutation, shorten, clears, visits };
     const steps = makeSteps(
       seed,
       length,
@@ -169,7 +171,7 @@ function main(): void {
   }
   printShapes(
     shapes,
-    { mutation, shorten, clears },
+    { mutation, shorten, clears, visits },
     count('print', 2),
   );
   console.log('\nAllowed exceptions:');

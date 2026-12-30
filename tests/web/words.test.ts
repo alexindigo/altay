@@ -143,27 +143,28 @@ const pattern = (text: string): Minute[] =>
 Deno.test('the strip in words', () => {
   const at = (index: number) => `m${index}`;
   assertEquals(spans(pattern('uudd')).length, 2);
-  assertEquals(describeMinutes(pattern('uuuu'), at), 'Connected throughout.');
+  assertEquals(describeMinutes(pattern('uuuu'), at), 'In order throughout.');
   assertEquals(
     describeMinutes(pattern('udduu'), at),
-    'Disconnected from m1 until m3.',
+    'Out of reach from m1 until m3.',
   );
   assertEquals(
     describeMinutes(pattern('??uud'), at),
-    'No reading from m0 until m2. Disconnected since m4.',
+    'No reading from m0 until m2. Out of reach since m4.',
   );
-  assertEquals(describeMinutes(pattern('dd'), at), 'Disconnected throughout.');
+  assertEquals(describeMinutes(pattern('dd'), at), 'Out of reach throughout.');
 });
 
 Deno.test('the link in words', () => {
-  const up: Link = {
+  const up: Exclude<Link, { state: 'none' }> = {
     state: 'up',
     address: '203.0.113.7',
     port: 8443,
     unanswered: false,
     since: NOW - 11 * MINUTE,
-    retrying: false,
-    lastSync: NOW,
+    checking: false,
+    nextCheck: NOW + 3 * MINUTE,
+    lastSync: NOW - 2 * MINUTE,
     inSync: true,
     problem: null,
     clockDifference: 0,
@@ -173,28 +174,48 @@ Deno.test('the link in words', () => {
     const { title, status, look } = describeLink(link, NOW, formats, context);
     return [look, title, status];
   };
-  assertEquals(say(up), ['linked', 'Everything is in sync', 'Connected']);
-  assertEquals(say({ ...up, inSync: false })[1], 'The link is up');
-  assertEquals(say(up, { certificate: 'waiting' })[1], 'The link is up');
+  const checked = 'Checked 2 minutes ago';
+  assertEquals(say(up), ['linked', 'Everything is in sync', checked]);
+  const ago = (ms: number) => say({ ...up, lastSync: NOW - ms })[2];
+  assertEquals([ago(0), ago(MINUTE), ago(5 * MINUTE)], [
+    'Checked just now',
+    'Checked 1 minute ago',
+    'Checked 5 minutes ago',
+  ]);
+  assertEquals(say({ ...up, checking: true })[2], 'Checking now');
+  assertEquals(
+    say({ ...up, inSync: false })[1],
+    'Changes are on their way',
+  );
+  assertEquals(
+    say(up, { certificate: 'waiting' })[1],
+    'The public server answers',
+  );
   const back = {
     ...up,
     minutes: pattern(`${'d'.repeat(10)}${'u'.repeat(20)}`),
   };
-  assertEquals(say(back), [
-    'linked',
-    'Back in sync',
-    'Reconnected at 10:31 AM',
-  ]);
-  assertEquals(say({ ...back, inSync: false })[1], 'The link is up');
-  assertEquals(say({ ...up, state: 'down' }), [
-    'down',
-    'The link is down',
-    'Disconnected since 10:31 AM',
-  ]);
-  assertEquals(say({ ...up, state: 'down', retrying: true }), [
+  assertEquals(say(back), ['linked', 'Back in sync', checked]);
+  const down: Link = { ...up, state: 'down' };
+  const title = 'The public server cannot be reached';
+  assertEquals(say(down), ['down', title, 'Since 10:31 AM']);
+  assertEquals(say({ ...down, checking: true }), [
     'retry',
-    'Reconnecting',
-    'Disconnected since 10:31 AM',
+    title,
+    'Trying now',
+  ]);
+  const checks = (link: Link) => {
+    const { record } = describeLink(link, NOW, formats);
+    return [record?.first, record?.second];
+  };
+  assertEquals(checks(up), ['Next check at 10:45 AM', null]);
+  assertEquals(checks({ ...up, nextCheck: null }), [
+    'Last check 10:40 AM',
+    null,
+  ]);
+  assertEquals(checks(down), [
+    'Last check 10:40 AM',
+    'Next try at 10:45 AM',
   ]);
   assertEquals(say({ state: 'none' }), [
     'local',
@@ -207,7 +228,14 @@ Deno.test('the link in words', () => {
     NOW,
     formats,
   );
-  assertEquals(record?.lastSync, 'No sync since Home started');
+  assertEquals(
+    say({ ...up, lastSync: null, checking: true }),
+    ['first', 'The first check is under way', 'Checking now'],
+  );
+  assertEquals(
+    checks({ ...down, lastSync: null })[0],
+    'No check since Home started',
+  );
   assertEquals([record?.from, record?.to], ['10:13 AM', '10:42 AM']);
   assertEquals(record?.someUnknown, true);
 });
@@ -219,7 +247,8 @@ Deno.test('what is wrong with the link names the address when that can be the re
     port: 8443,
     unanswered: true,
     since: NOW,
-    retrying: false,
+    checking: false,
+    nextCheck: null,
     lastSync: NOW,
     inSync: false,
     problem: null,

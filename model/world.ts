@@ -40,6 +40,8 @@ export interface Config {
   readonly plain?: boolean; // fixed cases: no offsets, all phones careful
   /** Conflicts are cleared (7.5), and refused edits are kept (8.3). */
   readonly clears?: boolean;
+  /** Home checks in instead of staying connected (amendment 34). */
+  readonly visits?: boolean;
 }
 
 export interface Failure {
@@ -103,6 +105,8 @@ export interface Phone {
   readonly shortens: boolean; // cuts ETags to 255 characters
   paths: Map<string, PhonePath>;
   wait: Wait | null;
+  /** By path: what the Facade refused last, and its question to Home. */
+  readonly refused: Map<string, { token: Token | null; need: Need }>;
   answers: number; // listings and 404s received
   fullLists: number;
 }
@@ -301,6 +305,7 @@ export class World implements Hooks {
       plain ? 2 : 1 + next() % 4,
       this.mutation,
       (text) => this.note(`    ${text}`),
+      config.visits,
     );
     if (config.clears) this.link.forge = () => this.falseMarks();
     for (let i = 0; i < 3; i++) {
@@ -313,6 +318,7 @@ export class World implements Hooks {
         shortens: (config.shorten ?? false) && next() % 2 === 0,
         paths: new Map(),
         wait: null,
+        refused: new Map(),
         answers: 0,
         fullLists: 0,
       });
@@ -689,6 +695,22 @@ export class World implements Hooks {
     if (id === 401 || id === 503) return;
     const token = phone.careful ? p.token : null;
     const ahead = token !== null && this.mutation !== 9 && !node.covers(token);
+    if (
+      this.paired && this.config.visits && phone.at === 'facade' &&
+      (id === 'not in keyring' || ahead)
+    ) {
+      // The token is older than the question that it brought. Once that is answered, nobody has what is missing.
+      const before = phone.refused.get(path);
+      const isSame = JSON.stringify(before?.token) === JSON.stringify(token);
+      if (id !== 'not in keyring' && isSame && before!.need.done) {
+        this.answer(phone, path, id, token);
+        return;
+      }
+      this.note(`phone${phone.index} reads ${path} at facade: 503`);
+      if (before) this.link.drop(before.need);
+      phone.refused.set(path, { token, need: this.link.catchUp('facade') });
+      return;
+    }
     if (this.paired && (id === 'not in keyring' || ahead)) {
       const why = ahead ? 'behind' : 'path unknown';
       this.note(
@@ -910,6 +932,8 @@ export class World implements Hooks {
   /** Delivers in order until nothing is left. */
   calm(limit = 3000): boolean {
     if (!this.paired || !this.link.up) return true;
+    // Nothing at Home knows of what is new at the Facade.
+    this.link.visit();
     for (let i = 0; i < limit; i++) {
       this.finishSplit();
       this.after();
@@ -1233,6 +1257,7 @@ export class World implements Hooks {
 
   step({ op, a, b, c, t }: Step): void {
     this.clock += [0, 0, 1, 20, 1000, 4000][t % 6];
+    if (t % 7 === 0) this.link.visit();
     const crashed: Role = a % 2 ? 'home' : 'facade';
     if (op !== 'crash') this.finishSplit();
     else if (crashed === 'home') this.facade.finishSplit();
@@ -1396,6 +1421,7 @@ export class World implements Hooks {
   /** Runs up to a point in a full exchange and breaks it off there. */
   private cut(phase: string, a: number, c: number, t: number): void {
     this.setLink(true);
+    this.link.visit();
     for (let i = 0; i < 40 && this.link.phase !== phase; i++) {
       if (this.link.stuck()) this.link.abandon();
       this.after();
@@ -1459,8 +1485,14 @@ export class World implements Hooks {
       this.sync(phone, path);
       this.calm();
       this.after();
-      if (!phone.wait || phone.answers > answers) return;
+      if (phone.answers > answers) return;
+      const isAsking = this.config.visits && phone.at === 'facade' &&
+        this.paired && typeof this.node('facade').access(phone.device, path) !==
+          'number';
+      if (!phone.wait && !isAsking) return;
       this.count('read refused with a working link');
+      const id = this.node(phone.at).access(phone.device, path);
+      if (isAsking && id === 'not in keyring') phone.at = 'home'; // Only Home can say that it is no more.
       this.clock += 65_000;
       this.after();
     }

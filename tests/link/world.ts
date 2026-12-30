@@ -58,6 +58,7 @@ import {
   checkNotTooEarly,
   seenByApps,
 } from './cleared.ts';
+import { DISTANCE_MS } from '#altay/link/home.ts';
 import { describe, SimNetwork, SimTime } from './network.ts';
 import {
   type Held,
@@ -748,7 +749,7 @@ export class World implements Names {
     this.note('admin: Home was restored');
     this.network.abandon();
     await confirmRestore(this.home.store, {
-      retry: () => this.home.home?.retry(),
+      retry: () => this.checkNow(),
     });
     await this.after();
   }
@@ -1405,16 +1406,31 @@ export class World implements Names {
     this.network.up = up;
     if (!up) this.network.abandon();
     this.note(`link ${up ? 'up' : 'down'}`);
-    await this.after();
+    // Home does not notice by itself that the line is good again: somebody presses "Check now".
+    if (up) await this.visit();
+    else await this.after();
   }
 
-  /** Home does not wait: what the pauses do has its own tests. */
+  /** After a failure Home does not wait: what the pauses do has its own tests. Between two visits it does. */
   #reconnect(): void {
     const { home } = this.home;
     if (!this.network.up || home === null) return;
-    if (this.network.waiting().length === 0 && !home.status.stopped) {
-      home.retry();
-    }
+    const { cause, checking, stopped } = home.status;
+    if (cause !== null && !checking && !stopped) this.checkNow();
+  }
+
+  /** Home begins a visit, as soon as it may after the one before. */
+  async visit(): Promise<void> {
+    this.time.advance(DISTANCE_MS);
+    await idle();
+    // What asks during a visit gets another one after it.
+    if (this.home.home?.status.checking === false) this.checkNow();
+    await this.after();
+  }
+
+  /** Home checks in, also when nothing asks for it. */
+  checkNow(): void {
+    void this.home.home?.checkNow();
   }
 
   async deliver(index = 0): Promise<void> {
@@ -1456,12 +1472,16 @@ export class World implements Names {
   }
 
   isQuiet(): boolean {
-    return this.home.home?.status.up === true && this.network.isQuiet();
+    const { up, checking, inSync } = this.home.home!.status;
+    return up && !checking && inSync && this.network.isQuiet();
   }
 
   /** Delivers in order until nothing is left. */
   async calm(limit = 3000): Promise<boolean> {
     if (!this.paired || !this.network.up) return true;
+    await this.after();
+    // What is new at the Facade comes with the next visit, and nothing at Home knows of it.
+    if (this.phase !== 'stopped') await this.visit();
     for (let i = 0; i < limit; i++) {
       await this.after();
       if (this.phase === 'stopped') {
@@ -1470,6 +1490,7 @@ export class World implements Names {
       else if (this.#exchange.asked && !this.#wasLiedTo) {
         await this.answer(true);
       } else if (this.network.isStuck()) await this.abandon();
+      else if (this.network.isQuiet()) await this.visit();
       else await this.deliver();
     }
     return false;
@@ -1499,7 +1520,7 @@ export class World implements Names {
       this.note(`admin gives up ${id}`);
     }
     await this.home.link.giveUp(unrecoverable);
-    link.retry();
+    this.checkNow();
     await this.after();
     return true;
   }
@@ -1899,6 +1920,7 @@ export class World implements Names {
   async exchangeAll(): Promise<void> {
     this.network.forceFull = this.#isNeedless = true;
     this.note('the next exchange is a full one');
+    this.network.endSession(); // Otherwise Home would not say `hello`.
     await this.abandon();
   }
 
@@ -1942,6 +1964,8 @@ export class World implements Names {
   async step({ op, a, b, c, t }: Step): Promise<void> {
     this.time.advance([0, 0, 1, 20, 1000, 4000][t % 6]);
     await idle();
+    // Also at a moment that nothing explains: the clock, or a person in the pages.
+    if (t % 7 === 0) this.checkNow();
     const phone = this.phones[a % this.phones.length];
     const known = [...phone.paths.keys()];
     const path = known[(c >> 5) % Math.max(1, known.length)] ?? 'p0';
@@ -2128,6 +2152,7 @@ export class World implements Names {
   /** Runs up to a point in a full exchange and breaks it off there. */
   async #cut(phase: string, a: number, c: number, t: number): Promise<void> {
     await this.setLink(true);
+    await this.visit();
     for (let i = 0; i < 40 && this.phase !== phase; i++) {
       if (this.network.isStuck()) await this.abandon();
       if (this.network.queue.length === 0) break;
@@ -2198,6 +2223,13 @@ export class World implements Names {
       await this.calm();
       if (phone.answers > answers) return;
       this.count('read refused with a working link');
+      // Only Home can say that a path is no more, and the Facade cannot ask it (amendment 34).
+      const isKnown = this.node(phone.at).accessOf(phone.device).has(path);
+      if (phone.at === 'facade' && !isKnown) {
+        this.note(`phone${phone.index} goes home to ask for ${path}`);
+        phone.wait = null;
+        phone.at = 'home';
+      }
       this.time.advance(65_000);
       await this.after();
     }

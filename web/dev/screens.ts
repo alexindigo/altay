@@ -49,9 +49,12 @@ const extra = (
 const member = { as: 'jun' };
 
 export const screens: Screen[] = [
+  extra('x-checking', 'Checking now', '#/', 'checking'),
+  extra('x-first-check', 'The first check', '#/server', 'first-check'),
+  extra('x-sending', 'Changes on their way', '#/', 'sending'),
   screen('home', 'Overview', '#/'),
-  screen('down', 'Link down', '#/', { scenario: 'down' }),
-  screen('reconnecting', 'Reconnecting', '#/', { scenario: 'reconnecting' }),
+  screen('down', 'Public server out of reach', '#/', { scenario: 'down' }),
+  screen('reconnecting', 'Trying again', '#/', { scenario: 'reconnecting' }),
   screen('attention', 'Needs attention', '#/', { scenario: 'attention' }),
   screen('local', 'Home only', '#/', { scenario: 'local' }),
   screen('first', 'First day', '#/', { scenario: 'first' }),

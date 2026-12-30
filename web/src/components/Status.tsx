@@ -14,7 +14,7 @@ export type StatusLink = LinkView & {
 const text = {
   why: 'It keeps phones in sync away from home.',
   minutes: 'Last 30 minutes',
-  strip: 'Connection over the last 30 minutes.',
+  strip: 'Checks over the last 30 minutes.',
   unknown: 'Outlines are minutes without a reading.',
   local:
     'Phones sync on your home network. An optional public server keeps them in sync when you are away.',
@@ -24,6 +24,8 @@ export function Status(props: {
   links: StatusLink[];
   /** What to offer while there is no public server. */
   localAction?: JSX.Element;
+  /** What to offer with one. */
+  action?: JSX.Element;
 }) {
   return (
     <section class='panel status'>
@@ -41,7 +43,13 @@ export function Status(props: {
               </>
             }
           >
-            {(record) => <ServerLine link={link()} record={record()} />}
+            {(record) => (
+              <ServerLine
+                link={link()}
+                record={record()}
+                action={props.action}
+              />
+            )}
           </Show>
         )}
       </For>
@@ -61,10 +69,11 @@ function State(props: { link: StatusLink; icon: IconName }) {
   );
 }
 
-/** From Home to one public server: the line between them, the last sync, and the last 30 minutes. */
+/** From Home to one public server: the line between them, the checks, and the last 30 minutes. */
 function ServerLine(props: {
   link: StatusLink;
   record: NonNullable<LinkView['record']>;
+  action: JSX.Element;
 }) {
   const look = () => props.link.look;
   const broken = () => look() === 'down' || look() === 'retry';
@@ -72,17 +81,28 @@ function ServerLine(props: {
     <div
       class={[
         'server-line',
-        { outage: look() === 'down', retry: look() === 'retry' },
+        {
+          outage: look() === 'down',
+          retry: look() === 'retry',
+          first: look() === 'first',
+        },
       ]}
     >
-      <State link={props.link} icon={broken() ? 'warn' : 'ok'} />
+      <State
+        link={props.link}
+        icon={broken() ? 'warn' : look() === 'first' ? 'retry' : 'ok'}
+      />
       <div class='crossing' aria-hidden='true'>
         <span class='station'>
           <Icon name='home' />Home
         </span>
         <span class='wire'>
           <Icon
-            name={look() === 'retry' ? 'retry' : broken() ? 'close' : 'ok'}
+            name={look() === 'retry' || look() === 'first'
+              ? 'retry'
+              : broken()
+              ? 'close'
+              : 'ok'}
           />
         </span>
         <span class='station'>
@@ -95,7 +115,15 @@ function ServerLine(props: {
           <Show when={props.link.server}>{(name) => ` / ${name()}`}</Show>
           <small>{text.why}</small>
         </div>
-        <strong>{props.record.lastSync}</strong>
+        <div class='checks'>
+          <div>
+            <strong>{props.record.first}</strong>
+            <Show when={props.record.second}>
+              {(second) => <small>{second()}</small>}
+            </Show>
+          </div>
+          {props.action}
+        </div>
       </div>
       <div>
         <div

@@ -14,7 +14,7 @@ import { Roster } from '../components/Roster.tsx';
 import { Row } from '../components/Row.tsx';
 import { Status } from '../components/Status.tsx';
 import { NoDevices, rosterOf } from './devices.tsx';
-import { failedTitle, failedWords, useStatus } from './server.tsx';
+import { CheckNow, failedTitle, failedWords, useStatus } from './server.tsx';
 import {
   type Application,
   Ready,
@@ -28,16 +28,17 @@ import {
 const text = {
   title: 'Overview',
   aboutServer: 'About the public server',
-  inSync: 'Calendars and contacts match at home and away.',
+  inSync:
+    'Calendars and contacts match at home and away. Home checks every 5 minutes, and at once when something changes at home.',
   crossing: 'Changes are on their way between home and away.',
   down:
-    'Home still works. Phones can send edits, but some calendars may not refresh until the link returns.',
-  later: 'Altay will retry automatically.',
+    'Home still works. Phones can send edits, but some calendars may not refresh until the public server can be reached again.',
+  later: 'Altay tries again by itself.',
   asking: 'Altay waits for your answer above.',
   trying: 'Altay is trying to reach the public server now.',
   notice: 'What might I notice?',
   noticeText:
-    'A new calendar may not appear away from home yet. If you left before your phone refreshed, an event may disappear and come back when the link returns.',
+    'A new calendar may not appear away from home yet. If you left before your phone refreshed, an event may disappear and come back later.',
   clear: 'Nothing needs attention',
   clearText: 'No conflicts or pending removals.',
   history: 'View history',
@@ -74,11 +75,11 @@ const text = {
   details: 'View details',
   removal: (name: string) => `${name} / Removal pending`,
   removalText:
-    'Removed at home. The public server, which syncs phones away from home, may still allow access until it reconnects.',
+    'Removed at home. The public server, which syncs phones away from home, may still allow access until Home reaches it.',
   checkRemoval: 'Check removal',
   replaced: (name: string) => `${name} / New password not everywhere yet`,
   replacedText:
-    'Set up again at home. The public server, which syncs phones away from home, gets the new password when it reconnects. Until then the old one works there.',
+    'Set up again at home. The public server, which syncs phones away from home, gets the new password when Home reaches it. Until then the old one works there.',
   checkReplaced: 'Check devices',
   certificate: 'The certificate could not be renewed',
   server: 'Public server',
@@ -226,7 +227,11 @@ export function OverviewPage() {
             <Show when={isAsking()}>
               <RestoreQuestion />
             </Show>
-            <LinkStatus overview={data()} isAsking={isAsking()} />
+            <LinkStatus
+              overview={data()}
+              isAsking={isAsking()}
+              onChecked={() => void overview.load()}
+            />
             <Needs overview={data()} />
             <Section
               title={text.recent}
@@ -254,6 +259,7 @@ function LinkStatus(props: {
   overview: Overview;
   /** The link waits for the answer to a question. */
   isAsking: boolean;
+  onChecked: () => void;
 }) {
   const status = useStatus();
   return (
@@ -263,6 +269,7 @@ function LinkStatus(props: {
           linked: true,
           first: !props.overview.devices.length,
         })}
+        action={<CheckNow onChecked={props.onChecked} />}
         localAction={
           <Link to={address('server')} style='secondary' icon='server'>
             {text.aboutServer}
@@ -280,7 +287,7 @@ function LinkStatus(props: {
             <p>
               {text.down} {props.isAsking
                 ? text.asking
-                : link.retrying
+                : link.checking
                 ? text.trying
                 : text.later}
             </p>

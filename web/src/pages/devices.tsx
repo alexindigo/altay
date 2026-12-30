@@ -51,7 +51,7 @@ const text = {
   pendingLink: 'See link status',
   undo: 'Can I undo a removal?',
   undoText:
-    'No. Altay will finish the removal when the link returns. Add the device as a new one if you need it again.',
+    'No. Altay will finish the removal when Home reaches the public server. Add the device as a new one if you need it again.',
   wait: 'Wait for the certificate',
   waitText: 'A new device can be added as soon as Home has a certificate.',
   waitLink: 'See certificate',

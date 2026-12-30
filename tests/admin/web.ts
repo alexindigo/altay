@@ -64,6 +64,12 @@ export class FakeServer implements PublicServer {
     return Promise.resolve(true);
   }
 
+  checks = 0;
+  checkNow(): Promise<boolean> {
+    this.checks++;
+    return Promise.resolve(this.status !== null);
+  }
+
   async unpair(isExposed: boolean): Promise<void> {
     this.exposed.push(isExposed);
     this.status = null;
@@ -79,7 +85,8 @@ export function linkUp(now: number): LinkStatus {
     port: 8443,
     unanswered: false,
     since: now,
-    retrying: false,
+    checking: false,
+    nextCheck: now + 5 * 60_000,
     lastSync: now,
     inSync: true,
     problem: null,

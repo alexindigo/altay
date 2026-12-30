@@ -2,6 +2,7 @@
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import type { KeyringEntry } from '#altay/contract/revision.ts';
 import {
+  beginsAgain,
   pauseAfter,
   type Reaction,
   reactTo,
@@ -193,31 +194,31 @@ Deno.test('each failure leads to what the table of 8.4 says', () => {
     [new LinkError('unauthorized'), { problem: 'refused', pause: null }],
     [new LinkError('version_unsupported'), { problem: 'version', pause: null }],
     [new LinkError('bad_request'), { problem: 'failed', pause: null }],
-    [new LinkError('hello_needed'), { problem: null, pause: 0 }],
-    [new LinkError('full_needed'), { problem: null, pause: 0 }],
+    [new LinkError('hello_needed'), { problem: null, pause: 5000 }],
+    [new LinkError('full_needed'), { problem: null, pause: 5000 }],
     [new LinkError('storage_full'), { problem: 'facade-full', pause: minute }],
-    [new LinkError('internal'), { problem: 'failed', pause: 1000 }],
+    [new LinkError('internal'), { problem: 'failed', pause: 5000 }],
     [new StorageFullError(), { problem: 'home-full', pause: minute }],
     [new LinkFailure('no_address'), { problem: 'no-address', pause: null }],
-    [new LinkFailure('wrong_peer'), { problem: 'wrong-server', pause: 1000 }],
-    [new LinkFailure('unreachable'), { problem: null, pause: 1000 }],
-    [new LinkFailure('bad_answer'), { problem: 'failed', pause: 1000 }],
-    [new StartAgain(), { problem: null, pause: 0 }],
+    [new LinkFailure('wrong_peer'), { problem: 'wrong-server', pause: 5000 }],
+    [new LinkFailure('unreachable'), { problem: null, pause: 5000 }],
+    [new LinkFailure('bad_answer'), { problem: 'failed', pause: 5000 }],
+    [new StartAgain(), { problem: null, pause: 5000 }],
     [new UnexpectedRollback(), {
       problem: 'unexpected-rollback',
-      pause: 1000,
+      pause: 5000,
     }],
-    [new Error('a defect'), { problem: 'failed', pause: 1000 }],
+    [new Error('a defect'), { problem: 'failed', pause: 5000 }],
   ];
   for (const [error, reaction] of cases) {
     assertEquals(reactTo(error, 1), reaction, String(error));
   }
-  assertEquals(reactTo(new LinkError('hello_needed'), 2).pause, 1000);
-  assertEquals([1, 2, 3, 7, 50].map(pauseAfter), [
-    1000,
-    2000,
-    4000,
-    60_000,
-    60_000,
+  const pauses = [1, 2, 3, 4, 5].map(pauseAfter);
+  assertEquals(pauses, [5000, 15_000, minute, 5 * minute, 5 * minute]);
+  const again = cases.map(([error]) => error).filter(beginsAgain);
+  assertEquals(again.map((error) => (error as Error).message), [
+    'the session has ended',
+    'a full exchange is needed',
+    'both have to begin again',
   ]);
 });

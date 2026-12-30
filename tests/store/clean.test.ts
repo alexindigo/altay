@@ -4,6 +4,7 @@ import { clean, KEEP_MS } from '#altay/store/clean.ts';
 import { rows } from '#altay/store/database.ts';
 import { loadRevision } from '#altay/store/revisions.ts';
 import {
+  asking,
   conflictsIn,
   DAY,
   etagOf,
@@ -98,7 +99,7 @@ Deno.test('a deleted object goes as a whole, with the name it was renamed from',
 Deno.test('what the peer does not have is always kept', async () => {
   await using both = await pair();
   const { facade, clock } = both;
-  facade.store.setCatchUp(() => Promise.resolve(true));
+  facade.store.setCatchUp(asking(() => Promise.resolve(true)));
   const calendar = await both.atFacade();
   await calendar.put('x', event('u', '1'), {});
   await calendar.put('x', event('u', '2'), {});
@@ -134,10 +135,10 @@ Deno.test('a deletion waits until the node has caught up, and the clean-up asks 
   await exchange(both);
   let asked = 0;
   let up = true;
-  facade.store.setCatchUp(() => {
+  facade.store.setCatchUp(asking(() => {
     asked++;
     return Promise.resolve(up);
-  });
+  }));
   // Too early to count: the deletion became shared in this moment.
   assert(await facade.store.catchUps.now());
   up = false;
@@ -162,7 +163,7 @@ Deno.test('a deletion takes along the duplicate that it replaced under another n
   await exchange(both);
   clock.tick(KEEP_MS);
   // It has caught up already, so the deletion goes first, before any history.
-  home.store.setCatchUp(() => Promise.resolve(true));
+  home.store.setCatchUp(asking(() => Promise.resolve(true)));
   assert(await home.store.catchUps.now());
   await clean(home.store);
   assertEquals(await items(home), 0);

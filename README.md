@@ -31,7 +31,7 @@ Altay is one program with two roles.
          |                                              |
          | HTTPS                                        | HTTPS
          v                                              v
-     +--------+       Home opens the connection     +--------+
+     +--------+       Home checks in regularly      +--------+
      |  Home  | ----------------------------------> | Facade |
      +--------+     changes go in both directions   +--------+
    on your machine                               on a public server
@@ -41,9 +41,10 @@ Apps use one name everywhere, such as `sync.example.com`. In your network it
 leads to Home, elsewhere to the Facade. Nothing connects from outside into your
 home, so your router needs no open port.
 
-When the connection between the two is down, both go on working and accept
-changes. Afterwards they exchange them. If the same event was changed on both
-sides, the later change is shown, and the other one is kept for you to look at.
+Home checks in with the Facade every 5 minutes, and at once when something
+changes at home. When it cannot reach it, both go on working and accept changes.
+Afterwards they exchange them. If the same event was changed on both sides, the
+later change is shown, and the other one is kept for you to look at.
 
 ## What it does
 

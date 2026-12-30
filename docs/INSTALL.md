@@ -200,7 +200,8 @@ with a clock that is right.
    | 2 | 80   | The check of Let's Encrypt, at the first certificate and at each renewal. Nothing else is answered there |
    | 3 | 8443 | Home. Only the Home that you pair can use it                                                             |
 
-   Home needs no open port. It connects to the server by itself.
+   Home needs no open port. It connects to the server by itself, every 5 minutes
+   and when something changes.
 3. **Start it** with Docker and Compose, after the build of section 2:
 
    ```sh
@@ -462,8 +463,23 @@ A wrong or unknown setting stops the start, and the log names all of them at
 once. The log never has names of people, calendars or files, and no passwords.
 The codes of the first setup and of the pairing are the only secrets in it.
 
-The log of a Facade says `paired` when a Home was paired, `link-up` when Home is
-connected, and `link-down` one to two minutes after the connection has ended.
+Home checks in with the Facade every 5 minutes, and at once when something
+changes at home. Both logs say `link-up` when that works, and `link-down` when
+it no longer does: once for each outage, and not at every try. `link-up` then
+says with `after` how long it took. With the level `debug`, Home also says
+`link-checked` after each check.
+
+| # | Log of | `link-down` says                                                                                                       |
+| - | ------ | ---------------------------------------------------------------------------------------------------------------------- |
+| 1 | Home   | Which call failed (`call`; `connect` is the way there), how long Home waited (`waited`) and how it ended (`end`)       |
+| 2 | Facade | After 11 minutes without a check: how long nothing came (`waited`), and whether Home at least still said hello (`end`) |
+
+For example, `a connection was made, but nothing came back on it` means that
+something between the two machines, such as a router or a firewall, let the
+connection begin and then lost what was sent. Altay goes on trying by itself:
+after 5 seconds, 15 seconds, a minute, and then every 5 minutes.
+
+The log of a Facade also says `paired` when a Home was paired.
 `certificate-ready` means that it has a certificate. When it cannot get or renew
 one, it says `certificate-failed` with the reason, once and not at every try,
 and `validUntil` if an older certificate still works. It tries again by itself,

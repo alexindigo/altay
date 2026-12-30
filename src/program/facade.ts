@@ -25,6 +25,7 @@ import { StoreVault } from '#altay/store/vault.ts';
 import type { Authority } from './authority.ts';
 import { certificateFailure } from './certificate-failure.ts';
 import type { Running } from './home.ts';
+import { logPresence } from './link-log.ts';
 import { kindOf, type Log } from './log.ts';
 import { startPlainServer } from './plain-server.ts';
 import { encrypted, forThisMachine, logged, nothing } from './routing.ts';
@@ -105,7 +106,7 @@ export async function startFacade(
     () => log.info('paired'),
   );
   const presence = parts.adopt(
-    new LinkPresence((isUp) => log.info(isUp ? 'link-up' : 'link-down')),
+    new LinkPresence((change) => logPresence(log, change)),
     (one) => one.close(),
   );
   const exchange = parts.adopt(
