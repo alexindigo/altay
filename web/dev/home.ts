@@ -16,6 +16,7 @@ import {
   type PersonRef,
   type PersonView,
   type Profile,
+  type ProfileState,
   type Recovery,
   type RefusedEdit,
   type Removal,
@@ -80,6 +81,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
   const newId = (what: string) => `${what}-${++count}`;
   /** Until when each can be fetched, by its code. */
   const profiles = new Map<string, { device: string; until: number }>();
+  const states = new Map<string, ProfileState>();
 
   /** What a device was called before it was set up again. */
   const earlier = new Map<string, string>();
@@ -129,9 +131,10 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     collections: rows(stored.person),
   });
 
-  const withSurroundings = <View>(view: View) => ({
+  const withSurroundings = <View extends { id: string }>(view: View) => ({
     ...view,
     hasAway: home.link.state !== 'none',
+    profile: states.get(view.id) ?? null,
   });
   const myDevice = (id: string) =>
     find(
@@ -143,6 +146,10 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     for (const [code, one] of profiles) {
       if (one.device === device) profiles.delete(code);
     }
+    const state = states.get(device);
+    if (state) {
+      states.set(device, { ...state, until: Math.min(state.until, now()) });
+    }
     return null;
   }
 
@@ -153,6 +160,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     const until = now() + (home.profileMs ?? 15 * MINUTE);
     home.profileMs = undefined;
     profiles.set(code, { device: id, until });
+    states.set(id, { loaded: null, until });
     return { path: `/p/${code}`, until, signed: !home.unsigned };
   }
 
@@ -922,11 +930,22 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       }
       throw new Refused('not_found', 'There is no such route.');
     },
+    now,
+    /** An app on this device signs in at Home. */
+    seen(id: string): void {
+      find(home.devices, id).lastSeen = now();
+    },
     /** Again for a few minutes after the first time, because a browser may ask twice. */
     profile(typed: string): string | null {
       const found = profiles.get(cleanCode(typed) ?? '');
       if (!found || found.until <= now()) return null;
-      found.until = Math.min(found.until, now() + 5 * MINUTE);
+      if (!states.get(found.device)?.loaded) {
+        found.until = Math.min(
+          found.until,
+          now() + (home.againMs ?? 5 * MINUTE),
+        );
+        states.set(found.device, { loaded: now(), until: found.until });
+      }
       return '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n';
     },
   };

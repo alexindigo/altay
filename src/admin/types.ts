@@ -352,7 +352,11 @@ export type DeviceView = Device & { collections: AccessRow[] };
  * `hasAway`: there is a public server, and Home does not hear of requests there. So a device that Home has never seen
  * may be in use all the same.
  */
-export type Surroundings = { hasAway: boolean };
+export type Surroundings = {
+  hasAway: boolean;
+  /** `null`: it had none, or that was more than an hour ago, or before Home started. */
+  profile: ProfileState | null;
+};
 export type DevicePage = DeviceView & Surroundings;
 export type MyDevicePage = MyDeviceView & Surroundings;
 
@@ -409,6 +413,14 @@ export type Profile = {
    * that the profile is not signed, and it works all the same.
    */
   signed: boolean;
+};
+
+/** What became of the latest `Profile` of a device. Without its path, because that is only for whoever set it up. */
+export type ProfileState = {
+  /** When something first asked for it. */
+  loaded: Timestamp | null;
+  /** The end of its address, also when that is over. */
+  until: Timestamp;
 };
 
 /** Another address, for whoever still has the password from `DeviceSetup`: `invalid` if it is not that of the device. */

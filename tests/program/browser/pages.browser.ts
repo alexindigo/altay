@@ -94,6 +94,8 @@ Deno.test('from the code in the log to a phone that syncs', async () => {
       const inside = (key: string) =>
         new RegExp(`<key>${key}</key>\\s*<string>([^<]+)`).exec(profile)![1];
       assertEquals(inside('CalDAVHostName'), NAME);
+      // The page of the computer sees each step, without anybody touching it.
+      await computer.sees('Profile loaded');
       const answer = await home.send('PROPFIND', '/dav/calendars/ada/', {
         headers: { depth: '0' },
         person: {
@@ -103,6 +105,8 @@ Deno.test('from the code in the log to a phone that syncs', async () => {
       });
       assertEquals(answer.status, 207);
       await answer.body?.cancel();
+      await computer.sees('Connected');
+      await computer.sees('There is nothing more to do here.');
       await computer.click('Done');
       await computer.title('Devices');
       await until(

@@ -7,6 +7,7 @@ import type {
   Removal,
 } from '../../../src/admin/types.ts';
 import { deviceApp } from '../client/format.ts';
+import { unseenWords } from '../client/progress.ts';
 import { address } from '../client/routes.ts';
 import { Confirmation, ConfirmDialog } from '../components/Confirmation.tsx';
 import { ConnectionChoices } from '../components/Connection.tsx';
@@ -21,6 +22,7 @@ import { AccessRows } from '../components/Sharing.tsx';
 import { DeviceOrSetup, useHandOut } from './connect.tsx';
 import {
   type Application,
+  followUnseen,
   Ready,
   useApplication,
   useGo,
@@ -59,16 +61,14 @@ const text = {
   nameHint: "Leave blank to use the person's name and device type.",
   choose: 'Choose the app or device',
   added: (name: string) => `${name} was added.`,
-  unseen: 'Not connected yet',
-  unseenText:
-    'Nothing has signed in with the password of this device. Set it up again to get a new password, and a new profile for an iPhone or a Mac.',
-  unseenAway: 'Home has not seen this device yet',
-  unseenAwayText:
-    'It may already be in use away from home, because Home does not hear of that. If it is not, set it up again to get a new password.',
+  nowSeen: 'Connected',
+  nowSeenText: 'This device has signed in. It is ready to use.',
   again: 'Set up again',
   againTitle: (name: string) => `Set up ${name} again?`,
   againText:
     'It gets a new password. The old one stops working at home immediately, and at the public server as soon as it hears of it. If the device is already in use away from home, it stops syncing until you have set it up again.',
+  againLoaded:
+    'It gets a new password. The profile that was loaded stops working, also if it is installed already.',
   againDone: (name: string) => `${name} has a new password.`,
   remove: 'Remove device',
   seen: 'Last seen',
@@ -231,29 +231,44 @@ export function AddDevice(props: { person: string }) {
   );
 }
 
-/** For a device that Home has never seen. The page that got its password is closed, so it needs a new one. */
+/** For a device that Home has never seen: the page with its password is closed. Or it has signed in just now. */
 export function Unconnected(props: {
   device: MyDevicePage;
   busy: boolean;
   problem: string | null;
   onAgain(): void;
 }) {
+  const app = useApplication();
   const [asks, setAsks] = createSignal(false);
   const again = () => {
     setAsks(false);
     props.onAgain();
   };
+  const loaded = () => props.device.profile?.loaded ?? null;
+  const words = () =>
+    unseenWords(props.device, (at) => app.formats.moment(at, app.now()));
   return (
-    <Show when={props.device.lastSeen === null}>
+    <Show
+      when={props.device.lastSeen === null}
+      fallback={
+        <Show when={loaded() !== null}>
+          <Notice tone='ok' title={text.nowSeen} text={text.nowSeenText} />
+        </Show>
+      }
+    >
       <Notice
-        title={props.device.hasAway ? text.unseenAway : text.unseen}
-        text={props.device.hasAway ? text.unseenAwayText : text.unseenText}
+        title={words().title}
+        text={words().text}
         action={
           <Button
-            style='primary'
+            // Who has just loaded the profile has something better to do.
+            style={loaded() === null ? 'primary' : 'secondary'}
             busy={props.busy}
-            // Without a public server nothing can be in use, so there is nothing to ask.
-            onPress={() => props.device.hasAway ? setAsks(true) : again()}
+            // Without a public server and without a profile nothing can be in use, so there is nothing to ask.
+            onPress={() =>
+              props.device.hasAway || loaded() !== null
+                ? setAsks(true)
+                : again()}
           >
             {text.again}
           </Button>
@@ -263,7 +278,7 @@ export function Unconnected(props: {
       <Show when={asks()}>
         <ConfirmDialog
           title={text.againTitle(props.device.name)}
-          text={text.againText}
+          text={props.device.hasAway ? text.againText : text.againLoaded}
           action={text.again}
           task={{ busy: false, problem: null, done: null }}
           onConfirm={again}
@@ -360,7 +375,7 @@ function DeviceDetails(
   const app = useApplication();
   const device = useResource(
     (call) => call('GET /devices/:device', { path: [props.id] }),
-    { live: true },
+    { live: true, pause: followUnseen },
   );
   /** The address may have the ID from before it was set up again. */
   const path = () => [device.data()?.id ?? props.id];

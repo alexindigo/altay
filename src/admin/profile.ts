@@ -3,7 +3,7 @@
 import type { Id } from '#altay/contract/ids.ts';
 import type { Bytes } from '#altay/net/der.ts';
 import { cleanCode, newCode } from './handover-code.ts';
-import type { Timestamp } from './types.ts';
+import type { ProfileState, Timestamp } from './types.ts';
 
 /** Where apps find Altay. */
 export type Address = { name: string; port: number };
@@ -88,6 +88,8 @@ export function writeProfile(account: Account): string {
 export const PROFILE_MS = 15 * 60_000;
 /** After the first request. Safari may ask twice. */
 export const AGAIN_MS = 5 * 60_000;
+/** How long Home remembers what became of a profile. After that it says nothing any more about what to do next. */
+export const REMEMBER_MS = 60 * 60_000;
 
 /** As text, or signed. */
 export type ProfileFile = string | Bytes;
@@ -105,6 +107,8 @@ type Waiting = {
 export class Profiles {
   readonly #clock: () => number;
   readonly #waiting = new Map<string, Waiting>();
+  /** By device, also after the end of the address. */
+  readonly #states = new Map<Id, ProfileState>();
 
   constructor(clock: () => number) {
     this.#clock = clock;
@@ -116,6 +120,7 @@ export class Profiles {
     this.dropDevice(device);
     const code = newCode();
     const until = this.#clock() + PROFILE_MS;
+    this.#states.set(device, { loaded: null, until });
     this.#keep(code, { file, device, until });
     return { code, until };
   }
@@ -131,7 +136,9 @@ export class Profiles {
     if (code === null || found === undefined) return null;
     const { file, device, isTaken } = found;
     if (!isTaken) {
-      const until = Math.min(found.until, this.#clock() + AGAIN_MS);
+      const now = this.#clock();
+      const until = Math.min(found.until, now + AGAIN_MS);
+      this.#states.set(device, { loaded: now, until });
       this.#drop(code);
       this.#keep(code, { file, device, until, isTaken: true });
     }
@@ -151,18 +158,38 @@ export class Profiles {
     this.#waiting.delete(code);
   }
 
-  /** Nobody needs it any more, or the password in it is worth nothing. */
+  /** For the pages of the device. `null`: it had none, or that was long ago, or before Home started. */
+  stateOf(device: Id): ProfileState | null {
+    this.#dropOld();
+    return this.#states.get(device) ?? null;
+  }
+
+  /** Nobody needs the address any more. */
+  end(device: Id): void {
+    this.#dropWhere((one) => one.device === device);
+    const state = this.#states.get(device);
+    if (state === undefined) return;
+    const until = Math.min(state.until, this.#clock());
+    this.#states.set(device, { ...state, until });
+  }
+
+  /** The device is gone, and the password in the profile is worth nothing. */
   dropDevice(device: Id): void {
     this.#dropWhere((one) => one.device === device);
+    this.#states.delete(device);
   }
 
   clear(): void {
     this.#dropWhere(() => true);
+    this.#states.clear();
   }
 
   #dropOld(): void {
     const now = this.#clock();
     this.#dropWhere(({ until }) => until <= now);
+    for (const [device, { until }] of this.#states) {
+      if (until + REMEMBER_MS <= now) this.#states.delete(device);
+    }
   }
 
   #dropWhere(isGone: (waiting: Waiting) => boolean): void {

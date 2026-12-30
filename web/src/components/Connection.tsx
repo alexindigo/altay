@@ -4,6 +4,7 @@ import { createSignal, For, Show } from 'solid-js';
 import type { DeviceKind, DeviceSetup } from '../../../src/admin/types.ts';
 import { passwordLines } from '../client/format.ts';
 import { davx5Address, type Here } from '../client/handover.ts';
+import type { Progress, ProgressWords } from '../client/progress.ts';
 import type { TaskState } from '../client/task.ts';
 import { Outcome } from './Form.tsx';
 import { Heading } from './Heading.tsx';
@@ -116,10 +117,10 @@ export type ProfileOffer = {
   ended: boolean;
   /** iOS says so when it is not. */
   signed: boolean;
+  /** Home has seen that something has asked for it. */
+  loaded: boolean;
   renewal: TaskState;
   onRenew(): void;
-  /** Somebody took the profile on this machine. */
-  onTaken(): void;
 };
 
 export function Connection(props: {
@@ -127,60 +128,88 @@ export function Connection(props: {
   back: { to: string; label: string };
   here: Here;
   profile: ProfileOffer | null;
+  /** How far it is, in words too. */
+  progress: Progress & ProgressWords;
   onDone(): void;
 }) {
   const kind = () => props.setup.device.kind;
   const client = () => clients[kind()];
   const person = () => props.setup.device.person;
+  const isConnected = () => props.progress.step === 'connected';
+  /** The profile has made both accounts. Whoever does it by hand may still need the password for the second one. */
+  const isFinished = () =>
+    props.progress.step === 'connected' && props.progress.byProfile;
+  /** Then somebody needs the button first, and looks at something else while the rest happens. */
+  const isItself = () =>
+    kind() === 'iphone' && props.here === 'iphone' ||
+    kind() === 'davx5' && props.here === 'android';
+  /** How far it is, and the way out. */
+  const box = () => (
+    <Notice
+      tone={isConnected() ? 'ok' : 'info'}
+      title={props.progress.title}
+      text={props.progress.text}
+      action={
+        <Button
+          style={isConnected() ? 'primary' : 'secondary'}
+          onPress={() => props.onDone()}
+        >
+          Done
+        </Button>
+      }
+    />
+  );
   return (
     <>
       <Heading title={`Connect ${client().label}`} back={props.back} />
-      <Panel
-        title={props.setup.device.name}
-        tool={<span class='dateline'>{person().name}</span>}
-      >
-        <Show
-          when={props.profile}
-          fallback={<ByHand setup={props.setup} here={props.here} />}
+      <Show when={!isItself()}>{box()}</Show>
+      <Show when={!isFinished()}>
+        <Panel
+          title={props.setup.device.name}
+          tool={<span class='dateline'>{person().name}</span>}
         >
-          {(profile) => (
-            <Show
-              when={kind() === 'mac'}
-              fallback={
-                <Show
-                  when={props.here === 'iphone'}
-                  fallback={
-                    <ToIphone profile={profile()} setup={props.setup} />
-                  }
-                >
-                  <OnIphone profile={profile()} />
-                </Show>
-              }
-            >
-              <ToMac profile={profile()} setup={props.setup} />
-            </Show>
-          )}
+          <Show
+            when={props.profile}
+            fallback={<ByHand setup={props.setup} here={props.here} />}
+          >
+            {(profile) => (
+              <Show
+                when={kind() === 'mac'}
+                fallback={
+                  <Show
+                    when={props.here === 'iphone'}
+                    fallback={
+                      <ToIphone profile={profile()} setup={props.setup} />
+                    }
+                  >
+                    <OnIphone profile={profile()} />
+                  </Show>
+                }
+              >
+                <ToMac profile={profile()} setup={props.setup} />
+              </Show>
+            )}
+          </Show>
+        </Panel>
+        <Show when={props.profile}>
+          <Disclosure title='Set it up by hand instead'>
+            <div class='stack'>
+              <p>
+                Add a CalDAV account for calendars and a CardDAV account for
+                contacts, both with these details.
+              </p>
+              <Login setup={props.setup} />
+            </div>
+          </Disclosure>
         </Show>
-      </Panel>
-      <Show when={props.profile}>
-        <Disclosure title='Set it up by hand instead'>
-          <div class='stack'>
-            <p>
-              Add a CalDAV account for calendars and a CardDAV account for
-              contacts, both with these details.
-            </p>
-            <Login setup={props.setup} />
-          </div>
-        </Disclosure>
       </Show>
-      <Actions>
-        <Button style='primary' onPress={() => props.onDone()}>Done</Button>
+      <Show when={isItself()}>{box()}</Show>
+      <Show when={!isFinished()}>
         <small>
-          Choose Done when the calendars have arrived. The password is not shown
-          again. If the device did not connect, open it later and choose Set up
-          again.
+          The password is not shown again. If the device does not connect, open
+          it later and choose Set up again.
         </small>
-      </Actions>
+      </Show>
     </>
   );
 }
@@ -330,7 +359,6 @@ function GetProfile(props: { profile: ProfileOffer; label: string }) {
       href={props.profile.path}
       // An iPhone only offers to install a profile that it opens itself.
       download={props.label === 'Mac' ? 'altay.mobileconfig' : undefined}
-      onClick={() => props.profile.onTaken()}
     >
       <Icon name='download' />
       Get {props.label} profile
@@ -375,16 +403,20 @@ function Lasting(props: {
       fallback={
         <>
           <p role='status'>
-            <strong>The time is over.</strong> Choose New address to go on.
+            <strong>The time is over.</strong> {props.profile.loaded
+              ? 'The profile was loaded. If you need it once more, choose New address.'
+              : 'Choose New address to go on.'}
           </p>
-          {renew('primary')}
+          {renew(props.profile.loaded ? 'secondary' : 'primary')}
         </>
       }
     >
       {props.children}
       <small>
-        {props.what} until{' '}
-        {props.profile.until}, or until 5 minutes after the profile was loaded.
+        {props.what} until {props.profile.until}
+        {props.profile.loaded
+          ? '.'
+          : ', or until 5 minutes after the profile was loaded.'}
       </small>
       {renew('secondary')}
     </Show>

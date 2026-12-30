@@ -106,7 +106,10 @@ iPhone for it, so this is also the way for the phone of a child:
    and enter the passcode if iOS asks for it. Tap **Install** again until it
    says **Profile Installed**. iOS keeps a downloaded profile for 8 minutes
    only.
-4. When the calendars are there, choose **Done** on the computer.
+4. The page on the computer shows when the profile was loaded, and when the
+   iPhone has signed in at home. Choose **Done**. If the iPhone signs in at the
+   public server, Home does not hear of it: choose **Done** when the calendars
+   are there.
 
 The address works for 15 minutes, and only for 5 after the profile was loaded.
 **New address** makes another one and ends the one before. If the iPhone says

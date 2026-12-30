@@ -96,6 +96,17 @@ Deno.test('a setup that fails leaves nothing to lose, and nothing else is touche
   assertEquals(navigation.guarded(), false);
 });
 
+Deno.test('once nobody needs the password, nobody is asked, and it is still gone with the page', async () => {
+  const { begin, answer, held, handedOut, navigation } = start();
+  answer.resolve(setupOf('new'));
+  await begin();
+  handedOut.letGo();
+  assertEquals([held(), navigation.guarded()], ['new', false]);
+  navigation.open('#/people');
+  assertEquals(navigation.question.get(), null);
+  assertEquals(held(), null);
+});
+
 Deno.test('a page that the browser brings back has nothing of it', async () => {
   const { begin, answer, held, handedOut, navigation } = start();
   answer.resolve(setupOf('new'));

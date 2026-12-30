@@ -382,7 +382,7 @@ Deno.test('handover', async (t) => {
         1,
       );
       await page.click("Jun's new iPhone");
-      await page.sees('Not connected yet');
+      await page.sees('The profile was loaded');
     });
 
     await step(
@@ -452,6 +452,170 @@ Deno.test('handover', async (t) => {
         await page.title('People');
       },
     );
+
+    /** What a phone does, on which nobody has signed in. */
+    const load = async (page: Page) =>
+      assertEquals(await statusOf(await addressOn(page)), 200);
+    /** An app on the newest device signs in at Home. */
+    const signIn = (page: Page) =>
+      page.evaluate(
+        `fetch('/dev/sign-in/' + location.hash.split('/').pop())`,
+      );
+    const spoken = (page: Page) =>
+      page.evaluate<string>(
+        `document.querySelector('.sr[role=status]').textContent`,
+      );
+    const styleOfDone = (page: Page) =>
+      page.evaluate<string>(
+        `[...document.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Done').className`,
+      );
+
+    await step('the page at the computer follows the phone', {
+      scenario: 'local',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      await page.sees('Not connected yet');
+      await page.sees('This page shows when the iPhone has signed in.');
+      assertEquals(await styleOfDone(page), 'secondary');
+      await load(page);
+      await page.sees('Profile loaded');
+      await page.sees('At 10:42 AM. Now install it in Settings on the iPhone.');
+      assert((await spoken(page)).startsWith('Profile loaded.'));
+      // It can be scanned again for some minutes, and the page knows how long.
+      await page.sees('This address works until 10:47 AM.');
+      assertEquals((await scan(page)).length, 1);
+      await signIn(page);
+      await page.sees('Connected');
+      await page.sees(
+        "Jun's iPhone signed in at 10:42 AM. There is nothing more to do here.",
+      );
+      assert((await spoken(page)).startsWith('Connected.'));
+      // Only one thing is left.
+      assertEquals(await scan(page), []);
+      assertEquals(await styleOfDone(page), 'primary');
+      assertEquals(
+        await page.evaluate(
+          `document.querySelectorAll('main button').length`,
+        ),
+        1,
+      );
+      await page.click('Done');
+      await page.title('Devices');
+    });
+
+    await step('once it is connected, leaving asks nothing', {
+      scenario: 'local',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      await load(page);
+      await page.sees('Profile loaded');
+      await signIn(page);
+      await page.sees('There is nothing more to do here.');
+      await page.click('People');
+      await page.title('People');
+    });
+
+    await step('with a public server the page says what it does not show', {
+      agent: 'iphone',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      await page.sees(
+        'This page shows when the iPhone has signed in at home, but not when it did so at the public server. Choose Done when the calendars have arrived.',
+      );
+    });
+
+    await step('while Home does not answer, the page says so', {
+      scenario: 'local',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      await page.evaluate(`(() => {
+        window.real = window.fetch;
+        window.fetch = () => Promise.reject(new TypeError('no'));
+      })()`);
+      await page.sees('This page may be out of date');
+      // Nothing is lost by it.
+      assertEquals((await scan(page)).length, 1);
+      await page.evaluate('window.fetch = window.real');
+      await page.waitFor(`!document.querySelector('.notice.warn')`);
+    });
+
+    await step('the code goes when the phone has had it for its time', {
+      scenario: 'short-again',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      const address = await addressOn(page);
+      await load(page);
+      await page.sees('The time is over.');
+      await page.sees('The profile was loaded.');
+      assertEquals(await scan(page), []);
+      assertEquals(await statusOf(address), 404);
+      await page.click('New address');
+      await page.waitFor(`document.querySelector('.qr')`);
+      await page.sees('Not connected yet');
+      assertEquals(await statusOf(await addressOn(page)), 200);
+    });
+
+    await step('who types the password still has it for the second account', {
+      scenario: 'local',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      await page.click('Set it up by hand instead');
+      await signIn(page);
+      await page.sees('Choose Done when everything has arrived.');
+      await page.sees(LINES[0]);
+      assertEquals(await styleOfDone(page), 'primary');
+    });
+
+    await step('after the profile was loaded, the page can load again', {
+      scenario: 'unconnected-local',
+      hash: '#/devices/mara-new',
+      agent: 'iphone',
+    }, async (page) => {
+      await page.click('Set up again');
+      await page.title('Connect iPhone');
+      assertEquals(
+        await statusOf(
+          await page.evaluate<string>(
+            `document.querySelector('a.primary').href`,
+          ),
+        ),
+        200,
+      );
+      await page.reload();
+      await page.title("Mara's new iPhone");
+      await page.sees('The profile was loaded');
+      await page.sees('If it is not installed yet, do that in Settings');
+      // That would end the password that the iPhone has just got.
+      await page.click('Set up again');
+      await page.sees('The profile that was loaded stops working');
+      await page.press('Escape');
+      await signIn(page);
+      await page.sees('This device has signed in.');
+      assertEquals(await page.has('Set up again'), false);
+    });
+
+    await step('the setup ends when the device is set up on another page', {
+      scenario: 'unconnected-local',
+      hash: '#/devices/jun-new',
+    }, async (page) => {
+      await page.click('Set up again');
+      await page.title('Connect iPhone');
+      await page.evaluate(
+        `fetch('/api/v1/devices/' + location.hash.split('/').pop() + '/setup', { method: 'POST' })`,
+      );
+      await page.title("Jun's new iPhone");
+      await page.sees('Not connected yet');
+      assertEquals(await scan(page), []);
+      // Nothing of it can be lost any more.
+      await page.click('People');
+      await page.title('People');
+    });
 
     // Safari loads all its pages again after it has installed a profile.
     for (

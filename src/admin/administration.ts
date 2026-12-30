@@ -420,7 +420,7 @@ export class Administration {
 
   async endProfile(id: Id, person: Id | null): Promise<void> {
     await this.store.read((db) => Promise.resolve(deviceOf(db, id, person)));
-    this.profiles.dropDevice(id);
+    this.profiles.end(id);
   }
 
   #requireReady(): Address {

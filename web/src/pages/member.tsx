@@ -13,7 +13,12 @@ import {
   Unconnected,
   useSetUpAgain,
 } from './devices.tsx';
-import { Ready, useApplication, useResource } from './support.tsx';
+import {
+  followUnseen,
+  Ready,
+  useApplication,
+  useResource,
+} from './support.tsx';
 
 const text = {
   devices: 'My devices',
@@ -98,7 +103,7 @@ function MyDeviceDetails(
   const app = useApplication();
   const device = useResource(
     (call) => call('GET /my/devices/:device', { path: [props.id] }),
-    { live: true },
+    { live: true, pause: followUnseen },
   );
   const { task, again } = useSetUpAgain(
     'person',

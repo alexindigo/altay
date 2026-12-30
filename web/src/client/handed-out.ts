@@ -45,15 +45,20 @@ export function createHandedOut(navigation: Navigation, lost: Guard) {
     }
   }
 
-  /** The password is gone from here. */
-  function end(): void {
-    home = '';
-    store.set(null);
+  /** Nobody needs the password any more, so nobody is asked before the page is left. */
+  function letGo(): void {
     endGuard();
     endGuard = () => {};
   }
 
-  return { store, begin, end };
+  /** The password is gone from here. */
+  function end(): void {
+    home = '';
+    store.set(null);
+    letGo();
+  }
+
+  return { store, begin, letGo, end };
 }
 
 export type HandedOut = ReturnType<typeof createHandedOut>;

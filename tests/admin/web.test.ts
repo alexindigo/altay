@@ -524,6 +524,41 @@ Deno.test('a device that is removed while its password is checked gets no profil
   assertEquals(kept, []);
 });
 
+Deno.test('the page of a device knows how far its setup is, but not the address', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { clock } = web.node;
+  const { device, password, profile } = await mara.browser.call(
+    'POST /devices',
+    { body: { person: jun.id, kind: 'iphone' } },
+  );
+  const path = [device.id];
+  const read = async () => {
+    const page = await mara.browser.call('GET /devices/:device', { path });
+    const own = await jun.browser.call('GET /my/devices/:device', { path });
+    assertEquals([own.profile, own.lastSeen], [page.profile, page.lastSeen]);
+    assert(!JSON.stringify([page, own]).includes(profile!.path.slice(3)));
+    return { ...page.profile, seen: page.lastSeen };
+  };
+  const { until } = profile!;
+  assertEquals(await read(), { loaded: null, until, seen: null });
+  clock.tick(60_000);
+  await web.phone(profile!.path);
+  const loaded = clock.time;
+  const soon = loaded + 5 * 60_000;
+  assertEquals(await read(), { loaded, until: soon, seen: null });
+  clock.tick(60_000);
+  assert(await web.node.vault.unlock('jun', password) !== null);
+  assertEquals(await read(), { loaded, until: soon, seen: clock.time });
+  const other = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'davx5' },
+  });
+  const page = await mara.browser.call('GET /devices/:device', {
+    path: [other.device.id],
+  });
+  assertEquals(page.profile, null);
+});
+
 Deno.test('a page that still names a device from before it was set up again leads to the device', async () => {
   const { web, mara, jun } = await household();
   await using _ = web;

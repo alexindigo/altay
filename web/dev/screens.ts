@@ -22,6 +22,10 @@ export type Screen = {
       connect: 'iPhone' | 'Mac' | 'DAVx5' | 'Thunderbird';
       /** With every explanation open. */
       unfold?: boolean;
+      /** What the device has done since then. */
+      then?: 'loaded' | 'connected';
+      /** The page is loaded again after that. */
+      reload?: boolean;
     };
   /** Opened by the name of the home machine, as `altay.home`, because a phone cannot open `127.0.0.1`. */
   named?: boolean;
@@ -249,6 +253,44 @@ export const screens: Screen[] = [
     '#/devices/add/jun',
     'everyday',
     { steps: { connect: 'iPhone' }, named: true, agent: 'iphone' },
+  ),
+  extra(
+    'x-iphone-loaded',
+    'Add / iPhone, the profile was loaded',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'iPhone', then: 'loaded' }, named: true },
+  ),
+  extra(
+    'x-iphone-connected',
+    'Add / iPhone, connected',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'iPhone', then: 'connected' }, named: true },
+  ),
+  extra(
+    'x-davx-connected',
+    'Add / DAVx5, connected',
+    '#/devices/add/jun',
+    'local',
+    { steps: { connect: 'DAVx5', then: 'connected' } },
+  ),
+  extra(
+    'x-iphone-loaded-again',
+    'Add / iPhone, loaded, and the page opened again',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'iPhone', then: 'loaded', reload: true }, named: true },
+  ),
+  extra(
+    'x-iphone-connected-again',
+    'Add / iPhone, connected, and the page opened again',
+    '#/devices/add/jun',
+    'everyday',
+    {
+      steps: { connect: 'iPhone', then: 'connected', reload: true },
+      named: true,
+    },
   ),
   extra(
     'x-iphone-unsigned',

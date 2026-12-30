@@ -6,6 +6,9 @@ import { type Screen, screens } from './screens.ts';
 
 const dist = new URL('../dist/', import.meta.url);
 
+/** Only here: `/dev/sign-in/<device>` is what the app on that device would do at Home. */
+const SIGN_IN = '/dev/sign-in/';
+
 const types: Record<string, string> = {
   html: 'text/html; charset=utf-8',
   css: 'text/css; charset=utf-8',
@@ -22,6 +25,12 @@ const headers = {
   'Cache-Control': 'no-store',
   'Date': new Date(NOW).toUTCString(),
 };
+
+/** With the clock of that Home, which goes on. */
+const answerHeaders = (home: Home) => ({
+  ...headers,
+  'Date': new Date(home.now()).toUTCString(),
+});
 
 const missing = () => new Response('Not found', { status: 404, headers });
 
@@ -88,6 +97,7 @@ export function createDevServer(): (request: Request) => Promise<Response> {
   }
 
   async function api(home: Home, request: Request, url: URL) {
+    const headers = answerHeaders(home);
     const path = new URL(url);
     path.pathname = url.pathname.slice('/api/v1'.length);
     try {
@@ -133,9 +143,16 @@ export function createDevServer(): (request: Request) => Promise<Response> {
     }
     if (url.pathname === '/dev/') return guide();
     if (url.pathname === '/dev/start') return start(url);
-    if (!url.pathname.startsWith('/api/v1/')) return await file(url.pathname);
+    const signsIn = url.pathname.startsWith(SIGN_IN);
+    if (!signsIn && !url.pathname.startsWith('/api/v1/')) {
+      return await file(url.pathname);
+    }
     const id = /(?:^|; )dev=([\w-]+)/.exec(request.headers.get('Cookie') ?? '');
     const home = visitors.get(id?.[1] ?? '');
+    if (home && signsIn) {
+      home.seen(url.pathname.slice(SIGN_IN.length));
+      return new Response(null, { status: 204, headers });
+    }
     return home ? await api(home, request, url) : Response.json({
       error: 'internal',
       message: 'Choose a screen at /dev/ first.',
