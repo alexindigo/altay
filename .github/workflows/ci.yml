@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -86,3 +86,8 @@ jobs:
         run: deno task test:whole
       - name: Build the executable, and run each command with its own permissions
         run: sh deploy/build-binary.sh && deno task test:binary
+      - name: Put it into an image, and start that as Home and as a Facade
+        run: |
+          version=$(jq -r .version deno.json)
+          sudo sh deploy/release/build-image.sh x86_64 "$version" "$GITHUB_SHA"
+          sudo sh deploy/release/try-image.sh localhost/altay:x86_64 "$version"
