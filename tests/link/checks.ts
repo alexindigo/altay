@@ -263,9 +263,22 @@ export function checkSameState(w: World): void {
   }
 }
 
+/** Neither Home nor the record of a device that both nodes know has this key. */
+export function isKeyLost(w: World, id: Id, key: Id): boolean {
+  const { devices, roots } = w.home.picture;
+  if (roots.get(id)?.includes(key)) return false;
+  // A record that is not read yet is new, so it came from Home, which has all of its keys.
+  return ![...w.facade.picture.devices.keys()].some((device) =>
+    devices.has(device) &&
+    w.facade.keyringOf(device)?.collections.some((entry) =>
+      entry.id === id && entry.seals.some((seal) => seal.key === key)
+    )
+  );
+}
+
 /** Check 2. Home is used, because the web UI with the history is there. */
 function checkAcknowledged(w: World): void {
-  const { held: all, paths, removedCollections, quarantined, archived, roots } =
+  const { held: all, paths, removedCollections, quarantined, archived } =
     w.home.picture;
   /** It was not lost then, also if its node was lost later. */
   const isCleared = (t: Truth) =>
@@ -309,14 +322,7 @@ function checkAcknowledged(w: World): void {
     } else if (isCleared(t)) w.count('edit deleted as a conflict');
     else if (t.invalid) w.count('edit that failed verification');
     else if (quarantined.has(t.rev) && !held.has(t.rev)) {
-      const key = quarantined.get(t.rev)!;
-      const known = [...w.facade.picture.devices.keys()].some((device) =>
-        w.home.picture.devices.has(device) &&
-        w.facade.keyringOf(device)!.collections.some((entry) =>
-          entry.id === t.id && entry.seals.some((seal) => seal.key === key)
-        )
-      );
-      if (known || roots.get(t.id)?.includes(key)) {
+      if (!isKeyLost(w, t.id, quarantined.get(t.rev)!)) {
         w.fail('2-rejected-valid', `${t.rev} is good, but Home rejected it`);
       } else w.count('edit sealed with a key that no known device had');
     } else if (t.kind === 'deleted' && !replaced.has(t.rev)) {

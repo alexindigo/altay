@@ -150,7 +150,7 @@ function hasOrFollows(w: World, node: SimNode, rev: Position): boolean {
  * its mark, also if the version itself was lost.
  */
 function wasTrue(w: World, t: Truth): boolean {
-  if (t.invalid) return false;
+  if (t.invalid || t.unreadable) return false;
   const isMarked = w.home.picture.cleared.get(t.id)?.has(t.rev) ?? false;
   return t.lost === null || t.expired || isMarked;
 }
@@ -301,7 +301,7 @@ export function checkNothingLeft(w: World): void {
 /**
  * The history is never shorter than 180 days (7.4, row 3), whatever a Facade says that was taken over: a commit removes a
  * version only when both nodes have had it, and something newer, for so long. The newer one can be deleted by now. A
- * deletion can go by itself (row 4). Not after a removal of the calendar or a failed verification.
+ * deletion can go by itself (row 4). Not after a removal of the calendar, or when Home rejected it.
  */
 export function checkNotTooEarly(
   w: World,
@@ -315,7 +315,8 @@ export function checkNotTooEarly(
     const left = new Set(heldIn(node, id).map(({ rev }) => rev));
     for (const { rev } of [...names.values()].flat()) {
       const t = w.truth.get(rev)!;
-      if (left.has(rev) || t.invalid || cleared.get(id)?.has(rev)) continue;
+      const isRejected = t.invalid || t.unreadable;
+      if (left.has(rev) || isRejected || cleared.get(id)?.has(rev)) continue;
       const newer = [...w.truth.values()].filter((one) => one.knew.has(rev));
       if (isOld(t) && (t.kind === 'deleted' || newer.some(isOld))) continue;
       w.fail('10-early', `${rev} leaves the history of ${node.role} too early`);

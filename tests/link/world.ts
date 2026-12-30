@@ -48,6 +48,7 @@ import {
   checkRemovedDevices,
   checkSameState,
   checkSettled,
+  isKeyLost,
   judgeListing,
 } from './checks.ts';
 import {
@@ -99,6 +100,8 @@ export type Truth = {
   /** World clock. */
   written: number;
   invalid: boolean;
+  /** Home could not read it, because its key was lost (9). */
+  unreadable: boolean;
   /** Versions its author built on. */
   knew: ReadonlySet<Position>;
   acked: boolean;
@@ -498,6 +501,7 @@ export class World implements Names {
     this.#present[role] = now;
     this.#followCleared(node, before);
     if (role === 'home') {
+      this.#followUnreadable(node);
       this.#recordsMade(node);
       this.#followRefused(node);
     } else {
@@ -509,6 +513,15 @@ export class World implements Names {
       for (const sealed of node.picture.devices.values()) {
         for (const g of this.#records.get(sealed) ?? []) g.reached = true;
       }
+    }
+  }
+
+  /** Decided when Home rejects it, because the devices can change later. */
+  #followUnreadable({ picture }: SimNode): void {
+    for (const [rev, key] of picture.quarantined) {
+      const t = this.truth.get(rev);
+      if (t === undefined || t.invalid || t.unreadable) continue;
+      t.unreadable = isKeyLost(this, t.id, key);
     }
   }
 
@@ -545,6 +558,7 @@ export class World implements Names {
       time,
       written: this.clock,
       invalid: writing.invalid && kind !== 'deleted',
+      unreadable: false,
       knew,
       acked: false,
       atHome: role === 'home',

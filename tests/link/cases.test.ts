@@ -1796,6 +1796,30 @@ test('65 a deleted conflict, and later edits of it that only the lost Facade had
   await settled(w);
 });
 
+test('66 an edit of a removed device, with a key that only its record had', async (open) => {
+  const { w, f } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  w.backup();
+  for (const index of [0, 2]) await w.switchAccess(w.phones[index], P);
+  await w.replaceKey(P);
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.removeDevice(f); // Home cannot open its record any more
+  await w.setLink(true);
+  await until(w, 'merge');
+  await w.setLink(false);
+  const y = await put(w, f, 'y'); // the Facade does not know of it yet
+  check(shown(w, 'facade', 'y')?.rev === y, 'not accepted', w);
+  await w.setLink(true);
+  await w.calm();
+  // Home keeps what it cannot read, and the admin sees that there is something (9).
+  check(w.home.picture.quarantined.has(y), 'it is nowhere', w);
+  bothShow(w, 'y', undefined);
+  await settled(w);
+});
+
 test('67 of a deleted conflict only the mark is left, and it still counts', async (open) => {
   const { w, h, f, x } = await apart(open);
   await w.setLink(true);
