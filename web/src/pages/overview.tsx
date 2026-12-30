@@ -2,7 +2,7 @@
 import { For, Show } from 'solid-js';
 import type { Attention, Overview } from '../../../src/admin/types.ts';
 import { duration, plural } from '../client/format.ts';
-import { problemWords } from '../client/link.ts';
+import { problemWords, waitWords } from '../client/link.ts';
 import { address } from '../client/routes.ts';
 import { itemTitle } from '../client/versions.ts';
 import { Outcome } from '../components/Form.tsx';
@@ -34,7 +34,6 @@ const text = {
   down:
     'Home still works. Phones can send edits, but some calendars may not refresh until the public server can be reached again.',
   later: 'Altay tries again by itself.',
-  asking: 'Altay waits for your answer above.',
   trying: 'Altay is trying to reach the public server now.',
   notice: 'What might I notice?',
   noticeText:
@@ -229,7 +228,6 @@ export function OverviewPage() {
             </Show>
             <LinkStatus
               overview={data()}
-              isAsking={isAsking()}
               onChecked={() => void overview.load()}
             />
             <Needs overview={data()} />
@@ -257,8 +255,6 @@ export function OverviewPage() {
 
 function LinkStatus(props: {
   overview: Overview;
-  /** The link waits for the answer to a question. */
-  isAsking: boolean;
   onChecked: () => void;
 }) {
   const status = useStatus();
@@ -285,11 +281,9 @@ function LinkStatus(props: {
         return (
           <>
             <p>
-              {text.down} {props.isAsking
-                ? text.asking
-                : link.checking
-                ? text.trying
-                : text.later}
+              {link.waits !== null
+                ? waitWords[link.waits].text
+                : `${text.down} ${link.checking ? text.trying : text.later}`}
             </p>
             <Disclosure title={text.notice}>
               <p>{text.noticeText}</p>

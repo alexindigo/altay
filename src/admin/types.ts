@@ -495,6 +495,8 @@ export type Link =
     /** As far as Home knows, nothing waits in either direction. */
     inSync: boolean;
     problem: LinkProblem | null;
+    /** `down`, although the public server answers: the link stands still until something has happened at Home. */
+    waits: LinkWaits | null;
     /** The public server's clock minus Home's, in milliseconds. `null` when it was never read. */
     clockDifference: number | null;
     /** The last 30 minutes, oldest first; the last one is the present minute. */
@@ -503,9 +505,17 @@ export type Link =
 
 /**
  * `up`: from one good check-in to the next. `down`: out of reach for at least a part of the minute. `unknown`: Home was
- * not running, not paired, or had not been there yet.
+ * not running, not paired, had not been there yet, or the link was waiting for something at Home.
  */
 export type Minute = 'up' | 'down' | 'unknown';
+
+export type LinkWaits =
+  /** To the question of `unexpected-restore`. */
+  | 'answer'
+  /** What to do with collections that cannot be opened: `recovery` with the state `paused`. */
+  | 'decision'
+  /** On the disk of Home. */
+  | 'space';
 
 export type LinkProblem =
   /** The public server has no space for new changes. Nothing that waits is lost. */

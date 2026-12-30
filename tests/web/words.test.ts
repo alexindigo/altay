@@ -167,6 +167,7 @@ Deno.test('the link in words', () => {
     lastSync: NOW - 2 * MINUTE,
     inSync: true,
     problem: null,
+    waits: null,
     clockDifference: 0,
     minutes: pattern('u'.repeat(30)),
   };
@@ -240,6 +241,36 @@ Deno.test('the link in words', () => {
   assertEquals(record?.someUnknown, true);
 });
 
+Deno.test('while the link waits for something at Home, nobody says that the public server is out of reach', () => {
+  for (const waits of ['answer', 'decision', 'space'] as const) {
+    for (const checking of [false, true]) {
+      const link: Link = {
+        state: 'down',
+        address: '203.0.113.7',
+        port: 8443,
+        unanswered: false,
+        since: NOW - 11 * MINUTE,
+        checking,
+        nextCheck: NOW + MINUTE,
+        lastSync: NOW - 12 * MINUTE,
+        inSync: false,
+        problem: null,
+        waits,
+        clockDifference: 0,
+        minutes: pattern(`${'u'.repeat(18)}${'?'.repeat(12)}`),
+      };
+      const { look, title, status, record } = describeLink(link, NOW, formats);
+      assertEquals([look, status], ['waits', 'Since 10:31 AM']);
+      assertEquals([record?.first, record?.second], [
+        'Last check 10:30 AM',
+        null,
+      ]);
+      const all = JSON.stringify([title, record, linkNotice(link)]);
+      assertEquals(/reach|try|answers? not/i.test(all), false, all);
+    }
+  }
+});
+
 Deno.test('what is wrong with the link names the address when that can be the reason', () => {
   const down = {
     state: 'down',
@@ -252,24 +283,29 @@ Deno.test('what is wrong with the link names the address when that can be the re
     lastSync: NOW,
     inSync: false,
     problem: null,
+    waits: null,
     clockDifference: 0,
     minutes: pattern('d'),
   } as const;
   const about = (change: Partial<Link & { state: 'down' }>) => {
     const notice = linkNotice({ ...down, ...change });
     return notice &&
-      [notice.isAboutAddress, notice.text.includes('203.0.113.7, port 8443')];
+      [notice.leadsTo, notice.text.includes('203.0.113.7, port 8443')];
   };
   assertEquals(linkNotice({ state: 'none' }), null);
-  assertEquals(about({}), [true, true]);
+  assertEquals(about({}), ['serverAddress', true]);
   // The first try is still going on.
   assertEquals(about({ unanswered: false }), null);
   assertEquals(about({ unanswered: false, problem: 'wrong-server' }), [
-    true,
+    'serverAddress',
     true,
   ]);
-  assertEquals(about({ address: null, problem: 'no-address' }), [true, false]);
-  assertEquals(about({ problem: 'refused' }), [false, false]);
+  assertEquals(about({ address: null, problem: 'no-address' }), [
+    'serverAddress',
+    false,
+  ]);
+  assertEquals(about({ problem: 'refused' }), [null, false]);
+  assertEquals(about({ unanswered: false, waits: 'answer' }), ['home', false]);
 });
 
 Deno.test('a pairing that finds nobody, or somebody else, says where it looked', () => {

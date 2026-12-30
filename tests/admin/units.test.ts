@@ -357,6 +357,18 @@ Deno.test('30 minutes of the link: what Home has not seen is not healthy', () =>
   assertEquals(history[29], 'down');
 });
 
+Deno.test('minutes in which the link waited for something at Home were not out of reach', () => {
+  const minute = 60_000;
+  const found = minutesOf([
+    { at: 0, state: 'up' },
+    { at: 20 * minute, state: 'unknown' },
+    { at: 25 * minute, state: 'up' },
+  ], 29 * minute);
+  assertEquals(found.slice(0, 20), Array(20).fill('up'));
+  assertEquals(found.slice(20, 25), Array(5).fill('unknown'));
+  assertEquals(found.slice(25), Array(5).fill('up'));
+});
+
 Deno.test('the history of the link keeps what the pages show', () => {
   const minute = 60_000;
   const history = new LinkHistory();

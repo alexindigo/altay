@@ -11,6 +11,7 @@ import type {
   ItemKind,
   ItemRef,
   Link,
+  LinkWaits,
   LostCollection,
   Minute,
   Removal,
@@ -406,6 +407,7 @@ const healthy = (): Linked => ({
   lastSync: NOW - 2 * MINUTE,
   inSync: true,
   problem: null,
+  waits: null,
   clockDifference: 400,
   minutes: minutes(() => 'up'),
 });
@@ -553,6 +555,18 @@ const reconnecting = (): Partial<Household> => {
     link: { ...base.link as Linked, checking: true, nextCheck: null },
   };
 };
+
+/** The public server answers, and Home has to do something first. */
+const standing = (waits: LinkWaits): Linked => ({
+  ...healthy(),
+  state: 'down',
+  waits,
+  since: today(10, 35),
+  lastSync: today(10, 34),
+  nextCheck: waits === 'answer' ? NOW + MINUTE : null,
+  inSync: false,
+  minutes: minutes((ago) => ago > 7 ? 'up' : 'unknown'),
+});
 
 const checking = (): Partial<Household> => ({
   link: { ...healthy(), checking: true, nextCheck: null },
@@ -754,6 +768,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   }),
   'expired-files': () => ({ certificate: expiredFiles }),
   'home-full': () => ({ isFull: true }),
+  'home-full-link': () => ({ isFull: true, link: standing('space') }),
   'keys-left': () => ({ ...localOnly(), keysLeft: 2 }),
   'storage-full': () => ({
     link: {
@@ -825,17 +840,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
       minutes: minutes((ago) => ago > 7 ? 'unknown' : 'down'),
     },
   }),
-  asked: () => ({
-    asked: true,
-    link: {
-      ...healthy(),
-      state: 'down',
-      since: today(10, 35),
-      lastSync: null,
-      inSync: false,
-      minutes: minutes((ago) => ago > 7 ? 'unknown' : 'down'),
-    },
-  }),
+  asked: () => ({ asked: true, link: standing('answer') }),
   restored,
   'restored-waiting': () => {
     const base = restored();
@@ -864,6 +869,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     };
   },
   unrecoverable: () => ({
+    link: standing('decision'),
     recovery: {
       state: 'paused',
       backupAt: Date.UTC(2026, 4, 18, 16),

@@ -787,6 +787,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         lastSync: null,
         inSync: false,
         problem: null,
+        waits: null,
         clockDifference: 0,
         minutes: Array.from(
           { length: 30 },

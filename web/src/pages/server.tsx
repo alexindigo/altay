@@ -224,10 +224,16 @@ function Paired(props: { server: Server; resource: PageResource<Server> }) {
             title={words().title}
             text={words().text}
             action={
-              <Show when={words().isAboutAddress}>
-                <Link to={address('serverAddress')}>
-                  {place() === null ? text.enterAddress : text.changeAddress}
-                </Link>
+              <Show when={words().leadsTo}>
+                {(page) => (
+                  <Link to={address(page())}>
+                    {page() === 'home'
+                      ? text.overview
+                      : place() === null
+                      ? text.enterAddress
+                      : text.changeAddress}
+                  </Link>
+                )}
               </Show>
             }
           />

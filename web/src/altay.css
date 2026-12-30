@@ -474,6 +474,7 @@ nav {
   gap: var(--s);
 }
 .server-line.outage,
+.server-line.waits,
 .server-line.retry {
   --signal: var(--warn);
 }
@@ -524,7 +525,9 @@ nav {
 .retry .wire:before,
 .retry .wire:after,
 .first .wire:before,
-.first .wire:after {
+.first .wire:after,
+.waits .wire:before,
+.waits .wire:after {
   border-top-style: dotted;
 }
 .record small {

@@ -77,6 +77,7 @@ function ServerLine(props: {
 }) {
   const look = () => props.link.look;
   const broken = () => look() === 'down' || look() === 'retry';
+  const waits = () => look() === 'waits';
   return (
     <div
       class={[
@@ -85,12 +86,19 @@ function ServerLine(props: {
           outage: look() === 'down',
           retry: look() === 'retry',
           first: look() === 'first',
+          waits: waits(),
         },
       ]}
     >
       <State
         link={props.link}
-        icon={broken() ? 'warn' : look() === 'first' ? 'retry' : 'ok'}
+        icon={waits()
+          ? 'clock'
+          : broken()
+          ? 'warn'
+          : look() === 'first'
+          ? 'retry'
+          : 'ok'}
       />
       <div class='crossing' aria-hidden='true'>
         <span class='station'>
@@ -98,7 +106,9 @@ function ServerLine(props: {
         </span>
         <span class='wire'>
           <Icon
-            name={look() === 'retry' || look() === 'first'
+            name={waits()
+              ? 'clock'
+              : look() === 'retry' || look() === 'first'
               ? 'retry'
               : broken()
               ? 'close'

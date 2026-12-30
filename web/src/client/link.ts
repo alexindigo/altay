@@ -3,6 +3,7 @@ import type {
   Certificate,
   Link,
   LinkProblem,
+  LinkWaits,
   Minute,
   Timestamp,
 } from '../../../src/admin/types.ts';
@@ -11,8 +12,8 @@ import type { Formats } from './format.ts';
 const MINUTE = 60_000;
 
 export type LinkView = {
-  /** `first`: Home has not been there yet, so nothing is known. */
-  look: 'local' | 'linked' | 'first' | 'down' | 'retry';
+  /** `first`: Home has not been there yet, so nothing is known. `waits`: for something at Home. */
+  look: 'local' | 'linked' | 'first' | 'waits' | 'down' | 'retry';
   title: string;
   status: string;
   /** Nothing below the shore when there is no public server. */
@@ -81,20 +82,28 @@ export function describeLink(
     : `Last check ${formats.moment(link.lastSync, now)}`;
   const record = {
     first: isDown ? last : next ?? last,
-    second: isDown ? next : null,
+    // While somebody has to act, the next try means nothing.
+    second: isDown && link.waits === null ? next : null,
     from: at(0),
     to: at(link.minutes.length - 1),
     minutes: link.minutes,
     summary: describeMinutes(link.minutes, at),
     someUnknown: link.minutes.includes('unknown'),
   };
+  const since = `Since ${formats.moment(link.since, now)}`;
+  if (link.waits !== null) {
+    return {
+      look: 'waits',
+      title: waitWords[link.waits].title,
+      status: since,
+      record,
+    };
+  }
   if (isDown) {
     return {
       look: link.checking ? 'retry' : 'down',
       title: 'The public server cannot be reached',
-      status: link.checking
-        ? 'Trying now'
-        : `Since ${formats.moment(link.since, now)}`,
+      status: link.checking ? 'Trying now' : since,
       record,
     };
   }
@@ -164,13 +173,42 @@ export const problemWords: Record<
   },
 };
 
+/** The public server answers, so nobody says that it is out of reach. */
+export const waitWords: Record<
+  LinkWaits,
+  {
+    title: string;
+    text: string; /** On another page than the overview. */
+    ask: string;
+  }
+> = {
+  answer: {
+    title: 'Syncing waits for your answer',
+    text:
+      'Home still works. Changes go between home and away again when you have answered.',
+    ask: 'The overview has a question for you',
+  },
+  decision: {
+    title: 'Syncing waits for your decision',
+    text:
+      'Home still works. Changes go between home and away again when you have decided.',
+    ask: 'The overview needs a decision from you',
+  },
+  space: {
+    title: 'Syncing waits for space at Home',
+    text:
+      'Changes from away come home when there is space again on the home machine. Until then they are safe on the public server.',
+    ask: 'Home has no room left',
+  },
+};
+
 type Paired = Exclude<Link, { state: 'none' }>;
 
 export type LinkNotice = {
   title: string;
   text: string;
-  /** Another address can be the answer. */
-  isAboutAddress: boolean;
+  /** Where to do something about it: another address can be the answer, or the overview asks. */
+  leadsTo: 'serverAddress' | 'home' | null;
 };
 
 /** Where Home connects, for people. `null` while it has no address. */
@@ -183,8 +221,12 @@ export function placeWords(
 /** What is wrong with the link, for the page of the public server. */
 export function linkNotice(link: Link): LinkNotice | null {
   if (link.state === 'none') return null;
-  const { problem } = link;
+  const { problem, waits } = link;
   const place = placeWords(link);
+  if (waits !== null) {
+    const { ask: title, text } = waitWords[waits];
+    return { title, text, leadsTo: 'home' };
+  }
   if (problem !== null) {
     const isAboutAddress = problem === 'no-address' ||
       problem === 'wrong-server';
@@ -194,7 +236,7 @@ export function linkNotice(link: Link): LinkNotice | null {
       text: problem === 'wrong-server'
         ? `Home connects to ${place}. ${text}`
         : text,
-      isAboutAddress,
+      leadsTo: isAboutAddress ? 'serverAddress' : null,
     };
   }
   if (!link.unanswered) return null;
@@ -202,7 +244,7 @@ export function linkNotice(link: Link): LinkNotice | null {
     title: 'The public server does not answer',
     text:
       `Home tries ${place}. Check that the server is on, that Altay runs there, and that its firewall lets this port through. If it has a new address, change it here.`,
-    isAboutAddress: true,
+    leadsTo: 'serverAddress',
   };
 }
 

@@ -93,6 +93,7 @@ export function linkUp(now: number): LinkStatus {
     lastSync: now,
     inSync: true,
     problem: null,
+    waits: null,
     clockDifference: 0,
     changes: [{ at: now, state: 'up' }],
   };

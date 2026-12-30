@@ -950,7 +950,17 @@ Deno.test('tasks', async (t) => {
       for (const phone of [false, true]) {
         await page.show({ phone });
         await page.sees('Did you restore Home?');
-        await page.sees('Altay waits for your answer above.');
+        await page.sees('Syncing waits for your answer');
+        await page.sees('again when you have answered.');
+        for (const wrong of ['reach', 'Next try', 'tries again']) {
+          assertEquals(await page.has(wrong), false, wrong);
+        }
+        assertEquals(
+          await page.evaluate(
+            `document.querySelector('.strip').getAttribute('aria-label').includes('Out of reach')`,
+          ),
+          false,
+        );
         const order = await page.evaluate<string[]>(
           `[...document.querySelectorAll('h1, .notice, .status')].slice(0, 3).map((el) => el.className || el.tagName)`,
         );
@@ -964,6 +974,23 @@ Deno.test('tasks', async (t) => {
         assertEquals(await page.has('Nothing needs attention'), false);
       }
     });
+
+    await task(
+      'while Home waits for an answer the page of the server leads to the question',
+      {
+        scenario: 'asked',
+        hash: '#/server',
+      },
+      async (page) => {
+        await page.sees('Syncing waits for your answer');
+        assertEquals(await page.has('cannot be reached'), false);
+        await page.evaluate(
+          `document.querySelector('.notice.warn a').click()`,
+        );
+        await page.title('Overview');
+        await page.sees('Did you restore Home?');
+      },
+    );
 
     await task('a restore that Home does not know: yes', {
       scenario: 'asked',

@@ -6,7 +6,11 @@ import type {
   PublicServer,
 } from '#altay/admin/ports.ts';
 import { LinkHistory } from '#altay/admin/link-minutes.ts';
-import type { Certificate, LinkProblem as Shown } from '#altay/admin/types.ts';
+import type {
+  Certificate,
+  LinkProblem as Shown,
+  LinkWaits,
+} from '#altay/admin/types.ts';
 import type { Id } from '#altay/contract/ids.ts';
 import type { LinkProblem } from '#altay/link/failure.ts';
 import {
@@ -57,13 +61,22 @@ const SHOWN: Record<LinkProblem, Shown | null> = {
   'wrong-server': 'wrong-server',
   'failed': 'failed',
   'false-marks': 'false-marks',
-  // The overview says it, also without a Facade.
+  // Nothing is wrong with the Facade: see `WAITS`.
   'home-full': null,
-  // The pages show it as a paused restore.
   'unrecoverable': null,
-  // The overview asks, also while Home cannot reach the Facade.
   'unexpected-rollback': null,
 };
+
+/** The Facade was reached, and Home has to do something first. The overview has words of its own for each. */
+const WAITS: Partial<Record<LinkProblem, LinkWaits>> = {
+  'home-full': 'space',
+  'unrecoverable': 'decision',
+  'unexpected-rollback': 'answer',
+};
+
+/** What the link waits for at Home. */
+export const waitsFor = (problem: LinkProblem | null): LinkWaits | null =>
+  problem === null ? null : WAITS[problem] ?? null;
 
 export type LinkAtHomeOptions = {
   store: Store;
@@ -322,6 +335,7 @@ class Running {
       lastSync: lastExchange,
       inSync,
       problem: problem && SHOWN[problem],
+      waits: waitsFor(problem),
       clockDifference,
       changes: this.#history.changes,
     };
@@ -381,6 +395,11 @@ class Running {
 
   /** Returns since when, if it is worth a word. */
   #noteDown(status: LinkStatus): number | null {
+    // Somebody has to act, so this is worth a word at once. But nobody was out of reach.
+    if (waitsFor(status.problem) !== null) {
+      this.#history.note('unknown', status.since);
+      return status.since;
+    }
     const since = downSince(status, Date.now(), this.#asked.isOpen);
     if (since !== null) this.#history.note('down', since);
     return since;
