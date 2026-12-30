@@ -12,11 +12,7 @@ import {
   createLinkCredential,
   pinOfCertificate,
 } from '#altay/net/certificate.ts';
-import {
-  MAX_BODY_BYTES,
-  MAX_ENROLL_BYTES,
-  PROTOCOL,
-} from '#altay/net/link-calls.ts';
+import { MAX_BODY_BYTES, MAX_ENROLL_BYTES } from '#altay/net/link-calls.ts';
 import {
   answerDeadline,
   callDeadline,
@@ -117,7 +113,7 @@ Deno.test('pairing, then a session, over real connections', async () => {
     assertEquals(result, { node: FACADE, peer: link.peer });
     const client = link.client();
     const hello = await client.hello(emptyState());
-    assertEquals([hello.protocol, hello.filled], [PROTOCOL, true]);
+    assertEquals([hello.protocol, hello.filled], [1, true]);
     const page = await client.call('changes', {
       after: null,
       rejected: [`${RUN}.7`],
@@ -182,7 +178,7 @@ Deno.test('a client without a certificate gets nothing, also not enroll', async 
     const secret = link.pairing.createSecret();
     const answer = await raw(link.peer, {}, {
       path: '/link/v1/enroll',
-      body: JSON.stringify({ secret, node: HOME, protocols: [PROTOCOL] }),
+      body: JSON.stringify({ secret, node: HOME, protocols: [1] }),
     });
     assertEquals(answer.status, 401);
     assertEquals(link.store.state.peer, null);
@@ -418,7 +414,7 @@ async function withScript(
 }
 
 const helloAnswer = (session: string) => ({
-  protocol: PROTOCOL,
+  protocol: 1,
   session: session.repeat(26),
   filled: true,
   ...emptyState(),
@@ -786,7 +782,7 @@ Deno.test('enroll takes only a small body', async () => {
       body: JSON.stringify({
         secret,
         node: HOME,
-        protocols: [PROTOCOL],
+        protocols: [1],
         x: 'x'.repeat(MAX_ENROLL_BYTES),
       }),
     });

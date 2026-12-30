@@ -25,8 +25,7 @@ import {
 
 export const LINK_PREFIX = '/link/v1/';
 export const SESSION_HEADER = 'altay-session';
-/** 2: `changes` answers at once. A Home that still expects it to wait would ask again and again. */
-export const PROTOCOL = 2;
+export const PROTOCOL = 1;
 /** A page has at most 8 MiB. The rest is for what surrounds it. */
 export const MAX_PAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_BODY_BYTES = MAX_PAGE_BYTES + 64 * 1024;

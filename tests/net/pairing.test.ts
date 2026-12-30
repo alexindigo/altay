@@ -1,5 +1,4 @@
 import { assertEquals, assertMatch, assertThrows } from '@std/assert';
-import { PROTOCOL } from '#altay/net/link-calls.ts';
 import { encodeBase64 } from '@std/encoding/base64';
 import { LinkError } from '#altay/net/link-error.ts';
 import {
@@ -25,12 +24,8 @@ function setup() {
   const store = new MemoryPairingStore();
   const pairing = new Pairing(store, FACADE, () => clock.now);
   const secret = pairing.createSecret();
-  const enroll = (
-    given = secret,
-    pin = PIN,
-    node = HOME,
-    protocols = [PROTOCOL],
-  ) => pairing.enroll(pin, { secret: given, node, protocols });
+  const enroll = (given = secret, pin = PIN, node = HOME, protocols = [1]) =>
+    pairing.enroll(pin, { secret: given, node, protocols });
   return { clock, store, pairing, secret, enroll };
 }
 
@@ -47,7 +42,7 @@ Deno.test('the secret has 20 bytes and only its hash is stored', () => {
 
 Deno.test('the right secret pairs with the key of the connection', () => {
   const { pairing, enroll } = setup();
-  assertEquals(enroll(), { node: FACADE, protocol: PROTOCOL });
+  assertEquals(enroll(), { node: FACADE, protocol: 1 });
   assertEquals(pairing.peer(), { pin: PIN, node: HOME });
   assertEquals([pairing.isPeer(PIN), pairing.isPeer(OTHER)], [true, false]);
 });
@@ -85,9 +80,7 @@ Deno.test('wrong tries still count after a restart', () => {
   for (let i = 0; i < MAX_WRONG_TRIES; i++) code(() => enroll(WRONG));
   const again = new Pairing(store, FACADE, () => clock.now);
   assertEquals(
-    code(() =>
-      again.enroll(PIN, { secret, node: HOME, protocols: [PROTOCOL] })
-    ),
+    code(() => again.enroll(PIN, { secret, node: HOME, protocols: [1] })),
     'bad_secret',
   );
 });
@@ -125,11 +118,11 @@ Deno.test('hello without a pairing leaves the secret alone', () => {
 Deno.test('a client of another version does not use up the secret', () => {
   const { pairing, enroll } = setup();
   assertEquals(
-    code(() => enroll(undefined, PIN, HOME, [PROTOCOL + 1])),
+    code(() => enroll(undefined, PIN, HOME, [2])),
     'version_unsupported',
   );
   assertEquals(pairing.peer(), null);
-  enroll(undefined, PIN, HOME, [PROTOCOL + 1, PROTOCOL]);
+  enroll(undefined, PIN, HOME, [2, 1]);
 });
 
 Deno.test('a paired Facade makes no new secret until it is unpaired', () => {
@@ -147,7 +140,7 @@ Deno.test('a new Home is told once', () => {
   let paired = 0;
   const pairing = new Pairing(store, FACADE, Date.now, () => paired++);
   const secret = pairing.createSecret();
-  const request = { secret, node: HOME, protocols: [PROTOCOL] };
+  const request = { secret, node: HOME, protocols: [1] };
   assertThrows(() => pairing.enroll(PIN, { ...request, secret: WRONG }));
   assertEquals(paired, 0);
   // The answer was lost: the same call again.
@@ -156,7 +149,7 @@ Deno.test('a new Home is told once', () => {
 });
 
 Deno.test('requireProtocol', () => {
-  requireProtocol([9, PROTOCOL]);
+  requireProtocol([3, 1]);
   assertEquals(code(() => requireProtocol([])), 'version_unsupported');
 });
 
