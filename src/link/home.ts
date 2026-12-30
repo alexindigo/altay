@@ -175,7 +175,9 @@ export class HomeLink {
   }
 
   get status(): LinkStatus {
-    return this.#status;
+    if (this.#status.next === null) return this.#status;
+    // The clock can have been put back or forward since the visit was planned.
+    return { ...this.#status, next: this.#next ?? this.#status.next };
   }
 
   start(): void {

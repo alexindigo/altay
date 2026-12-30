@@ -9,6 +9,8 @@ export class Cable implements Disposable {
   #at: string;
   #listener: Deno.TcpListener | null;
   readonly #ends = new Set<Deno.TcpConn>();
+  /** Those of them that Home has made. */
+  readonly #nears = new Set<Deno.TcpConn>();
   /** How many connections Home has made. */
   made = 0;
   /**
@@ -24,6 +26,11 @@ export class Cable implements Disposable {
     this.#listener = Deno.listen({ hostname: at, port: 0 });
     this.port = this.#listener.addr.port;
     void this.#accept(this.#listener);
+  }
+
+  /** How many connections of Home there are. */
+  get open(): number {
+    return this.#nears.size;
   }
 
   /** Every connection breaks, and no new one can be made. */
@@ -57,11 +64,14 @@ export class Cable implements Disposable {
   async #join(near: Deno.TcpConn): Promise<void> {
     const isBeside = this.#ends.size > 0;
     this.#ends.add(near);
+    this.#nears.add(near);
     this.made++;
     const since = Date.now() - this.#lastPassed;
     if (this.losesWithin > 0 && (isBeside || since < this.losesWithin)) {
       this.lost++;
-      return; // It stays open, and nobody reads it.
+      // It stays open until Home gives it up, and nothing that comes on it is heard.
+      await near.readable.pipeTo(new WritableStream()).catch(() => {});
+      return this.#close(near);
     }
     try {
       const far = await Deno.connect(this.target);
@@ -90,6 +100,7 @@ export class Cable implements Disposable {
   }
 
   #close(end: Deno.TcpConn): void {
+    this.#nears.delete(end);
     if (!this.#ends.delete(end)) return;
     try {
       end.close();

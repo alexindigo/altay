@@ -752,6 +752,7 @@ Deno.test('a clock that is put back or forward does not change when Home checks 
       assertEquals(link.status.next, time.now + EVERY_MS);
       assertEquals(link.status.lastExchange, time.now);
       time.jump(jump);
+      assertEquals(link.status.next, time.now + EVERY_MS);
       time.advance(EVERY_MS - 1);
       await rest();
       assertEquals(visits(), 0);
