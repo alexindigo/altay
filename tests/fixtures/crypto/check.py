@@ -31,8 +31,11 @@ def base64_text(data):
     return base64.b64encode(data).decode()
 
 
-def password_bytes(text):
-    return base64.b32decode(text.replace("-", "").replace(" ", "").upper())
+def phrase_key(typed, salt, username):
+    """K_phrase: the only slow step. OpenSSL computes it here."""
+    phrase = typed.replace("-", "").replace(" ", "").lower()
+    return hashlib.scrypt(phrase.encode(), salt=bytes.fromhex(salt) + username.encode(),
+                          n=65536, r=8, p=2, maxmem=2**27, dklen=32)
 
 
 def mark(rev):
@@ -107,12 +110,9 @@ def check_keys(check, vectors):
         key = hkdf(bytes.fromhex(case["input"]), case["purpose"])
         check.equal("key " + case["purpose"], key.hex(), case["key"])
     for case in vectors["passwords"]:
-        raw = bytes.fromhex(case["bytes"])
-        text = base32(raw)
-        groups = "-".join(text[at:at + 4] for at in range(0, len(text), 4))
+        raw = phrase_key(case["typed"], case["salt"], case["username"])
         verifier = base64_text(hashlib.sha256(hkdf(raw, "login")).digest())
-        check.equal("password text", groups, case["text"])
-        check.equal("password bytes", password_bytes(case["text"]), raw)
+        check.equal("phrase key", raw.hex(), case["phrase"])
         check.equal("verifier", verifier, case["verifier"])
         check.equal("unlock", hkdf(raw, "unlock").hex(), case["unlock"])
 
@@ -156,9 +156,9 @@ def check_revisions(check, vectors):
 def check_keyrings(check, vectors):
     for case in vectors["keyrings"]:
         title, record = case["title"], case["record"]
-        password = password_bytes(case["password"])
-        key = hkdf(password, "unlock")
-        verifier = base64_text(hashlib.sha256(hkdf(password, "login")).digest())
+        raw = phrase_key(case["password"], case["salt"], case["keyring"]["username"])
+        key = hkdf(raw, "unlock")
+        verifier = base64_text(hashlib.sha256(hkdf(raw, "login")).digest())
         expected = dict(record, verifier=verifier)
         data = associated("altay/v1/keyring", expected, KEYRING_FIELDS)
         plaintext = padded(ordered_keyring(case["keyring"]), b"")

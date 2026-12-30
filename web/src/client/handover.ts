@@ -32,7 +32,6 @@ export function davx5Address(
   },
 ): string {
   const { host, pathname } = new URL(server);
-  const login = [username, password.replaceAll(' ', '-')]
-    .map(encodeURIComponent).join(':');
+  const login = [username, password].map(encodeURIComponent).join(':');
   return `davx5://${login}@${host}${pathname}`;
 }

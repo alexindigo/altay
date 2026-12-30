@@ -47,11 +47,12 @@ export function plainUsername(username: string): string {
 export async function authenticate(
   vault: Vault,
   headers: Headers,
+  address?: string,
 ): Promise<Session | null> {
   const login = parseLogin(headers.get('authorization'));
   return login === null
     ? null
-    : await vault.unlock(login.username, login.password);
+    : await vault.unlock(login.username, login.password, address);
 }
 
 export function challenge(): Response {

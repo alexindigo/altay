@@ -1,6 +1,9 @@
 // The store of one node: one write at a time, and reads that never wait for it.
 import type { Id } from '#altay/contract/ids.ts';
+import { type Bytes, randomBytes } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
+import { SALT_BYTES } from '#altay/crypto/scrypt.ts';
+import { type Costs, Logins } from '#altay/login/logins.ts';
 import { type CatchUp, CatchUps } from './catch-up.ts';
 import {
   createFile,
@@ -21,6 +24,8 @@ import {
   hasAhead,
   readNode,
   type Role,
+  saltOf,
+  setSalt,
   startRun,
 } from './log.ts';
 import { safely } from './report.ts';
@@ -34,6 +39,8 @@ export type StoreOptions = {
   /** Space for deletions on a full disk. `null` keeps none. */
   reserve?: Reserve | null;
   catchUpLimit?: number;
+  /** Only tests use cheaper derivations of passwords, and a salt that several stores share. */
+  logins?: { costs: Costs; salt: Bytes };
   /** Told about a listener that failed. The write itself has succeeded. */
   report?: (error: unknown) => void;
 };
@@ -53,6 +60,7 @@ export class Store {
   readonly clock: () => number;
   readonly catchUps: CatchUps;
   readonly lastUse = new LastUse();
+  readonly logins: Logins;
   readonly #path: string;
   readonly #db: Database;
   readonly #reserve: Reserve;
@@ -76,6 +84,7 @@ export class Store {
     const { path, role, clock = Date.now } = options;
     this.role = role;
     this.clock = clock;
+    this.logins = new Logins(clock, options.logins?.costs);
     this.#path = path;
     this.#report = safely(options.report);
     const bytes = options.reserve === null ? 0 : undefined;
@@ -86,7 +95,9 @@ export class Store {
     try {
       this.lastUse.connect(this.#db);
       migrate(this.#db, MIGRATIONS, clock());
-      this.#makingRoom(() => transaction(this.#db, () => this.#begin()));
+      this.#makingRoom(() =>
+        transaction(this.#db, () => this.#begin(options.logins?.salt))
+      );
     } catch (error) {
       this.#db.close();
       throw error;
@@ -100,12 +111,15 @@ export class Store {
     this.#tryTruncate();
   }
 
-  #begin(): void {
+  #begin(salt: Bytes = randomBytes(SALT_BYTES)): void {
     if (row(this.#db, 'SELECT 1 FROM node') === undefined) {
       createNode(this.#db, newId(), this.role);
     }
     if (readNode(this.#db).role !== this.role) {
       throw new Error('the database belongs to the other role');
+    }
+    if (this.role === 'home' && saltOf(this.#db) === null) {
+      setSalt(this.#db, salt);
     }
     startRun(this.#db, this.run);
   }

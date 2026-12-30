@@ -7,10 +7,7 @@ import { type Start, withWorld } from './world.ts';
 
 const PROFILE = 'application/x-apple-aspen-config';
 const ADDRESS = /^http:\/\/altay\.home\/p\/([a-z]{4}-){2}[a-z]{4}$/;
-const LINES = [
-  DEVICE_PASSWORD.slice(0, 19),
-  DEVICE_PASSWORD.slice(20),
-] as const;
+const LINES = ['commodore-earthworm-', 'amusement-chamomile'] as const;
 
 /** What a camera sees on the screen. */
 async function scan(page: Page): Promise<string[]> {
@@ -262,9 +259,7 @@ Deno.test('handover', async (t) => {
       await page.sees("Jun's new iPhone / Old password not ended yet");
     });
 
-    const davx5 = `davx5://jun:${
-      DEVICE_PASSWORD.replaceAll(' ', '-')
-    }@sync.vale.example/`;
+    const davx5 = `davx5://jun:${DEVICE_PASSWORD}@sync.vale.example/`;
 
     await step(
       'DAVx5 gets a code with everything, for a scanner that can open it',

@@ -1,5 +1,4 @@
 import { assertEquals } from '@std/assert';
-import { passwordLines } from '../../web/src/client/format.ts';
 import {
   davx5Address,
   isOnlyHere,
@@ -56,10 +55,10 @@ Deno.test('some addresses lead every phone to itself', () => {
 
 Deno.test('the address for DAVx5 has everything that it fills in', () => {
   const server = 'https://sync.vale.example/';
-  const password = 'F7KR 3HWM WJ2V RY6Q LG5B T2PC N7XS D4MA';
+  const password = 'walnut-candle-oyster-velvet';
   assertEquals(
     davx5Address({ server, username: 'jun', password }),
-    'davx5://jun:F7KR-3HWM-WJ2V-RY6Q-LG5B-T2PC-N7XS-D4MA@sync.vale.example/',
+    'davx5://jun:walnut-candle-oyster-velvet@sync.vale.example/',
   );
   assertEquals(
     davx5Address({
@@ -69,14 +68,4 @@ Deno.test('the address for DAVx5 has everything that it fills in', () => {
     }),
     'davx5://j%C3%BCn%2F%23%3F:maple-tunnel-oyster-brisk@sync.vale.example:8443/',
   );
-});
-
-Deno.test('a password is shown as it is typed', () => {
-  assertEquals(passwordLines('F7KR 3HWM WJ2V RY6Q LG5B T2PC N7XS D4MA'), [
-    'F7KR 3HWM WJ2V RY6Q',
-    'LG5B T2PC N7XS D4MA',
-  ]);
-  assertEquals(passwordLines('maple-tunnel-oyster-brisk'), [
-    'maple-tunnel-oyster-brisk',
-  ]);
 });

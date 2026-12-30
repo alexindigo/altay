@@ -15,11 +15,11 @@ import {
   type Session,
   type Vault,
 } from '#altay/contract/vault.ts';
-import { toBase64 } from '#altay/crypto/bytes.ts';
+import { type Bytes, toBase64 } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
-import { deviceKeys, newRoot } from '#altay/crypto/keys.ts';
-import { parsePassword } from '#altay/crypto/password.ts';
+import { newRoot } from '#altay/crypto/keys.ts';
+import { parsePhrase } from '#altay/crypto/password.ts';
 import {
   changeKeyrings,
   deviceById,
@@ -35,7 +35,8 @@ import { personById } from './admin/household.ts';
 import { BEHIND, describe } from './collection.ts';
 import { Draft } from './draft.ts';
 import { isSealable, moveItem, toResult } from './edit.ts';
-import { readNode } from './log.ts';
+import type { Database } from './database.ts';
+import { readNode, saltOf } from './log.ts';
 import { currentKeyring, type Device, findPlace, openPlace } from './place.ts';
 import { StorageFullError, type Store } from './store.ts';
 
@@ -55,6 +56,13 @@ export class FirstUseError extends NotNowError {
   }
 }
 
+/** A Facade has none before it is filled. */
+function saltForApps(db: Database): Bytes {
+  const salt = saltOf(db);
+  if (salt === null || readNode(db).filled === 0) throw new NotFilledError();
+  return salt;
+}
+
 const PATH = /^[a-z0-9-]{1,64}$/;
 
 export class StoreVault implements Vault {
@@ -66,13 +74,18 @@ export class StoreVault implements Vault {
     this.#content = content;
   }
 
-  async unlock(username: string, password: string): Promise<Session | null> {
-    const typed = parsePassword(password);
-    if (typed === null) return null;
-    const { verifier, unlock } = await deviceKeys(typed);
+  async unlock(
+    username: string,
+    password: string,
+    address = '',
+  ): Promise<Session | null> {
+    const phrase = parsePhrase(password);
+    if (phrase === null || !username.isWellFormed()) return null;
     const store = this.#store;
+    const salt = store.look(saltForApps);
+    const attempt = { phrase, username, salt, address };
+    const { verifier, unlock, settle } = await store.logins.open(attempt);
     const found = await store.read(async (db) => {
-      if (readNode(db).filled === 0) throw new NotFilledError();
       const record = deviceByVerifier(db, verifier);
       if (record === undefined) return null;
       const keyring = await openKeyring(unlock, record);
@@ -85,6 +98,7 @@ export class StoreVault implements Vault {
       );
       return { isNoted, id: record.device, unlock, account, username };
     });
+    settle(found !== null);
     if (found === null) return null;
     const { isNoted, ...device } = found;
     if (!isNoted && !this.#storeFirstUse(device.id)) return null;

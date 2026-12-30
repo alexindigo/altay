@@ -37,7 +37,8 @@ Deno.test('from the code in the log to a phone that syncs', async () => {
       await page.title('Connect DAVx5');
       await page.sees(`https://${NAME}`);
       const text = await page.evaluate<string>('document.body.innerText');
-      const password = /([A-Z2-7]{4} ){7}[A-Z2-7]{4}/.exec(
+      // As it is shown, in two lines.
+      const password = /([a-z]{3,9}-){2}\s*[a-z]{3,9}-[a-z]{3,9}/.exec(
         text.replace(/\s+/g, ' '),
       )![0];
 

@@ -56,7 +56,7 @@ Deno.test('the access of a device in one line', () => {
 });
 
 Deno.test('a password is two lines of four groups', () => {
-  assertEquals(passwordLines('A B C D E F G H'), ['A B C D', 'E F G H']);
+  assertEquals(passwordLines('able-bacon-cab-dab'), ['able-bacon-', 'cab-dab']);
 });
 
 Deno.test('the tab of a page is marked, also for what lies below it', () => {

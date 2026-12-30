@@ -5,7 +5,6 @@ import type { Keyring, OtherEntry } from '#altay/contract/revision.ts';
 import type { Collection, Session } from '#altay/contract/vault.ts';
 import type { DeviceKind } from '#altay/admin/types.ts';
 import { openKeyring } from '#altay/crypto/keyring.ts';
-import { formatPassword } from '#altay/crypto/password.ts';
 import { deviceById } from '#altay/store/access.ts';
 import { listCollections } from '#altay/store/admin/collections.ts';
 import { addDevice } from '#altay/store/admin/devices.ts';
@@ -56,7 +55,7 @@ export async function gadget(
   name: string | null = null,
 ): Promise<Gadget> {
   const { id, password } = await addDevice(node.store, { person, kind, name });
-  return { id, username, password: formatPassword(password) };
+  return { id, username, password };
 }
 
 export async function signIn(

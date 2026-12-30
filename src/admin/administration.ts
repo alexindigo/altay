@@ -1,14 +1,13 @@
 // Everything behind the web API that is not a rule of the store: signing in, the first setup, passwords and
 // profiles.
 import type { Id } from '#altay/contract/ids.ts';
+import { NotNowError } from '#altay/contract/vault.ts';
 import { newId } from '#altay/crypto/ids.ts';
-import type { Bytes } from '#altay/crypto/bytes.ts';
-import { formatPassword } from '#altay/crypto/password.ts';
 import {
   addDevice,
   deviceIn,
   deviceOf,
-  isPasswordOf,
+  phraseOf,
   removeDevice,
   replaceDevice,
 } from '#altay/store/admin/devices.ts';
@@ -345,7 +344,8 @@ export class Administration {
   }
 
   readonly #busy = (error: unknown): never => {
-    throw error instanceof BusyError ? this.#tooBusy() : error;
+    const isBusy = error instanceof BusyError || error instanceof NotNowError;
+    throw isBusy ? this.#tooBusy() : error;
   };
 
   #tooBusy(): Refusal {
@@ -382,13 +382,15 @@ export class Administration {
     const address = this.#requireReady();
     const typed = name?.trim() ? cleanName(name) : null;
     const device = { person, kind, name: typed };
-    return await this.#handOut(await addDevice(this.store, device), address);
+    const made = await addDevice(this.store, device).catch(this.#busy);
+    return await this.#handOut(made, address);
   }
 
   /** `person`: only if the device is theirs. `null` for the admin. */
   async setUpAgain(id: Id, person: Id | null): Promise<DeviceSetup> {
     const address = this.#requireReady();
-    const made = await replaceDevice(this.store, id, person);
+    const made = await replaceDevice(this.store, id, person)
+      .catch(this.#busy);
     this.profiles.dropDevice(id);
     return await this.#handOut(made, address);
   }
@@ -400,12 +402,11 @@ export class Administration {
     { password }: RenewProfile,
   ): Promise<Profile> {
     const address = this.#requireReady();
-    const device = await this.store.read(async (db) => {
-      const found = deviceOf(db, id, person);
-      if (!await isPasswordOf(db, id, password)) throw invalid('password');
-      return found;
-    });
-    const profile = this.#keepProfile(device, password, address);
+    const device = this.store.look((db) => deviceOf(db, id, person));
+    const phrase = await phraseOf(this.store, device, password)
+      .catch(this.#busy);
+    if (phrase === null) throw invalid('password');
+    const profile = this.#keepProfile(device, phrase, address);
     if (profile === null) throw new Refusal('not_found');
     return profile;
   }
@@ -425,18 +426,17 @@ export class Administration {
 
   /** The only time that the password leaves Home. */
   async #handOut(
-    { id, password }: { id: Id; password: Bytes },
+    { id, password }: { id: Id; password: string },
     address: Address,
   ): Promise<DeviceSetup> {
     const device = await this.store.read((db) =>
       Promise.resolve(deviceIn(db, id))
     );
-    const text = formatPassword(password).replaceAll('-', ' ').toUpperCase();
     return {
       device,
-      password: text,
+      password,
       server: serverUrl(address),
-      profile: this.#keepProfile(device, text, address),
+      profile: this.#keepProfile(device, password, address),
     };
   }
 
@@ -453,7 +453,7 @@ export class Administration {
         device: id,
         deviceName: name,
         username: person.username,
-        password: password.replace(/[ -]/g, '').toLowerCase(),
+        password,
         address,
       }),
     );

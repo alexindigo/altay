@@ -7,7 +7,7 @@ import { type Start, withWorld } from './world.ts';
 
 /** For work on one of them: a part of its name. */
 const only = Deno.env.get('ALTAY_TASK') ?? '';
-const SECRET = 'F7KR 3HWM WJ2V RY6Q';
+const SECRET = 'commodore-earthworm';
 
 Deno.test('tasks', async (t) => {
   await withWorld(async ({ open }) => {
@@ -155,7 +155,7 @@ Deno.test('tasks', async (t) => {
       const kept = await page.evaluate<string>(
         `JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state, location.href])`,
       );
-      assert(!kept.includes('F7KR'), kept);
+      assert(!kept.includes('commodore'), kept);
     });
 
     await task('the profile works again until Done', {

@@ -326,4 +326,13 @@ ALTER TABLE exchange ADD COLUMN asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN
 -- clock of this node. 0: before there was this column, when it was deleted at once.
 ALTER TABLE cleared_marks ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
 `,
+}, {
+  id: 8,
+  name: 'salt of device passwords',
+  sql: `
+-- The same on both nodes (section 6 of the API). Home makes it, and it never changes.
+ALTER TABLE node ADD COLUMN salt BLOB;
+-- A Facade gets it at the end of a full exchange, together with 'filled'.
+UPDATE node SET filled = 0 WHERE role = 'facade';
+`,
 }];

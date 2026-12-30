@@ -9,13 +9,13 @@ import type {
   MyDeviceView,
   Removal,
 } from '#altay/admin/types.ts';
-import type { Bytes } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { sealKeyring } from '#altay/crypto/keyring.ts';
-import { deviceKeys } from '#altay/crypto/keys.ts';
-import { newPassword, parsePassword } from '#altay/crypto/password.ts';
+import type { DeviceKeys } from '#altay/crypto/keys.ts';
+import { newPhrase, parsePhrase } from '#altay/crypto/password.ts';
 import { deviceById, type HomeDevice } from '../access.ts';
 import { type Database, row, rows, run } from '../database.ts';
+import { saltOf } from '../log.ts';
 import type { Store } from '../store.ts';
 import { commitAccess, entriesOf } from './change.ts';
 import { accessOf } from './collections.ts';
@@ -46,22 +46,41 @@ export function deviceName(
   return free;
 }
 
-/** A device that is not stored yet, with a password that nothing else has. */
+type NewKeys = { password: string; username: string } & DeviceKeys;
+
+/** Before any write, because it is slow and others want to write too. The keys are only for this username. */
+async function makeKeys(store: Store, person: Id): Promise<NewKeys> {
+  const { username, salt } = store.look((db) => {
+    const owner = personById(db, person);
+    if (owner === undefined) throw invalid('person');
+    return { username: owner.username, salt: saltOf(db)! };
+  });
+  const password = newPhrase();
+  const { verifier, unlock } = await store.logins.open({
+    phrase: password,
+    username,
+    salt,
+    address: null,
+  });
+  return { password, username, verifier, unlock };
+}
+
+/** Within a write. The device is not stored yet. */
 async function makeDevice(
   db: Database,
-  owner: PersonRow,
+  owner: PersonRow | undefined,
   grants: Grant[],
-): Promise<{ id: Id; password: Bytes; device: HomeDevice }> {
+  { username, verifier, unlock }: NewKeys,
+): Promise<{ id: Id; device: HomeDevice }> {
+  if (owner?.username !== username) throw invalid('person');
   const id = newId();
-  const password = newPassword();
-  const { verifier, unlock } = await deviceKeys(password);
   const fields = { device: id, version: 1, verifier };
   const record = await sealKeyring(unlock, fields, {
     account: owner.id,
-    username: owner.username,
+    username,
     collections: entriesOf(db, owner.id, { grants })!,
   });
-  return { id, password, device: { record, unlock } };
+  return { id, device: { record, unlock } };
 }
 
 /** Part of the transaction that stores the device. */
@@ -85,24 +104,24 @@ function insertDetails(
 export async function addDevice(
   store: Store,
   { person, kind, name }: { person: Id; kind: DeviceKind; name: string | null },
-): Promise<{ id: Id; password: Bytes }> {
+): Promise<{ id: Id; password: string }> {
+  const keys = await makeKeys(store, person);
   return await store.write(async (db) => {
     const owner = personById(db, person);
-    if (owner === undefined) throw invalid('person');
     const grants = readGrants(db);
-    const { id, password, device } = await makeDevice(db, owner, grants);
+    const { id, device } = await makeDevice(db, owner, grants, keys);
     const taken = devicesOf(db, person).map(({ name }) => name);
     const details = {
       person,
       kind,
-      name: name ?? deviceName(owner.name, kind, taken),
+      name: name ?? deviceName(owner!.name, kind, taken),
     };
     await commitAccess(store, db, {
       grants,
       devices: [device],
       also: () => insertDetails(db, id, details),
     });
-    return { id, password };
+    return { id, password: keys.password };
   });
 }
 
@@ -118,45 +137,56 @@ export async function replaceDevice(
   store: Store,
   old: Id,
   person: Id | null,
-): Promise<{ id: Id; password: Bytes }> {
+): Promise<{ id: Id; password: string }> {
+  const { person: { id: owner } } = store.look((db) => {
+    requireUnseen(db, old, person);
+    return deviceOf(db, old, person);
+  });
+  const keys = await makeKeys(store, owner);
   return await store.write(async (db) => {
-    const { name, kind, person: { id: owner } } = deviceOf(db, old, person);
-    requireUnseen(db, old);
+    const { name, kind } = deviceOf(db, old, person);
     const grants = readGrants(db);
-    const { id, password, device } = await makeDevice(
-      db,
-      personById(db, owner)!,
-      grants,
-    );
+    const holder = personById(db, owner);
+    const { id, device } = await makeDevice(db, holder, grants, keys);
     await commitAccess(store, db, {
       grants,
       devices: [device],
       removedDevices: [old],
       before: () => {
-        // It can connect while the new password is made.
-        requireUnseen(db, old);
+        // Again: it can connect until the last moment, and making the keys took time.
+        requireUnseen(db, old, person);
         noteRemovals(db, [old], store.clock());
       },
       also: () => insertDetails(db, id, { person: owner, name, kind }),
     });
-    return { id, password };
+    return { id, password: keys.password };
   });
 }
 
-function requireUnseen(db: Database, id: Id): void {
-  if (deviceIn(db, id).lastSeen !== null) throw new Refusal('in_use');
+function requireUnseen(db: Database, id: Id, person: Id | null): void {
+  if (deviceOf(db, id, person).lastSeen !== null) throw new Refusal('in_use');
 }
 
-/** Whether somebody typed the password of this device, in any spelling. */
-export async function isPasswordOf(
-  db: Database,
-  id: Id,
+/** What somebody typed, as the profile has it. `null` when it is not the password of this device. */
+export async function phraseOf(
+  store: Store,
+  { id, person: { username } }: Device,
   typed: string,
-): Promise<boolean> {
-  const password = parsePassword(typed);
-  if (password === null) return false;
-  const { verifier } = await deviceKeys(password);
-  return deviceById(db, id)?.verifier === verifier;
+): Promise<string | null> {
+  const phrase = parsePhrase(typed);
+  if (phrase === null) return null;
+  const salt = store.look((db) => saltOf(db)!);
+  // Not `null`: whoever guesses here waits behind the others, as at the door for apps.
+  const address = `page of ${id}`;
+  const { verifier, settle } = await store.logins.open({
+    phrase,
+    username,
+    salt,
+    address,
+  });
+  const isRight = store.look((db) => deviceById(db, id)?.verifier) === verifier;
+  settle(isRight);
+  return isRight ? phrase : null;
 }
 
 export async function renameDevice(

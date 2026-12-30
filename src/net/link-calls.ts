@@ -61,7 +61,13 @@ export type MergePage = {
   revisions: Revision[];
 };
 /** `facade` is `F` of section 8.5: `null` only if the Facade said so in `hello`. */
-export type ResumeRequest = { home: Position; facade: Cut; runs: Run[] };
+export type ResumeRequest = {
+  home: Position;
+  facade: Cut;
+  runs: Run[];
+  /** For device passwords, 32 bytes in base64. Without it a Facade cannot let any device in. */
+  salt: string;
+};
 export type TlsMode = 'production' | 'staging';
 export type PutTlsRequest = { name: string; key: string; mode: TlsMode };
 export type TlsStatus = {
@@ -150,6 +156,7 @@ const entry: Shape<Entry> = (value) => ({
 });
 const page = { entries: list(entry), through: cut, head: cut };
 
+const salt = text(/^[A-Za-z0-9+/]{43}=$/);
 const cursor = text(/^[\x21-\x7e]{1,1000}$/);
 const nothing = object<Nothing>({});
 const tlsText = text(/^[\s\S]{0,65536}$/);
@@ -240,7 +247,7 @@ export const calls = {
   resume: call(
     'POST',
     'resume',
-    object<ResumeRequest>({ home: position, facade: cut, runs }),
+    object<ResumeRequest>({ home: position, facade: cut, runs, salt }),
     nothing,
   ),
   getTls: call(

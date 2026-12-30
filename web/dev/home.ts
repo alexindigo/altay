@@ -41,9 +41,10 @@ import {
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-export const SETUP_CODE = 'ALTAY-SETUP-CODE';
+/** The longest words of the list, here and below. */
+export const SETUP_CODE = 'amusement-chamomile-commodore-earthworm';
 export const PASSWORD = 'example';
-export const DEVICE_PASSWORD = 'F7KR 3HWM WJ2V RY6Q LG5B T2PC N7XS D4MA';
+export const DEVICE_PASSWORD = 'commodore-earthworm-amusement-chamomile';
 
 export class Refused extends Error {
   readonly failure: Failure;

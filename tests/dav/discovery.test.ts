@@ -1,6 +1,9 @@
 import { assertEquals, assertStringIncludes } from '@std/assert';
 import { NotNowError } from '#altay/contract/vault.ts';
-import { isDavRequest } from '#altay/dav/app.ts';
+import { createDav, isDavRequest } from '#altay/dav/app.ts';
+import { BusyError } from '#altay/login/turns.ts';
+import { FakeVault } from '#altay/testing/fake-vault.ts';
+import { SmallContent } from './small-content.ts';
 import {
   namesIn,
   partsOf,
@@ -287,6 +290,48 @@ Deno.test('a store that fails after the login gives 500, never 404', async () =>
   } finally {
     console.error = original;
   }
+});
+
+Deno.test('a phone that has to wait for its password to be checked gets 503 and not 401', async () => {
+  await withServer(async ({ send, vault }) => {
+    vault.unlock = () => Promise.reject(new BusyError());
+    for (const path of ['/dav/', '/.well-known/caldav']) {
+      const { status, headers } = await send('PROPFIND', path);
+      assertEquals([path, status], [path, 503]);
+      assertEquals(headers.get('retry-after'), '20');
+      assertEquals(headers.get('www-authenticate'), null);
+    }
+  });
+});
+
+Deno.test('the vault is told where a request comes from', async () => {
+  const vault = new FakeVault();
+  const seen: unknown[] = [];
+  vault.unlock = (...all) => {
+    seen.push(all);
+    return Promise.resolve(null);
+  };
+  const dav = await createDav({
+    vault,
+    content: new SmallContent(),
+    mayCreate: true,
+  });
+  const ask = (path: string, info?: unknown) =>
+    dav(
+      new Request(`https://altay.test${path}`, {
+        method: 'PROPFIND',
+        headers: { authorization: `Basic ${btoa('anna:one two')}` },
+      }),
+      info,
+    );
+  await ask('/dav/', { remoteAddress: '192.0.2.7' });
+  await ask('/.well-known/carddav', { remoteAddress: '2001:db8::1' });
+  await ask('/dav/');
+  assertEquals(seen, [
+    ['anna', 'one two', '192.0.2.7'],
+    ['anna', 'one two', '2001:db8::1'],
+    ['anna', 'one two', undefined],
+  ]);
 });
 
 Deno.test('what the store cannot answer now is asked again, not taken for empty', async () => {

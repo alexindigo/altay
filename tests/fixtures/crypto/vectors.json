@@ -72,33 +72,39 @@
     },
     {
       "purpose": "login",
-      "input": "c8cbced1d4d7dadde0e3e6e9eceff2f5f8fbfe01",
-      "key": "03f72c871e91d2dd6e808598a8d1b01c19ce5620ad8c34650b8b52275d9d35dc"
+      "input": "c8cbced1d4d7dadde0e3e6e9eceff2f5f8fbfe0104070a0d101316191c1f2225",
+      "key": "69571af813e3e6a32ec6700410d6d58f75c7012b58384c1ac85605cc5648b4d0"
     },
     {
       "purpose": "unlock",
-      "input": "c8cbced1d4d7dadde0e3e6e9eceff2f5f8fbfe01",
-      "key": "596f11ed50fd127d5d53e22d716752a6dbbe3a7283d234eccd6f94051c56bc7a"
+      "input": "c8cbced1d4d7dadde0e3e6e9eceff2f5f8fbfe0104070a0d101316191c1f2225",
+      "key": "bdeb10a6b3cfde15375e8fe96f6fb2e72504c171770d3681c3ff336cad08489a"
     }
   ],
   "passwords": [
     {
-      "bytes": "000102030405060708090a0b0c0d0e0f10111213",
-      "text": "aaaq-eaye-auda-ocaj-bifq-ydio-b4ib-ceqt",
-      "verifier": "D1GlYfV5btMkO3KTN/AascZeKax8WI491BUobVFRdEQ=",
-      "unlock": "59ab3d6a212bcb2e143097462ea629a44fe9514a4d4e81dae958e0631c027f26"
+      "typed": "walnut-candle-oyster-velvet",
+      "username": "anna",
+      "salt": "000306090c0f1215181b1e2124272a2d303336393c3f4245484b4e5154575a5d",
+      "phrase": "1827019fb4c8f302bfbfae9e3469eb0e8340c686f013d089ba24b333a66364b3",
+      "verifier": "dVWrvFwURkO96H9+Cu3zUZN/GiQq+HnaJxsSc0tAscM=",
+      "unlock": "a9006ab63f829a237d5d428ddd103e3960490b08b37cb578b4a9119048d1e615"
     },
     {
-      "bytes": "ffffffffffffffffffffffffffffffffffffffff",
-      "text": "7777-7777-7777-7777-7777-7777-7777-7777",
-      "verifier": "vsbwAwCU9c0OHkg5wUrB7BdIFOZUGlMeBQRSwI+/ET8=",
-      "unlock": "1822b1a5b7618244a03ef0e7f2b77386c12070fef5256680ef3ded3f59bab94e"
+      "typed": "Yo-Yo T-Shirt ABACUS zoom",
+      "username": "zoë",
+      "salt": "000306090c0f1215181b1e2124272a2d303336393c3f4245484b4e5154575a5d",
+      "phrase": "49c8f4629c472bede61452ef203ffd7a6f7a29a8d6a36a587d46d385fdefb65f",
+      "verifier": "LYTO11GVE7frGiv9V0qFlqzJ4qLzwgUYVZd+TkodeUA=",
+      "unlock": "9b51f442241de699492306cb9e4c40a6fc0c8073992602e9a98089022a12fc17"
     },
     {
-      "bytes": "4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9a",
-      "text": "jvwi-xkwj-5ads-mrle-qorm-dyh7-dy6v-y642",
-      "verifier": "tiPHPL8c2mE5Q7RQy+czoIBcX1EzvyeHnYpncfWXFUc=",
-      "unlock": "9e1f761f85c139c258df6a87512dff221e069f098bf1594a01b518cbbe5a18de"
+      "typed": "walnut candle oyster velvet",
+      "username": "jun",
+      "salt": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "phrase": "e7e741bd53fb8667343eafce23d51af6300c37ade837f28a529155a823fd8fe5",
+      "verifier": "LCBOoObL5ogNTAvy4rUpzbX3CvmgY176XyGRhSFpdLE=",
+      "unlock": "5d9be33a2ff02ff0d34c4cf7d8d3d1a1c2d2b9ecddd764153be14abf3e71f93f"
     }
   ],
   "roots": {
@@ -439,7 +445,8 @@
   "keyrings": [
     {
       "title": "two collections",
-      "password": "jvwi-xkwj-5ads-mrle-qorm-dyh7-dy6v-y642",
+      "password": "abacus-zoom-yoyo-able",
+      "salt": "000306090c0f1215181b1e2124272a2d303336393c3f4245484b4e5154575a5d",
       "nonce": "d4d9dee3e8edf2f7fc01060b",
       "keyring": {
         "account": "gm5ecscpkzowi23spgaipduvtq",
@@ -477,29 +484,30 @@
           }
         ]
       },
-      "associated": "altay/v1/keyring\ngi4uar2okvogg2trpb7yndmutm\n12\ntiPHPL8c2mE5Q7RQy+czoIBcX1EzvyeHnYpncfWXFUc=",
+      "associated": "altay/v1/keyring\ngi4uar2okvogg2trpb7yndmutm\n12\nmMsvG+khSgkV+vUq01kw8NmQ05BdVpTYu4/Pq5DCQJc=",
       "record": {
         "device": "gi4uar2okvogg2trpb7yndmutm",
         "version": 12,
-        "verifier": "tiPHPL8c2mE5Q7RQy+czoIBcX1EzvyeHnYpncfWXFUc=",
-        "keyring": "AdTZ3uPo7fL3/AEGC4mLnICLZdnDX19cQ2xBmHu2RIitZFFQKMa0EZHedudAxhJvuZpS3+dEL08p2RgZ6cDYMDo3KJxLTZ0VNm1Il7kU9wL6H2OPFDLpzPeYy3frzoes20ucgviNbwMty61/lRpe65Dc0YRMLEaKgC2qjqiflu0xEPSNmxrK3USlSdWahdhz5j/yuVslx6VA3JBtFrhF3jXarZl63dGYHNKV6fhCWfVK8ekumumLGH2UMHfI65ug1IBovJ4Kbhxl9Lo/chFHBN0UwPQc3zzldfpB0vHr+H+FELh9rWWpKMFcVA+BSUlTPHjoNotXj5edPPVo1HG8hMRoKg0fdT7qUcPxpyS2t7M3PNHuMbl/Xy9AM+p7aXTvkB9ZtyKtZYuVZ3O8ZrIfNmqn3MJflSf26JjQRUVHtGx2zHWJWaWaJY0Pv/wOzSvPGHIT3QarBvWd9WlN/rOuDQF5sDIH43/BtWFtJuPYsXhnHDhBaXyUW0UfEwYXil4/8nAMPu1OQJU+1ENh3p43xEvvDi8ILSl9VAUCufaBZDaIogp6B+jDvwrnncrySykET8gmQeOTSpqleFxDdEQ78tlki8snxfDQZOkICBpsnbjKIIUyNxN3N843tBmFCmxfpjUHdPEjz9qLYgKLHVVj442pgHaY6a3X4uiNTyX7KKz77kmYeFS0Mbo4p7SG7hINIcNIYloT0gF9gyEei/imOqYXpLgE8E7AWDB/CWA3YMZjYyo9CzwmV5GsAiuDZIdS4qGwpZ0N2UaKaBHvAsY1kDBdFMJ57mVt9KfkJNvkbzY0FD98qKSbIcXLdhqpIdE2sslB+BwBxgaYhhpJoXzxWNamDmKdt3K/EKvGnrGwta/Bx8uakhN5JIhCFogId5CLS0lkkenlVXchjbWzxiDJYhwT9TlIf5l2qJExh3HNwsi3hedTc6T7q74ak+7ySRUZ17kCRoRuGUWxlgD21Buy6sWE5ueMxcr/DxM9J3o+Wu6cwKUk+/Sq7zcaQuQ9eiIw4efiK/7kAFNHnkhhbncq4sDRhbpJGAc2vxxXyu4aIwHNLOtCt0HYWQ777NtURapQZc2OV5aIyHjM4l+aGAsn/XB9UTYhhDl+bl3PYxwjrvsM8KH9IQVtK+y4/MUdk/06bRrnogO756d1jGIDW7zch6EEw/IM2D7bvgZtC+xshczIWUdbDuoOCzcmJMksCc83X2J6gWv8ccCkKBjQAsqCimONXXzytdWKrdoDFzg13qW0Uc0cLijYks+EbL66fTWT5ai2p4EjGfgrfMsUcjDrgzUTT3HSVavzrniiQ/ulKx47JhCZx2FXibfDAExhXcJTBl66USSLYCxN98i49RcopAwdIokwzvTIiOU/4bO8FwP5+75KsxjBnXzSGw63"
+        "verifier": "mMsvG+khSgkV+vUq01kw8NmQ05BdVpTYu4/Pq5DCQJc=",
+        "keyring": "AdTZ3uPo7fL3/AEGC1LalgDxjhikL36K0UhtjSxbI0TdGkC5kcNRIC3mKbzT82cSs9ZeHod9eg/l/e2phjJtt/LvNNaiUkeyXK7Puhv9YeIdgCta9oyXHbKjaYu9jNnrt6CHhyeAlIJUCMlkdIW3ICkgOePEBncb26XQMAPIvUuChaQMEvUNNvHUa9dL10LXAcj9NHxlgXwLHAGoYgC6fs3g0FanTe+ExVP8t6b0w8STW7U2wACD9bfQL3trKSKbsTsCpPo1cq7INDN+JgIabORz2onY5rfedAVDgmV9bWrYrV/fTPPl9LVHov8aiznZFqdlMpvypXZzi3nrH8+XldvPk1RUy2z33g/X1V8N8g1jft0hqhR9gnROvLJZXfX9qgn44BkUZWehYdOo5iXRCv0/zCQTITLIhUsaM+HTytD6qolyFxxlDJQEj4APdOVqE4kc/UUyiI/L/LMIA6VO//DZmOW7U0+Z7gfZxadupzA7iv5ZcTS6ctXa+L1jEG8MTG3Vxm+aQi92pasE6wT/vbMzH19xIK38XI5/kq90e4wiXgpXRcp6Df5FG+BlQXo/WNtS7eoLX80Oq4U/12Nj4xyepBQOsooT/rnWRxoSwYhRRlwP62reLaR8jus9FFwspInGWVC3x3bWEls3yUcOtwJy6Tje+FXa4VGvA1IlAxmIrcaWOt1jVj5Wv/ClL6CR93IjvDMe/scbAQAWj+WuZfrLul1fyOaDM6nsFx47sAXnfAc9mjuEUW1+G7LrfDrXbiuQKMb3N+J4h//H1s+mbdo4Qi/1Av3mj8s/t1wwix36MpuLG7CYPouXWXbco/PPltMQMIBsO+bZSx1rxW6AszhfR/eylBumuW8LDHbUioHm+EfK445OJ1rSXei8GiZPd3sKKNyM6CwVW11XXRyr0zANvIEw8d++dCjTjZQTpKv85bo6/KBWWPKVCjX12Hpg+5/jqjRMyWF0QNDRexFPRf7sLtNmRWGnc0LH9OviQSX+Cv1mUv6EEgcYSmkzmh5ZtEvgO7+wdXKzuXN+iG8T2zh6D5XLZlo2JjydzSODRCZ5S+QVWoWmQQFSHQcskcBAYLRKesCTSnS5d2u9fqxMkccXScBnQ+GxP6Lx53IUF2ospUZxaGJ1Cye8ugiaiPKxV+F2ZLCfOOzEVn20aLIJ1fk6aVGZE0J9+jQo+uecYFzDwoNSyrPGM+OlGwOAuRLOfxJhe8ZbI4ZxGsSV7hKvPI2LuSNPcu4APXS0cL1160amtywOp6W1H+otaL0DfsaIp0hx3kDRxK/V13Z7Cz39qmX77sQRH0Vh9lU4BqShLkvdgbciEvzpCHvPkGP76tZ6XHfwDtFypGRiCsM9KUp9kZFbp2nS3l4NH7nLBqY7qdq9l2TnfPoDIm2NoA1d"
       }
     },
     {
       "title": "no collections",
-      "password": "jvwi-xkwj-5ads-mrle-qorm-dyh7-dy6v-y642",
+      "password": "walnut-candle-oyster-velvet",
+      "salt": "000306090c0f1215181b1e2124272a2d303336393c3f4245484b4e5154575a5d",
       "nonce": "c9ced3d8dde2e7ecf1f6fb00",
       "keyring": {
         "account": "gm5ecscpkzowi23spgaipduvtq",
         "username": "zoë",
         "collections": []
       },
-      "associated": "altay/v1/keyring\ngi4uar2okvogg2trpb7yndmutm\n1\ntiPHPL8c2mE5Q7RQy+czoIBcX1EzvyeHnYpncfWXFUc=",
+      "associated": "altay/v1/keyring\ngi4uar2okvogg2trpb7yndmutm\n1\n4441apIFNEcjimPM70cmBp+StApDVviCF9NOYK/Omss=",
       "record": {
         "device": "gi4uar2okvogg2trpb7yndmutm",
         "version": 1,
-        "verifier": "tiPHPL8c2mE5Q7RQy+czoIBcX1EzvyeHnYpncfWXFUc=",
-        "keyring": "AcnO09jd4ufs8fb7AKc5vpgq91wWmeDrrr1xQExDvNh6w7clhLbtZEy/l81mLzJyUS4FIvOKS4AgnAj1gpWw7kBUwRysndd/8yyUtqQIsCE3LnTAnIlKzOnkOH1GuK7bv6YwpAySpfsUbtpmvvBjEGkJn4B+FfqvrWwubO1HVkD4peXqWAK48t4tYHaLvpNDveoO3YM1WZ41TbumpGaVi4vH1q7oPslaOF/Um5lRR0Be0BzCeLrSwdVRtUQqMPIyAyW2AzPlTHG0TDe9kFggsUW1ojDFx16x445+NTTr+Oec0WMedV75f5bz8hbtqSE5YRW19yscJxKzhYwBdrzgcN8fXohaxkC0bLV+DhRkJEb0JYE+vJgfeZPi1IMs0+D1Dq67gtv35A0oU4Khfy9lQbmNyx7b2RrQjLu1xt9adFinBy5HNmnaN7hUGsioj/2C0Q48SCd5qtj1y4hCRmb6VhJiY95/78HM5ZqbDxhTq01DXVKmtNXnIoP1jPKiwn6M1PqeiJppo5twvcqRm+QdOYIY9k/zVfb2YSFl1PbpP2aAen5tOkAnjmhC0bKkWk1Z2P9Nss8MqeClKXsNqkJDx6UTkr+rZ7O9o1nGLyq+GN05d58CmN7CIoq3rIyI5k1T6pqyrkj69E8bvwBGAaeCDLAG078i2P/uzAftFmvublNq/6VyHL0MvoRgEaeZHfgJ71oOUStphb6EiSOJ1g=="
+        "verifier": "4441apIFNEcjimPM70cmBp+StApDVviCF9NOYK/Omss=",
+        "keyring": "AcnO09jd4ufs8fb7AG2dBgeO2H3Ag8DvcpEAOxsm9QIfCxlIqu+1oa+03S2XToxwKmaEwnSLWObdvGDOz7BQzB1NTn0bh4qfWBeZCDMhmHKXub3V6eGXM4AWQLOWpq+qRBJB3Sj3Z+9uNfUI4z+0pl7H4jlYfYkllAm1No0EWFwT8GdTswbTaLKiVz1ojLy93CbpUeBmy3i2TkKzFkoD2M7y0nLShLe9oxjxCEdAObZp4YU7Os+szp17KyeWlSzqRs8OByy9+2VE2mN8ZVd6dWX4o61Bg7BidNeHqsXt9KOZrkN6KHrTnj+VKF6WQLOYCesFS10vB3v85146B/3C1m0OMcc0Bcqna9vN9KSCcV6d0O9FiBOc8g/jvFUFrmMpKMmrT/ky6T5UuGr9BQX73Cz2pio6bE8YYdGlTPhgEGbmom3Z2p1Oj6/WF7HXWJrByg7T/B8fWxJrq8KcXbYMVb8EBw7+u6g/tKZQPCj33MlkB+fWZTrvGl8QGuh8dyDFnd8NkCA1ABZC7RcVQyqGDmRdYHbqGveFsfpoUg1tyuR8FkOjc0bX7FRzhmKSRzpq0/csagJ07PYhHvyohLawJmTb5F17pHw+hcWBW2fsDPIOg7XRnP8R9lG0DBNns5T5HF1SY/f4em3TSQ+IN6SvLMICqY7uXXwuueKN7uYGeu9GQ9Rz+8vtR9QHAm8etyzOHv5cpB0w9P1tvkYBYQ=="
       }
     }
   ]

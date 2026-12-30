@@ -42,7 +42,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   wrong_server: 'Another server answers at this address.',
   server_version: 'The public server runs a version that does not fit.',
   not_ready: 'The restore is not finished yet.',
-  paused: 'Too many wrong tries. Wait before you try again.',
+  paused: 'There were too many tries. Wait before you try again.',
   storage_full: 'The disk of Home is full.',
   internal: 'Something went wrong in Altay.',
 };

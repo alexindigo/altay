@@ -1,4 +1,5 @@
-// All keys come from random roots through HKDF. See the Home-Facade API, sections 5.1 and 6.
+// All keys come through HKDF from random roots, or from what a slow derivation makes of a device password. See the
+// Home-Facade API, sections 5.1 and 6.
 import type { Id } from '#altay/contract/ids.ts';
 import type { CollectionRoots } from '#altay/contract/revision.ts';
 import {
@@ -10,7 +11,7 @@ import {
   toUtf8,
 } from './bytes.ts';
 import { isId } from './ids.ts';
-import { PASSWORD_BYTES } from './password.ts';
+import { type Cost, type Login, PHRASE_COST, stretch } from './scrypt.ts';
 
 export const ROOT_BYTES = 32;
 
@@ -35,10 +36,9 @@ export async function deriveKey(
   input: Bytes,
   purpose: Purpose,
 ): Promise<Bytes> {
-  const length = purpose === 'seal' || purpose === 'index'
-    ? ROOT_BYTES
-    : PASSWORD_BYTES;
-  if (input.length !== length) throw new TypeError('wrong key input length');
+  if (input.length !== ROOT_BYTES) {
+    throw new TypeError('wrong key input length');
+  }
   const root = await crypto.subtle.importKey('raw', input, 'HKDF', false, [
     'deriveBits',
   ]);
@@ -84,10 +84,20 @@ export async function collectionKeys(
   return { index, seals };
 }
 
-export async function deviceKeys(password: Bytes): Promise<DeviceKeys> {
-  const login = await deriveKey(password, 'login');
+/** `K_phrase`, the slow part. `salt` belongs to the installation. */
+export function phraseKey(
+  login: Login,
+  salt: Bytes,
+  cost: Cost = PHRASE_COST,
+): Promise<Bytes> {
+  return stretch(login, salt, cost, ROOT_BYTES);
+}
+
+/** From `phraseKey`. */
+export async function deviceKeys(key: Bytes): Promise<DeviceKeys> {
+  const login = await deriveKey(key, 'login');
   return {
     verifier: toBase64(await sha256(login)),
-    unlock: await deriveKey(password, 'unlock'),
+    unlock: await deriveKey(key, 'unlock'),
   };
 }

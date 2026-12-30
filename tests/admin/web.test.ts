@@ -10,6 +10,7 @@ import { openNamed } from './family.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { changeHomeCertificate } from '#altay/store/link/keep.ts';
 import { Passwords } from '#altay/admin/passwords.ts';
+import { BusyError as QueueFull } from '#altay/login/turns.ts';
 import { replacePassword } from '#altay/store/admin/people.ts';
 import { openWriter, transaction } from '#altay/store/database.ts';
 import { DAY, household, linkUp, PASSWORD, Web } from './web.ts';
@@ -337,7 +338,7 @@ Deno.test('an iPhone gets its profile, with a password that works', async () => 
     lastSeen: null,
     person: { id: jun.id, name: 'Jun Vale', username: 'jun' },
   });
-  assertMatch(setup.password, /^([A-Z2-7]{4} ){7}[A-Z2-7]{4}$/);
+  assertMatch(setup.password, /^([a-z]{3,9}-){3}[a-z]{3,9}$/);
   assertEquals(setup.server, 'https://sync.vale.example/');
   const { path, until } = setup.profile!;
   assertEquals(until, web.node.clock.time + 15 * 60_000);
@@ -355,7 +356,7 @@ Deno.test('an iPhone gets its profile, with a password that works', async () => 
   assertEquals(profile.headers.get('set-cookie'), null);
   const password = /<key>CalDAVPassword<\/key>\s*<string>([^<]+)/
     .exec(profile.text)![1];
-  assertEquals(password, setup.password.replaceAll(' ', '').toLowerCase());
+  assertEquals(password, setup.password);
   assert(await web.node.vault.unlock('jun', password) !== null);
   // Safari may ask twice.
   assertEquals((await web.phone(path)).text, profile.text);
@@ -547,6 +548,59 @@ Deno.test('until the public server knows, the old password of a device is named'
     ).sort(),
     [again.id, gone.id].sort(),
   );
+});
+
+Deno.test('the slow work for a new password holds up no other change', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { store } = web.node;
+  const open = store.logins.open.bind(store.logins);
+  const order: string[] = [];
+  store.logins.open = async (attempt) => {
+    // Home's own work goes first (Home-Facade API, section 6).
+    assertEquals(attempt.address, null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve('waited'), 10_000);
+    });
+    const other = store.write(() => Promise.resolve('written'));
+    order.push(await Promise.race([other, late]));
+    clearTimeout(timer);
+    return await open(attempt);
+  };
+  const { device } = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'iphone' },
+  });
+  await mara.browser.call('POST /devices/:device/setup', {
+    path: [device.id],
+  });
+  assertEquals(order, ['written', 'written']);
+});
+
+Deno.test('when too many passwords wait, the pages say when to try again', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { device, password } = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'iphone' },
+  });
+  web.node.store.logins.open = () => Promise.reject(new QueueFull());
+  const path = [device.id];
+  for (
+    const refused of [
+      await mara.browser.refused('POST /devices', 'paused', {
+        body: { person: jun.id, kind: 'mac' },
+      }),
+      await mara.browser.refused('POST /devices/:device/setup', 'paused', {
+        path,
+      }),
+      await jun.browser.refused('POST /my/devices/:device/profile', 'paused', {
+        path,
+        body: { password },
+      }),
+    ]
+  ) assert(refused.retryAt! > web.node.clock.time);
+  // The old one has not ended.
+  assertEquals((await mara.browser.call('GET /devices')).devices, [device]);
 });
 
 Deno.test('the page of a device says whether it may be in use at the public server', async () => {

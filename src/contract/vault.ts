@@ -8,10 +8,18 @@ import type { Access, CollectionType, Props } from './revision.ts';
  */
 export class NotNowError extends Error {
   override name = 'NotNowError';
+  constructor(message = '', readonly retryAfter: number = 60) {
+    super(message);
+  }
 }
 
 export interface Vault {
-  unlock(username: string, password: string): Promise<Session | null>;
+  /** `address`: where the request comes from. It only decides who waits when many passwords have to be checked. */
+  unlock(
+    username: string,
+    password: string,
+    address?: string,
+  ): Promise<Session | null>;
 }
 
 export interface Session {

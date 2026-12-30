@@ -136,7 +136,7 @@ Deno.test('a clock that is set back makes no pause longer', () => {
 
 Deno.test('the setup code is typed as people do', async () => {
   const code = newSetupCode();
-  assertMatch(code, /^([a-z2-7]{4}-){3}[a-z2-7]{4}$/);
+  assertMatch(code, /^([a-z]{3,9}-){3}[a-z]{3,9}$/);
   assertNotEquals(newSetupCode(), code);
   assert(await isSetupCode(code, code));
   assert(
