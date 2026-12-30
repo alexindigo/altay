@@ -98,6 +98,10 @@ export class Link {
   private refused: readonly Refused[] = []; // in the open `changes` call
   private sent: string[] = []; // revisions in `merge`
   private needs: Need[] = [];
+  /** With visits: Home has been there and has left. The session is kept. */
+  private isAway = false;
+  /** With visits: there can be more to take. */
+  private pullDue = false;
   private polls: { id: number; after: Cut; until: number }[] = [];
 
   constructor(
@@ -107,6 +111,11 @@ export class Link {
     readonly pageSize: number,
     readonly mutation: Mutation,
     readonly note: (text: string) => void,
+    /**
+     * Home checks in from time to time (amendment 34), with one call after the other: `changes` until nothing is left, then
+     * `push`. In between it is away. Otherwise it always has a call open.
+     */
+    readonly visits = false,
   ) {}
 
   // --- Connection ----------------------------------------------------------
@@ -123,6 +132,7 @@ export class Link {
   abandon(): void {
     if (this.phase !== 'stopped') this.phase = 'off';
     this.main = this.pull = this.push = 0;
+    this.isAway = false;
     this.askSeen = this.askDone = this.pushAnswers = 0;
     this.polls = [];
     for (const n of this.needs) if (n.role === 'home') n.asked = 0;
@@ -145,8 +155,19 @@ export class Link {
     this.needs = [];
   }
 
-  /** Nothing is under way except an open long poll. */
+  /** With visits: Home goes there now. */
+  visit(): void {
+    if (!this.isAway) return;
+    this.isAway = false;
+    this.pullDue = true;
+  }
+
+  /** Nothing is under way except an open long poll. With visits: Home has left. */
   quiet(): boolean {
+    if (this.visits) {
+      return this.queue.length === 0 && this.isAway &&
+        this.home.s.head === this.peerHas;
+    }
     return this.queue.length === 0 && this.phase === 'normal' &&
       this.polls.some((p) => p.id === this.pull) && this.push === 0 &&
       !this.pushDue() && !this.pollDue();
@@ -202,6 +223,7 @@ export class Link {
       return;
     }
     if (this.phase !== 'normal') return;
+    if (this.visits) return this.visit(); // Its next `changes` answers it.
     const open = this.polls.some((p) => p.id === this.pull);
     if (this.mutation === 15 && !open) {
       need.asked = this.pull; // the reply may be on the way already
@@ -232,13 +254,30 @@ export class Link {
       if (node.wantsCatchUp && !asks) this.catchUp(node.role, true);
     }
     for (const n of [...this.needs]) this.raise(n);
-    if (this.phase === 'normal' && this.push === 0 && this.pushDue()) {
-      this.sendPush();
+    if (this.phase === 'normal') {
+      if (this.visits) this.goOn();
+      else if (this.push === 0 && this.pushDue()) this.sendPush();
     }
     const due = this.polls.filter((p) => this.due(p));
     if (due.length === 0) return;
     this.polls = this.polls.filter((p) => !due.includes(p));
     for (const p of due) this.answerChanges(p.id, p.after);
+  }
+
+  /** The next call of a visit, when the one before has its answer. */
+  private goOn(): void {
+    if (this.isAway && this.home.s.head !== this.peerHas) this.visit();
+    if (this.isAway || this.pull > 0 || this.push > 0) return;
+    if (
+      this.pullDue ||
+      this.needs.some((n) => n.role === 'home' && n.asked === 0)
+    ) {
+      this.sendPull(0);
+      for (const n of this.needs) {
+        if (n.role === 'home' && n.asked === 0) n.asked = this.pull;
+      }
+    } else if (this.pushDue()) this.sendPush();
+    else this.isAway = true;
   }
 
   private sendPush(): void {
@@ -271,7 +310,8 @@ export class Link {
 
   private normal(): void {
     this.phase = 'normal';
-    this.sendPull(30_000);
+    this.pullDue = true;
+    if (!this.visits) this.sendPull(30_000);
   }
 
   // --- Delivery ------------------------------------------------------------
@@ -383,7 +423,9 @@ export class Link {
         this.askSeen = Math.max(this.askSeen, m.ask);
         const done = m.page.through === m.page.head;
         if (done) this.arrived('home', id);
-        if (this.pull === 0) this.sendPull(done ? 30_000 : 0);
+        // Asking again confirms what came.
+        this.pullDue = !done || m.page.entries.length > 0;
+        if (this.pull === 0 && !this.visits) this.sendPull(done ? 30_000 : 0);
       }
     } else if (id === this.push) {
       this.push = 0;
