@@ -23,14 +23,19 @@ type Client = {
 };
 
 const CHOOSE = 'Select the calendars and address books to sync.';
+const INSTALL =
+  'Tap Install at the top, and enter the passcode if iOS asks for it. Tap Install again until it says Profile Installed.';
+const INSTALL_UNSIGNED =
+  'Tap Install at the top, and enter the passcode if iOS asks for it. iOS mentions that the profile is not signed: just tap Install again until it says Profile Installed.';
 
 export const clients: Record<DeviceKind, Client> = {
   iphone: {
     label: 'iPhone',
     profile: true,
     steps: [
-      'Safari asks about a configuration profile. Tap Allow.',
-      'Open Settings, tap Profile Downloaded, then Install.',
+      'Safari asks about a configuration profile. Tap Allow, then Close.',
+      'Open Settings and tap Profile Downloaded.',
+      INSTALL,
       'Open Calendar and Contacts. Your calendars and contacts appear there.',
     ],
   },
@@ -62,6 +67,13 @@ export const clients: Record<DeviceKind, Client> = {
     ],
   },
 };
+
+/** What iOS asks on the way, in its order. */
+export function iphoneSteps(isSigned: boolean): string[] {
+  return clients.iphone.steps.map((step) =>
+    step === INSTALL && !isSigned ? INSTALL_UNSIGNED : step
+  );
+}
 
 export function ConnectionChoices(props: {
   disabled: boolean;
@@ -102,6 +114,8 @@ export type ProfileOffer = {
   /** Such as `10:57 AM`. */
   until: string;
   ended: boolean;
+  /** iOS says so when it is not. */
+  signed: boolean;
   renewal: TaskState;
   onRenew(): void;
   /** Somebody took the profile on this machine. */
@@ -188,7 +202,7 @@ function ToIphone(props: { profile: ProfileOffer; setup: DeviceSetup }) {
                 'Connect it to the Wi-Fi at home.',
                 'Open Camera and point it at the code. Tap the link that appears.',
               ]}
-              then={clients.iphone.steps}
+              then={iphoneSteps(props.profile.signed)}
             />
             <Disclosure title='If it does not work'>
               <ul>
@@ -201,8 +215,8 @@ function ToIphone(props: { profile: ProfileOffer; setup: DeviceSetup }) {
                   Another browser opened: type the address in Safari.
                 </li>
                 <li>
-                  Settings does not show the profile: look under General, VPN
-                  &amp; Device Management.
+                  Settings does not show the profile: iOS keeps it for 8 minutes
+                  only, so scan the code again.
                 </li>
               </ul>
             </Disclosure>
@@ -234,7 +248,7 @@ function OnIphone(props: { profile: ProfileOffer }) {
           <GetProfile profile={props.profile} label='iPhone' />
           <Steps
             first={['Tap Get iPhone profile.']}
-            then={clients.iphone.steps}
+            then={iphoneSteps(props.profile.signed)}
           />
         </Lasting>
       </div>

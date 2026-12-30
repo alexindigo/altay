@@ -101,13 +101,22 @@ iPhone for it, so this is also the way for the phone of a child:
 1. On a computer in your home network, add the device. The page shows a QR code.
 2. Connect the iPhone to the Wi-Fi at home, open **Camera**, point it at the
    code and tap the link. Without a camera, type the address below the code in
-   Safari. Allow the download.
-3. Open **Settings**, then **Profile Downloaded**, and install it.
+   Safari. Tap **Allow**, then **Close**.
+3. Open **Settings** and tap **Profile Downloaded**. Tap **Install** at the top,
+   and enter the passcode if iOS asks for it. Tap **Install** again until it
+   says **Profile Installed**. iOS keeps a downloaded profile for 8 minutes
+   only.
 4. When the calendars are there, choose **Done** on the computer.
 
 The address works for 15 minutes, and only for 5 after the profile was loaded.
 **New address** makes another one and ends the one before. If the iPhone says
 that the address does not work, its time was over.
+
+Altay signs the profile with its certificate, so that iOS does not warn. If the
+certificate cannot be used for that, iOS mentions that the profile is not
+signed, and it works all the same. Some months later, **Settings** may show the
+profile as not verified, because the certificate of that time has ended. The
+accounts go on.
 
 If Safari cannot open the address, or shows an empty page, the iPhone is not in
 your home network. If you have opened the pages as `localhost`, there is no

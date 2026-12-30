@@ -1,10 +1,16 @@
 // The built pages with a whole Home behind them, in a real browser: from the code in the log to a phone that syncs.
 //   deno task test:pages     needs `web/dist` and Chromium
-import { assert, assertEquals, assertStringIncludes } from '@std/assert';
+import {
+  assert,
+  assertEquals,
+  assertMatch,
+  assertStringIncludes,
+} from '@std/assert';
 import { HOME, startChromium } from '../../web/browser/chromium.ts';
 import { readCodes } from '../../web/browser/qr-reader.ts';
 import { until } from '../household.ts';
-import { event, HomeFolder, ICS, NAME } from '../setup.ts';
+import { authority, event, HomeFolder, ICS, NAME } from '../setup.ts';
+import { openSigned } from './openssl.ts';
 
 Deno.test('from the code in the log to a phone that syncs', async () => {
   await using folder = new HomeFolder();
@@ -79,10 +85,12 @@ Deno.test('from the code in the log to a phone that syncs', async () => {
       // The page above may connect to nothing, so somebody else asks.
       const load = async () => {
         const answer = await fetch(address.replace(HOME, '127.0.0.1'));
-        return { status: answer.status, text: await answer.text() };
+        return { status: answer.status, bytes: await answer.bytes() };
       };
-      const { status, text: profile } = await load();
+      const { status, bytes } = await load();
       assertEquals(status, 200);
+      const profile = await openSigned(bytes, authority.root);
+      assertMatch(profile, /^<\?xml .*<\/plist>\n$/s);
       const inside = (key: string) =>
         new RegExp(`<key>${key}</key>\\s*<string>([^<]+)`).exec(profile)![1];
       assertEquals(inside('CalDAVHostName'), NAME);

@@ -90,6 +90,23 @@ Deno.test('handover', async (t) => {
       },
     );
 
+    await step('the steps say what iOS asks', {}, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      await page.sees('Tap Install again until it says Profile Installed.');
+      assertEquals(await page.has('not signed'), false);
+    });
+
+    await step('a profile without a signature is mentioned calmly', {
+      scenario: 'unsigned',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      await page.sees(
+        'iOS mentions that the profile is not signed: just tap Install again until it says Profile Installed.',
+      );
+    });
+
     await step(
       'a camera reads the code in both themes and sizes',
       {},

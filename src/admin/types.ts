@@ -404,6 +404,11 @@ export type Profile = {
    * browser may ask twice, and with route 24 or 52.
    */
   until: Timestamp;
+  /**
+   * With the certificate of Home, so iOS shows its public name. `false`: Home has none that phones accept. iOS then says
+   * that the profile is not signed, and it works all the same.
+   */
+  signed: boolean;
 };
 
 /** Another address, for whoever still has the password from `DeviceSetup`: `invalid` if it is not that of the device. */

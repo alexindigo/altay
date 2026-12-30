@@ -251,6 +251,13 @@ export const screens: Screen[] = [
     { steps: { connect: 'iPhone' }, named: true, agent: 'iphone' },
   ),
   extra(
+    'x-iphone-unsigned',
+    'Add / iPhone, without a certificate to sign with',
+    '#/devices/add/jun',
+    'unsigned',
+    { steps: { connect: 'iPhone' }, named: true },
+  ),
+  extra(
     'x-iphone-unfolded',
     'Add / iPhone, everything open',
     '#/devices/add/jun',

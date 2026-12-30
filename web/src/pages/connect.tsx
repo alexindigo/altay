@@ -142,6 +142,7 @@ export function SetupPage(props: {
       path: one.path,
       until: app.formats.time(one.until),
       ended: one.until <= now(),
+      signed: one.signed,
       renewal: renewal.state(),
       onRenew: () => void renew(),
       onTaken: taken,

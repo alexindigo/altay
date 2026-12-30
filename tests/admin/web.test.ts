@@ -376,6 +376,28 @@ Deno.test('an iPhone gets its profile, with a password that works', async () => 
   assert(!files.includes(PASSWORD));
 });
 
+Deno.test('a profile is handed out signed, and the page knows whether it is', async () => {
+  for (const isSigned of [true, false]) {
+    const { web, mara, jun } = await household({
+      sign: (profile) =>
+        isSigned ? new TextEncoder().encode(`signed ${profile}`) : null,
+    });
+    await using _ = web;
+    const { device, password, profile } = await mara.browser.call(
+      'POST /devices',
+      { body: { person: jun.id, kind: 'iphone' } },
+    );
+    const renewed = await mara.browser.call('POST /devices/:device/profile', {
+      path: [device.id],
+      body: { password },
+    });
+    assertEquals([profile!.signed, renewed.signed], [isSigned, isSigned]);
+    const { text } = await web.phone(renewed.path);
+    assertEquals(text.startsWith('signed <?xml'), isSigned);
+    assert(text.includes(password));
+  }
+});
+
 Deno.test('Done, or removing the device, throws the profile away', async () => {
   const { web, mara, jun } = await household();
   await using _ = web;

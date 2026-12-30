@@ -1,6 +1,7 @@
 // Configuration profiles for iPhone and Mac: both accounts in one file. It has the password in it, so it is kept in
 // memory only, and only for minutes.
 import type { Id } from '#altay/contract/ids.ts';
+import type { Bytes } from '#altay/net/der.ts';
 import { cleanCode, newCode } from './handover-code.ts';
 import type { Timestamp } from './types.ts';
 
@@ -88,8 +89,11 @@ export const PROFILE_MS = 15 * 60_000;
 /** After the first request. Safari may ask twice. */
 export const AGAIN_MS = 5 * 60_000;
 
+/** As text, or signed. */
+export type ProfileFile = string | Bytes;
+
 type Waiting = {
-  text: string;
+  file: ProfileFile;
   device: Id;
   until: Timestamp;
   /** Asked for already. */
@@ -107,12 +111,12 @@ export class Profiles {
   }
 
   /** One for each device: the code before this one ends. */
-  add(device: Id, text: string): { code: string; until: Timestamp } {
+  add(device: Id, file: ProfileFile): { code: string; until: Timestamp } {
     this.#dropOld();
     this.dropDevice(device);
     const code = newCode();
     const until = this.#clock() + PROFILE_MS;
-    this.#keep(code, { text, device, until });
+    this.#keep(code, { file, device, until });
     return { code, until };
   }
 
@@ -120,18 +124,18 @@ export class Profiles {
    * Again only within minutes, and never longer than without the first request. `typed`: a code in any spelling that
    * `cleanCode` knows.
    */
-  take(typed: string): string | null {
+  take(typed: string): ProfileFile | null {
     this.#dropOld();
     const code = cleanCode(typed);
     const found = code === null ? undefined : this.#waiting.get(code);
     if (code === null || found === undefined) return null;
-    const { text, device, isTaken } = found;
+    const { file, device, isTaken } = found;
     if (!isTaken) {
       const until = Math.min(found.until, this.#clock() + AGAIN_MS);
       this.#drop(code);
-      this.#keep(code, { text, device, until, isTaken: true });
+      this.#keep(code, { file, device, until, isTaken: true });
     }
-    return text;
+    return file;
   }
 
   #keep(code: string, one: Omit<Waiting, 'timer'>): void {

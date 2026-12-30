@@ -13,7 +13,7 @@ import type { Login } from './people.ts';
 export { NAME };
 
 export const authority = await createAuthority();
-export const pair = await authority.server({ ip: [127, 0, 0, 1] });
+export const pair = await authority.server({ dns: NAME, ip: [127, 0, 0, 1] });
 
 export const defaults = await Deno.readTextFile(
   new URL('../../defaults/altay.toml', import.meta.url),

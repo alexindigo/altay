@@ -88,6 +88,8 @@ export type Household = {
   browsers: Browser[];
   /** How long the next address of a profile lasts, when that is not 15 minutes. */
   profileMs?: number;
+  /** Home has no certificate that phones accept, so it cannot sign a profile. */
+  unsigned?: boolean;
   settings: Settings;
   recovery:
     | { state: 'none' }
@@ -661,6 +663,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     ...localOnly(),
     devices: [...devices(), ...unconnected()],
   }),
+  unsigned: () => ({ unsigned: true }),
   'short-address': () => ({ profileMs: 1500 }),
   'unconnected-down': () => ({
     ...down(),

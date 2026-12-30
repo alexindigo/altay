@@ -142,7 +142,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     const until = now() + (home.profileMs ?? 15 * MINUTE);
     home.profileMs = undefined;
     profiles.set(code, { device: id, until });
-    return { path: `/p/${code}`, until };
+    return { path: `/p/${code}`, until, signed: !home.unsigned };
   }
 
   function renewProfile(one: StoredDevice, password: string): Profile {

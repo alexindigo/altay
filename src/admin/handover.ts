@@ -65,10 +65,10 @@ export function createHandover(
     // HEAD would begin the last minutes of a profile without showing it.
     if (method !== 'GET') return nothingHere(method);
     if (tries.begin(remoteAddress) !== null) return nothingHere(method);
-    const text = profiles.take(codeIn(new URL(url).pathname));
-    if (text === null) return nothingHere(method);
+    const file = profiles.take(codeIn(new URL(url).pathname));
+    if (file === null) return nothingHere(method);
     tries.forget(remoteAddress);
-    return new Response(text, {
+    return new Response(file, {
       headers: {
         ...PROTECTION,
         'content-type': 'application/x-apple-aspen-config',
