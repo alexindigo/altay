@@ -6,6 +6,7 @@ import { fromFileUrl } from '@std/path';
 import { altay, altayPassword, Program, useExecutable } from './processes.ts';
 import { browserAt, facadeEnvironment, PASSWORD, setUp } from './household.ts';
 import { HomeFolder } from './setup.ts';
+import metadata from '../../deno.json' with { type: 'json' };
 
 const arch = Deno.build.arch === 'aarch64' ? 'arm64' : Deno.build.arch;
 useExecutable(
@@ -30,7 +31,8 @@ Deno.test('Home: it runs, and so does each command', async () => {
   await using folder = new HomeFolder();
   const { environment, dir } = folder;
   assert((await altay(['--help'], environment)).includes('Usage'));
-  assert((await altay(['--version'], environment)).startsWith('altay '));
+  const { version } = metadata;
+  assertEquals(await altay(['--version'], environment), `altay ${version}\n`);
   const file = `${dir}/backup.sqlite`;
   // Home reads the list of authorities when it starts, and an error in the log would say that it may not.
   await serving(environment, async (own, program) => {
@@ -41,6 +43,10 @@ Deno.test('Home: it runs, and so does each command', async () => {
     await altayPassword('anna', password, own);
     await browser.signIn('anna', password);
     assertEquals((await browser.call('GET /overview')).attention, []);
+    // The page "About Altay" shows it.
+    const session = await browser.call('GET /session');
+    assert(session.state === 'signed-in');
+    assertEquals(session.version, version);
     const page = await fetch(`http://127.0.0.1:${program.ports.http}/`);
     await page.body?.cancel();
     assertEquals(page.status, 200);

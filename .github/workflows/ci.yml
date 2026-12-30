@@ -4,12 +4,14 @@ on:
   pull_request:
   push:
     branches: [master]
+  # release.yml begins with the same checks.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -17,10 +19,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.10
       - run: deno task check
@@ -49,10 +51,10 @@ jobs:
           - part: rest
             tests: --ignore=tests/store,tests/link,tests/program,tests/admin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.10
       - run: deno task test ${{ matrix.tests }}
@@ -64,10 +66,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.10
       - name: Check and build the web pages
@@ -84,3 +86,8 @@ jobs:
         run: deno task test:whole
       - name: Build the executable, and run each command with its own permissions
         run: sh deploy/build-binary.sh && deno task test:binary
+      - name: Put it into an image, and start that as Home and as a Facade
+        run: |
+          version=$(jq -r .version deno.json)
+          sudo sh deploy/release/build-image.sh x86_64 "$version" "$GITHUB_SHA"
+          sudo sh deploy/release/try-image.sh localhost/altay:x86_64 "$version"

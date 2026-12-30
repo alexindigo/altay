@@ -1,0 +1,201 @@
+name: Release
+
+# For a tag such as v1.2.3: the image goes to the registry of GitHub, and the executables become files of a draft
+# release, which only a person publishes. Started by hand, it is a rehearsal: it builds and tries the same, and
+# publishes nothing.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+# One version after the other, and all of them: without `queue`, a third one would cancel the second while that waits.
+concurrency:
+  group: release-${{ github.event_name }}
+  queue: max
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Does the tag fit?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tags: ${{ steps.plan.outputs.tags }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.10
+      - name: Compare the tag with deno.json and CHANGELOG.md
+        id: plan
+        run: |
+          plan() { deno run --allow-read deploy/release/plan.ts "$@"; }
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            git tag --list | plan "$GITHUB_REF_NAME"
+          else
+            plan
+          fi | tee -a "$GITHUB_OUTPUT"
+          plan notes > notes.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+
+  checks:
+    name: The checks of every change
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build and try (${{ matrix.arch }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.10
+      - name: Build the executable, and run each command with its own permissions
+        run: sh deploy/build-binary.sh && deno task test:binary
+      - name: Put this executable into an image
+        run: |
+          (cd dist && sha256sum --check "altay-linux-$ARCH.sha256")
+          sudo sh deploy/release/build-image.sh "$ARCH" "$VERSION" "$GITHUB_SHA"
+      - name: Start the image as Home and as a Facade
+        run: sudo sh deploy/release/try-image.sh "localhost/altay:$ARCH" "$VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: executable-${{ matrix.arch }}
+          path: |
+            dist/altay-linux-${{ matrix.arch }}
+            dist/altay-linux-${{ matrix.arch }}.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-${{ matrix.arch }}
+          path: dist/altay-image-${{ matrix.arch }}.tar
+          if-no-files-found: error
+
+  # Everything that is published later, but to a registry that ends with this job.
+  rehearsal:
+    name: Rehearse the publication
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      registry:
+        image: docker.io/library/registry:3.0.0
+        ports: ['5000:5000']
+    env:
+      TAGS: ${{ needs.plan.outputs.tags }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: sh deploy/release/sums.sh
+      - name: Push the image, and start what comes back
+        run: |
+          sudo tee /etc/containers/registries.conf.d/rehearsal.conf > /dev/null <<'CONF'
+          [[registry]]
+          location = "localhost:5000"
+          insecure = true
+          CONF
+          # shellcheck disable=SC2086 # One argument for each tag.
+          sudo sh deploy/release/push-image.sh localhost:5000/altay $TAGS
+          sudo podman rmi --all --force > /dev/null
+          for tag in $TAGS; do
+            sudo podman pull --quiet "localhost:5000/altay:$tag"
+          done
+          sudo sh deploy/release/try-image.sh "localhost:5000/altay:${TAGS%% *}" "$VERSION"
+
+  draft:
+    name: Draft of the release
+    if: github.event_name == 'push'
+    needs: [plan, checks, build, rehearsal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: executable-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: notes
+      - run: sh deploy/release/sums.sh
+      - run: sh deploy/release/draft.sh "$GITHUB_REF_NAME" notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # After the draft, which refuses a version that is published already.
+  image:
+    name: Publish the image
+    if: github.event_name == 'push'
+    needs: draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.10
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: image-*
+          path: dist
+          merge-multiple: true
+      - name: Push it for both architectures
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          # Asked now and not taken from `plan`: when this job is run again, there may be a newer version, and `latest`
+          # belongs to that one.
+          TAGS=$(git ls-remote --tags --refs origin | sed 's|.*refs/tags/||' |
+            deno run --allow-read deploy/release/plan.ts names "$GITHUB_REF_NAME")
+          printf %s "$TOKEN" |
+            sudo podman login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # shellcheck disable=SC2086 # One argument for each tag.
+          sudo sh deploy/release/push-image.sh "ghcr.io/$GITHUB_REPOSITORY" $TAGS

@@ -14,6 +14,7 @@ import {
 } from '#altay/store/database.ts';
 import { closing, exists } from './database-files.ts';
 import { databaseIn } from './data-folder.ts';
+import { refuseNewer } from './newer-data.ts';
 import { StartError } from './start-error.ts';
 
 const SQLITE_READONLY = 8;
@@ -37,6 +38,7 @@ export async function giveNewPassword(
       );
     }
     using opened = closing(openReader(database));
+    refuseNewer(opened.db, 'home');
     return findPerson(opened.db, name);
   });
   const hash = await passwords.hash(usable(await ask()));
