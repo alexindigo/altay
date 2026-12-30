@@ -11,7 +11,7 @@ async function tabTo(page: Page, name: string): Promise<void> {
     const now = await page.focused();
     if (now === name) {
       const ring = await page.evaluate<string>(
-        'getComputedStyle(document.activeElement).outline',
+        `getComputedStyle(document.activeElement.closest('.frame') ?? document.activeElement).outline`,
       );
       assert(ring.includes('3px'), `"${name}" has no focus ring: ${ring}`);
       return;
@@ -69,6 +69,20 @@ Deno.test('keyboard', async (t) => {
       await tabTo(page, 'Share');
       await page.press('Enter');
       await page.sees('Jun can change it');
+      await page.close();
+    });
+
+    await t.step('choose from a list', async () => {
+      const page = await open({
+        scenario: 'everyday',
+        hash: '#/devices/add/jun',
+      });
+      const chosen =
+        `document.querySelector('[name=person]').selectedOptions[0].text`;
+      await tabTo(page, 'Family member');
+      assertEquals(await page.evaluate(chosen), 'Jun Vale');
+      await page.press('ArrowDown');
+      await page.waitFor(`${chosen} !== 'Jun Vale'`);
       await page.close();
     });
 

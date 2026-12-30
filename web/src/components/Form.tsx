@@ -14,6 +14,7 @@ import {
 import type { FieldName } from '../../../src/admin/types.ts';
 import { MAX_NAME } from '../../../src/admin/types.ts';
 import type { TaskState } from '../client/task.ts';
+import { type Choice, Dropdown } from './Dropdown.tsx';
 import { Link, type Style } from './Link.tsx';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -257,25 +258,25 @@ export function LongField(
     <Labels
       {...props}
       control={(ids) => (
-        <textarea
-          id={ids.id}
-          name={props.name}
-          rows='3'
-          required
-          autocomplete='off'
-          autocapitalize='none'
-          spellcheck='false'
-          placeholder={props.placeholder}
-          onInput={(event) => props.onInput?.(event.currentTarget.value)}
-          aria-invalid={ids.invalid}
-          aria-describedby={ids.described}
-        />
+        <div class='frame'>
+          <textarea
+            id={ids.id}
+            name={props.name}
+            rows='3'
+            required
+            autocomplete='off'
+            autocapitalize='none'
+            spellcheck='false'
+            placeholder={props.placeholder}
+            onInput={(event) => props.onInput?.(event.currentTarget.value)}
+            aria-invalid={ids.invalid}
+            aria-describedby={ids.described}
+          />
+        </div>
       )}
     />
   );
 }
-
-export type Choice = { value: string; text: string };
 
 export function Select(
   props: Labelled & {
@@ -288,24 +289,15 @@ export function Select(
     <Labels
       {...props}
       control={(ids) => (
-        <select
+        <Dropdown
           id={ids.id}
           name={props.name}
-          aria-invalid={ids.invalid}
-          aria-describedby={ids.described}
-          onChange={(event) => props.onChoose?.(event.currentTarget.value)}
-        >
-          <For each={props.options}>
-            {(option) => (
-              <option
-                value={option.value}
-                selected={option.value === props.value}
-              >
-                {option.text}
-              </option>
-            )}
-          </For>
-        </select>
+          options={props.options}
+          value={props.value}
+          invalid={ids.invalid}
+          described={ids.described}
+          onChoose={props.onChoose}
+        />
       )}
     />
   );

@@ -1,6 +1,7 @@
 import type { JSX } from '@solidjs/web';
 import { createUniqueId, For, onCleanup } from 'solid-js';
 import { firstName } from '../client/format.ts';
+import { type Choice, Dropdown } from './Dropdown.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 import { Link } from './Link.tsx';
 import { Avatar } from './Row.tsx';
@@ -99,31 +100,26 @@ function Account(props: { person: string; children: JSX.Element }) {
 
 export type Theme = 'system' | 'light' | 'dark';
 
+const themes: (Choice & { value: Theme })[] = [
+  { value: 'system', text: 'As the system' },
+  { value: 'light', text: 'Light' },
+  { value: 'dark', text: 'Dark' },
+];
+
 export function ThemeChoice(props: {
   current: Theme;
   onChoose(theme: Theme): void;
 }) {
   const id = createUniqueId();
-  const names: Record<Theme, string> = {
-    system: 'As the system',
-    light: 'Light',
-    dark: 'Dark',
-  };
   return (
     <div class='field'>
       <label for={id}>Appearance</label>
-      <select
+      <Dropdown
         id={id}
-        onChange={(event) => props.onChoose(event.currentTarget.value as Theme)}
-      >
-        <For each={Object.keys(names) as Theme[]}>
-          {(theme) => (
-            <option value={theme} selected={theme === props.current}>
-              {names[theme]}
-            </option>
-          )}
-        </For>
-      </select>
+        options={themes}
+        value={props.current}
+        onChoose={(value) => props.onChoose(value as Theme)}
+      />
     </div>
   );
 }
