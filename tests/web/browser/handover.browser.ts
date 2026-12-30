@@ -285,6 +285,40 @@ Deno.test('handover', async (t) => {
       assertEquals(await page.has('Fill it in with a QR code'), false);
     });
 
+    await step('the browser asks before the page is left, but not for an app', {
+      agent: 'android',
+    }, async (page) => {
+      await page.click('Set up DAVx5');
+      await page.title('Connect DAVx5');
+      await page.click('Open DAVx5');
+      await page.title('Connect DAVx5');
+      assertEquals(page.outside.splice(0), [davx5]);
+      assertEquals(page.questions, []);
+      // The same for every other app, and still not for a page.
+      await page.evaluate(`document.querySelector('main').insertAdjacentHTML(
+        'afterbegin',
+        '<a href="mailto:jun@vale.example">Mail</a> <a href="/dev/">Page</a>',
+      )`);
+      await page.click('Mail');
+      await page.title('Connect DAVx5');
+      assertEquals(page.outside.splice(0), ['mailto:jun@vale.example']);
+      assertEquals(page.questions, []);
+      await page.click('Page');
+      await page.waitFor(`location.pathname === '/dev/'`);
+      assertEquals(page.questions, ['beforeunload']);
+    });
+
+    await step('after another app was opened, closing the page asks', {
+      agent: 'android',
+    }, async (page) => {
+      await page.click('Set up DAVx5');
+      await page.title('Connect DAVx5');
+      await page.click('Open DAVx5');
+      await page.reload();
+      assertEquals(page.outside.splice(0), [davx5]);
+      assertEquals(page.questions, ['beforeunload']);
+    });
+
     await step('a device that never connected is set up again', {
       scenario: 'unconnected-local',
       hash: '#/devices/jun-new',

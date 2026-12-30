@@ -219,9 +219,11 @@ export async function startChromium(
     const send = sender(sessionId as string);
     const errors: string[] = [];
     const outside: string[] = [];
+    const questions: string[] = [];
     listeners.set(sessionId as string, ({ method, params }) => {
       if (method === 'Page.javascriptDialogOpening') {
         // The browser's own question before a page with unsaved work is closed.
+        questions.push(String(params?.type));
         send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
       }
       if (method === 'Runtime.exceptionThrown') {
@@ -267,7 +269,7 @@ export async function startChromium(
         })]
         : [],
     ]);
-    const page = new Page(send, errors, outside, async () => {
+    const page = new Page(send, errors, outside, questions, async () => {
       listeners.delete(sessionId as string);
       await browser('Target.disposeBrowserContext', { browserContextId });
     });
@@ -316,17 +318,21 @@ export class Page {
   readonly errors: string[];
   /** Requests to anywhere else. */
   readonly outside: string[];
+  /** What the browser itself has asked, such as `beforeunload`. All are answered with yes. */
+  readonly questions: string[];
   readonly close: () => Promise<void>;
 
   constructor(
     send: Send,
     errors: string[],
     outside: string[],
+    questions: string[],
     close: () => Promise<void>,
   ) {
     this.#send = send;
     this.errors = errors;
     this.outside = outside;
+    this.questions = questions;
     this.close = close;
   }
 

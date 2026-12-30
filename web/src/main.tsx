@@ -3,6 +3,7 @@ import { createSignal } from 'solid-js';
 import { App, type ThemeOwner } from './App.tsx';
 import { createApi } from './client/api.ts';
 import { browserFormats } from './client/format.ts';
+import { createLeaving, opensApp } from './client/leaving.ts';
 import { createNavigation } from './client/navigation.ts';
 import { createSession } from './client/session.ts';
 import { createSetup } from './client/setup.ts';
@@ -25,18 +26,27 @@ function start(root: HTMLElement): void {
     history,
     listen: (changed) => addEventListener('popstate', changed),
   });
-  // A link is asked about before the browser moves. Without this it works too, but the question comes after the move.
+  const leaving = createLeaving({
+    guarded: navigation.guarded,
+    go: (address) => location.assign(address),
+  });
+  // A link to a place in Altay is asked about before the browser moves. Without this it works too, but the question comes
+  // after the move. A link to another app does not leave the page, so nobody is asked.
   addEventListener('click', (event) => {
-    const link = (event.target as Element).closest?.('a[href^="#"]');
+    const link = (event.target as Element).closest?.('a[href]');
     if (!link || event.defaultPrevented || event.button !== 0) return;
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
       return;
     }
+    const address = link.getAttribute('href')!;
+    const isPlace = address.startsWith('#');
+    if (!isPlace && !opensApp(address)) return;
     event.preventDefault();
-    navigation.open(link.getAttribute('href')!);
+    if (isPlace) navigation.open(address);
+    else leaving.openApp(address);
   });
   addEventListener('beforeunload', (event) => {
-    if (navigation.guarded()) event.preventDefault();
+    if (leaving.mustAsk()) event.preventDefault();
   });
   const application = {
     call: api.call,
