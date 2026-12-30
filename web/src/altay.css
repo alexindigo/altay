@@ -522,12 +522,24 @@ nav {
   border-top-style: dashed;
 }
 .retry .wire:before,
-.retry .wire:after {
+.retry .wire:after,
+.first .wire:before,
+.first .wire:after {
   border-top-style: dotted;
 }
 .record small {
   display: inline;
   margin-left: var(--s);
+}
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s) var(--m);
+}
+.checks small {
+  display: block;
+  margin-left: 0;
 }
 .strip {
   display: grid;
@@ -912,7 +924,11 @@ code {
   }
   .status .record {
     font-size: .9rem;
-    gap: var(--u);
+    gap: var(--xs);
+  }
+  .checks {
+    width: 100%;
+    justify-content: space-between;
   }
   .strip {
     gap: 2px;

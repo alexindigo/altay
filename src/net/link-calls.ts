@@ -25,13 +25,13 @@ import {
 
 export const LINK_PREFIX = '/link/v1/';
 export const SESSION_HEADER = 'altay-session';
-export const PROTOCOL = 1;
+/** 2: `changes` answers at once. A Home that still expects it to wait would ask again and again. */
+export const PROTOCOL = 2;
 /** A page has at most 8 MiB. The rest is for what surrounds it. */
 export const MAX_PAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_BODY_BYTES = MAX_PAGE_BYTES + 64 * 1024;
 /** Anybody can send this one, so it stays small. */
 export const MAX_ENROLL_BYTES = 4096;
-export const MAX_WAIT_SECONDS = 30;
 
 export type EnrollRequest = { secret: string; node: Id; protocols: number[] };
 export type EnrollResponse = { node: Id; protocol: number };
@@ -40,7 +40,7 @@ export type HelloAnswer = { filled: boolean } & State;
 export type HelloResponse =
   & { protocol: number; session: string }
   & HelloAnswer;
-export type ChangesRequest = { after: Cut; wait: number; rejected: Position[] };
+export type ChangesRequest = { after: Cut; rejected: Position[] };
 export type ChangesResponse = LogPage & { ask: number };
 export type PushRequest = { after: Cut; answers: number } & LogPage;
 export type PushResponse = { processed: Cut };
@@ -206,7 +206,6 @@ export const calls = {
     'changes',
     object<ChangesRequest>({
       after: cut,
-      wait: whole(0, MAX_WAIT_SECONDS),
       rejected: positions,
     }),
     object<ChangesResponse>({ ...page, ask: count }),

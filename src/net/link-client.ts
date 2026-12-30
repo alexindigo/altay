@@ -2,7 +2,7 @@
 //
 // Nothing is sent before the Facade has shown the pinned key: the connection is made and checked first,
 // and only then given to the HTTP client.
-import { type IncomingMessage, request as httpRequest } from 'node:http';
+import { Agent, type IncomingMessage, request as httpRequest } from 'node:http';
 import { isIP, type LookupFunction } from 'node:net';
 import { connect, type TLSSocket } from 'node:tls';
 import type { Cut, Id } from '#altay/contract/ids.ts';
@@ -52,12 +52,9 @@ export function callDeadline(name: CallName | 'enroll'): number {
   }
 }
 
-/**
- * How long the Facade may take to begin its answer. `changes` waits for hours in a row, one call after
- * the other, so a dead connection must show long before the time for a whole page is over.
- */
-export function answerDeadline(name: CallName | 'enroll', wait = 0): number {
-  return name === 'changes' ? wait * 1000 + SHORT_MS : callDeadline(name);
+/** How long the Facade may take to begin its answer. A dead connection must show long before the time for a page is over. */
+export function answerDeadline(name: CallName | 'enroll'): number {
+  return name === 'changes' ? SHORT_MS : callDeadline(name);
 }
 
 const unreachable = (ending: LinkEnding) =>
@@ -152,97 +149,131 @@ export type Exchange = {
   deadline: number;
   /** For the beginning of the answer, if shorter. */
   answerWithin?: number;
-  signal?: AbortSignal;
-  /** Finds the address of a name. Otherwise the system does. */
-  lookup?: LookupFunction;
 };
 
-/** One request on its own connection. Returns the JSON of a good answer. */
-export async function exchange(
-  peer: LinkPeer,
-  credential: Credential,
-  options: Exchange,
-): Promise<unknown> {
-  const limit = AbortSignal.timeout(options.deadline);
-  const signal = options.signal
-    ? AbortSignal.any([options.signal, limit])
-    : limit;
-  const socket = await connectPinned(
-    peer,
-    credential,
-    AbortSignal.any([signal, AbortSignal.timeout(CONNECT_MS)]),
-    options.lookup,
-  );
-  const stop = () => socket.destroy();
-  signal.addEventListener('abort', stop, { once: true });
-  let isOverdue = false;
-  const timer = setTimeout(() => {
-    isOverdue = true;
-    stop();
-  }, options.answerWithin ?? options.deadline);
-  const broken = () =>
-    unreachable(
-      isOverdue || isLate(signal)
-        ? 'no_answer'
-        : signal.aborted
-        ? 'given_up'
-        : 'broken',
-    );
-  try {
-    if (signal.aborted) throw broken();
-    const message = await send(peer, socket, options, broken);
-    clearTimeout(timer);
-    let body: unknown;
-    try {
-      body = await readJson(message, MAX_BODY_BYTES);
-    } catch (error) {
-      const isCut = error instanceof BodyProblem && error.reason === 'broken';
-      throw signal.aborted || isCut ? broken() : new LinkFailure('bad_answer');
-    }
-    if (message.statusCode === 200) return body;
-    throw linkErrorOf(
-      body as { error?: unknown } | null,
-      processedIn(body),
-    ) ?? new LinkFailure('bad_answer');
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', stop);
-    socket.destroy();
-  }
-}
+/** One connection to the peer, for requests one after the other. */
+export class Connection {
+  readonly #peer: LinkPeer;
+  readonly #socket: TLSSocket;
+  readonly #signal: AbortSignal;
+  readonly #agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  readonly #stop = () => this.close();
+  #isOpen = true;
 
-function send(
-  peer: LinkPeer,
-  socket: TLSSocket,
-  { method, path, body, session }: Exchange,
-  failure: () => LinkFailure,
-): Promise<IncomingMessage> {
-  const bytes = body === undefined
-    ? null
-    : new TextEncoder().encode(JSON.stringify(body));
-  return new Promise((resolve, reject) => {
-    const request = httpRequest({
-      createConnection: () => socket,
-      method,
-      path: LINK_PREFIX + path,
-      headers: {
-        host: new URL(peer.url).host,
-        connection: 'close',
-        ...(session === undefined ? {} : { [SESSION_HEADER]: session }),
-        ...(bytes
-          ? {
-            'content-type': 'application/json',
-            'content-length': bytes.length,
-          }
-          : {}),
-      },
-    }, resolve);
-    const broken = () => reject(failure());
-    request.on('error', broken);
-    // Some answers, such as 101, give neither a response nor an error.
-    socket.once('close', broken);
-    request.end(bytes ?? undefined);
-  });
+  private constructor(peer: LinkPeer, socket: TLSSocket, signal: AbortSignal) {
+    this.#peer = peer;
+    this.#socket = socket;
+    this.#signal = signal;
+    // There is this one connection, and never another in its place. The HTTP client also asks when it wants to repeat a
+    // request by itself, and nobody would catch what is thrown then.
+    let isGiven = false;
+    this.#agent.createConnection = (_options, done) => {
+      if (isGiven || !this.#isOpen) {
+        done?.(this.#failure(false), socket);
+      }
+      isGiven = true;
+      return socket;
+    };
+    socket.on('error', () => {});
+    socket.once('close', () => this.#isOpen = false);
+    signal.addEventListener('abort', this.#stop, { once: true });
+    if (signal.aborted) this.close();
+  }
+
+  /** `lookup` finds the address of a name. Otherwise the system does. */
+  static async open(
+    peer: LinkPeer,
+    credential: Credential,
+    signal: AbortSignal,
+    lookup?: LookupFunction,
+  ): Promise<Connection> {
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(CONNECT_MS)]);
+    const socket = await connectPinned(peer, credential, limit, lookup);
+    return new Connection(peer, socket, signal);
+  }
+
+  close(): void {
+    this.#isOpen = false;
+    this.#signal.removeEventListener('abort', this.#stop);
+    this.#agent.destroy();
+    this.#socket.destroy();
+  }
+
+  /** Returns the JSON of a good answer. After a `LinkFailure` the connection is of no use any more. */
+  async request(options: Exchange): Promise<unknown> {
+    let isLate = false;
+    const stop = () => {
+      isLate = true;
+      this.close();
+    };
+    const whole = setTimeout(stop, options.deadline);
+    const first = setTimeout(stop, options.answerWithin ?? options.deadline);
+    try {
+      if (!this.#isOpen) throw this.#failure(false);
+      const message = await this.#send(options, () => this.#failure(isLate));
+      clearTimeout(first);
+      let body: unknown;
+      try {
+        body = await readJson(message, MAX_BODY_BYTES);
+      } catch (error) {
+        const isCut = error instanceof BodyProblem && error.reason === 'broken';
+        this.close();
+        throw isCut ? this.#failure(isLate) : new LinkFailure('bad_answer');
+      }
+      if (message.statusCode === 200) return body;
+      throw linkErrorOf(
+        body as { error?: unknown } | null,
+        processedIn(body),
+      ) ?? new LinkFailure('bad_answer');
+    } finally {
+      clearTimeout(whole);
+      clearTimeout(first);
+    }
+  }
+
+  #failure(isLate: boolean): LinkFailure {
+    return unreachable(
+      isLate ? 'no_answer' : this.#signal.aborted ? 'given_up' : 'broken',
+    );
+  }
+
+  #send(
+    { method, path, body, session }: Exchange,
+    failure: () => LinkFailure,
+  ): Promise<IncomingMessage> {
+    const bytes = body === undefined
+      ? null
+      : new TextEncoder().encode(JSON.stringify(body));
+    return new Promise((resolve, reject) => {
+      const broken = () => {
+        this.#socket.off('close', broken);
+        this.close();
+        reject(failure());
+      };
+      // Some answers, such as 101, give neither a response nor an error.
+      this.#socket.once('close', broken);
+      const request = httpRequest({
+        agent: this.#agent,
+        method,
+        path: LINK_PREFIX + path,
+        headers: {
+          host: new URL(this.#peer.url).host,
+          ...(session === undefined ? {} : { [SESSION_HEADER]: session }),
+          ...(bytes
+            ? {
+              'content-type': 'application/json',
+              'content-length': bytes.length,
+            }
+            : {}),
+        },
+      }, (message) => {
+        this.#socket.off('close', broken);
+        resolve(message);
+      });
+      request.on('error', broken);
+      request.end(bytes ?? undefined);
+    });
+  }
 }
 
 function answerOf<T>(shape: (value: unknown) => T, value: unknown): T {
@@ -264,14 +295,24 @@ export async function enroll(
   lookup?: LookupFunction,
 ): Promise<{ node: Id; peer: LinkPeer }> {
   const peer = { url, pin };
-  const answer = await exchange(peer, credential, {
-    method: 'POST',
-    path: 'enroll',
-    body: { secret, node, protocols: [PROTOCOL] },
-    deadline: callDeadline('enroll'),
+  const deadline = callDeadline('enroll');
+  const connection = await Connection.open(
+    peer,
+    credential,
+    AbortSignal.timeout(deadline),
     lookup,
-  });
-  return { node: answerOf(enrollResponse, answer).node, peer };
+  );
+  try {
+    const answer = await connection.request({
+      method: 'POST',
+      path: 'enroll',
+      body: { secret, node, protocols: [PROTOCOL] },
+      deadline,
+    });
+    return { node: answerOf(enrollResponse, answer).node, peer };
+  } finally {
+    connection.close();
+  }
 }
 
 /** A refusal in an ended session says nothing about the present one. A `LinkFailure` stays true. */
@@ -284,13 +325,24 @@ const ifEnded = (present: () => boolean) => (error: unknown): never => {
 
 type SessionCall = Exclude<CallName, 'hello'>;
 
-/** The way to one address, for good. Another address needs another client. */
+/** The calls of one visit. Only one at a time: the next one is made when this one has its answer. */
+export interface LinkCalls {
+  /** Begins a session. Answers to calls of the session before are no longer accepted. */
+  hello(state: State): Promise<HelloResponse>;
+  /** Any other call. Throws a `LinkError` for a refusal and a `LinkFailure` without a usable answer. */
+  call<Name extends SessionCall>(
+    name: Name,
+    request: RequestOf<Name>,
+  ): Promise<ResponseOf<Name>>;
+}
+
+/** The way to one address, for good. Another address needs another client. The session outlives a connection. */
 export class LinkClient {
   #session: string | null = null;
   /** Counts the calls of `hello`: only the last one may begin a session. */
   #hellos = 0;
 
-  /** `url` is `null` when Home has no address for the link: then every call fails. */
+  /** `url` is `null` when Home has no address for the link: then every visit fails. */
   constructor(
     private readonly peer: Omit<LinkPeer, 'url'> & { url: string | null },
     private readonly credential: Credential,
@@ -302,17 +354,45 @@ export class LinkClient {
     }
   }
 
-  /** Begins a session. Answers to calls of the session before are no longer accepted. */
-  async hello(state: State, signal?: AbortSignal): Promise<HelloResponse> {
+  /**
+   * Opens a connection, for as long as `work` takes. All its calls go over this one: a line can lose connections that
+   * begin beside another one or directly after it.
+   */
+  async visit<T>(
+    work: (calls: LinkCalls) => Promise<T>,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<T> {
+    const { url, pin } = this.peer;
+    if (url === null) throw new LinkFailure('no_address');
+    const { credential, lookup } = this;
+    const connection = await Connection.open(
+      { url, pin },
+      credential,
+      signal,
+      lookup,
+    );
+    try {
+      return await work({
+        hello: (state) => this.#hello(connection, state),
+        call: (name, request) => this.#call(connection, name, request),
+      });
+    } finally {
+      connection.close();
+    }
+  }
+
+  async #hello(
+    connection: Connection,
+    state: State,
+  ): Promise<HelloResponse> {
     this.#session = null;
     const mine = ++this.#hellos;
     const present = () => this.#hellos === mine;
-    const answer = await this.#exchange({
+    const answer = await connection.request({
       method: 'POST',
       path: calls.hello.path,
       body: { protocols: [PROTOCOL], ...state },
       deadline: callDeadline('hello'),
-      signal,
     }).catch(ifEnded(present));
     if (!present()) throw new LinkError('hello_needed');
     const response = answerOf(calls.hello.response, answer);
@@ -320,11 +400,10 @@ export class LinkClient {
     return response;
   }
 
-  /** Any other call. Throws a `LinkError` for a refusal and a `LinkFailure` without a usable answer. */
-  async call<Name extends SessionCall>(
+  async #call<Name extends SessionCall>(
+    connection: Connection,
     name: Name,
     request: RequestOf<Name>,
-    signal?: AbortSignal,
   ): Promise<ResponseOf<Name>> {
     const session = this.#session;
     if (session === null) throw new LinkError('hello_needed');
@@ -333,24 +412,16 @@ export class LinkClient {
     const query = name === 'all'
       ? cursorQuery(request as { cursor?: string })
       : '';
-    const answer = await this.#exchange({
+    const answer = await connection.request({
       method,
       path: path + query,
       body: method === 'GET' ? undefined : request,
       session,
       deadline: callDeadline(name),
-      answerWithin: answerDeadline(name, (request as { wait?: number }).wait),
-      signal,
+      answerWithin: answerDeadline(name),
     }).catch(ifEnded(present));
     if (!present()) throw new LinkError('hello_needed');
     return answerOf(response, answer) as ResponseOf<Name>;
-  }
-
-  async #exchange(options: Exchange): Promise<unknown> {
-    const { url, pin } = this.peer;
-    if (url === null) throw new LinkFailure('no_address');
-    const { credential, lookup } = this;
-    return await exchange({ url, pin }, credential, { ...options, lookup });
   }
 }
 

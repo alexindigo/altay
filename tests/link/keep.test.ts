@@ -1,4 +1,5 @@
 // What the link keeps in the database, and pairing.
+import { PROTOCOL } from '#altay/net/link-calls.ts';
 import {
   assert,
   assertEquals,
@@ -44,7 +45,7 @@ Deno.test('pairing on a Facade survives a restart, and begins its log', async ()
   assertEquals((await node.read(readNode)).paired, 0);
   await node.restart();
   const { view } = node.store;
-  const request = { secret, node: NODE, protocols: [1] };
+  const request = { secret, node: NODE, protocols: [PROTOCOL] };
   pairing().enroll('pin', request);
   assertNotEquals(node.store.view, view);
   assertEquals((await node.read(readNode)).paired, 1);

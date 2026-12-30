@@ -1,16 +1,12 @@
-// Home's side of the exchange. It starts everything (P1): one session at a time, in which it either exchanges
-// everything or goes on where both were, and then waits for news in both directions. See the Home-Facade API,
-// sections 8.4, 8.5 and 11.3.
+// Home's side of the exchange. It starts everything (P1): it checks in with the Facade from time to time, and at once
+// when there is something to do. One visit is one connection, with all its calls one after the other: it takes what is
+// new, gives what is new, and leaves. Between two visits both nodes are as when the link is down. See the Home-Facade
+// API, sections 8.4, 8.5 and 11.3, and amendment 34.
 import type { Cut, Id } from '#altay/contract/ids.ts';
 import type { State } from '#altay/contract/revision.ts';
 import { toBase64 } from '#altay/crypto/bytes.ts';
-import {
-  type CallName,
-  type HelloResponse,
-  MAX_WAIT_SECONDS,
-  type RequestOf,
-  type ResponseOf,
-} from '#altay/net/link-calls.ts';
+import type { CallName, ResponseOf } from '#altay/net/link-calls.ts';
+import type { LinkCalls } from '#altay/net/link-client.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import type { Greeting } from '#altay/store/link/exchange.ts';
 import {
@@ -18,41 +14,50 @@ import {
   type Guard,
   type LinkStore,
 } from '#altay/store/link/link-store.ts';
+import type { CatchUp } from '#altay/store/catch-up.ts';
 import { safely } from '#altay/store/report.ts';
 import {
+  beginsAgain,
   type Cause,
   endOf,
+  FIRST_PAUSE_MS,
   type LinkProblem,
   reactTo,
   StartAgain,
+  Unrecoverable,
 } from './failure.ts';
 import { Needs } from './needs.ts';
 import { Bell, realTiming, ringOrTime, type Timing } from './timing.ts';
 
 /** `LinkClient` of `src/net/`. */
 export interface LinkTransport {
-  hello(state: State, signal?: AbortSignal): Promise<HelloResponse>;
-  call<Name extends Exclude<CallName, 'hello'>>(
-    name: Name,
-    request: RequestOf<Name>,
+  /** One connection, for as long as `work` takes. */
+  visit<T>(
+    work: (calls: LinkCalls) => Promise<T>,
     signal?: AbortSignal,
-  ): Promise<ResponseOf<Name>>;
+  ): Promise<T>;
 }
 
 export type LinkStatus = {
-  /** Data passes. `hello` alone says nothing about that: on a bad line it can be the only call that gets through. */
+  /** The last visit has done everything. False before the first one. */
   up: boolean;
-  /** Since when it is up or down. */
+  /** Since when `up` is as it is. */
   since: number;
-  /** When everything that both nodes had was last exchanged. */
+  /** Home is at the Facade just now. */
+  checking: boolean;
+  /** When both nodes last had everything. */
   lastExchange: number | null;
+  /** When Home checks in again, if nothing happens before. `null` while it is there, and when it has stopped. */
+  next: number | null;
+  /** Since when something at Home waits to be sent. */
+  waitingSince: number | null;
   /** As far as Home knows, nothing waits in either direction. */
   inSync: boolean;
   /** The last one, until both nodes have everything again. `false-marks` stays until a full exchange without them. */
   problem: LinkProblem | null;
-  /** Why the last session ended. `null` while it is up, before that is known, and when nothing ended it but `close`. */
+  /** Why the last visit ended. `null` when it was good, and before the first one has ended. */
   cause: Cause | null;
-  /** Home does not try again before `retry`. */
+  /** Home does not try again before `checkNow`. */
   stopped: boolean;
   /** With the problem `unrecoverable`. */
   unrecoverable: Id[];
@@ -65,6 +70,11 @@ export type HomeLinkOptions = {
   transport: LinkTransport;
   timing?: Timing;
   onStatus?: (status: LinkStatus) => void;
+  /**
+   * Something else to do at the end of each visit, on the same connection. Returns in how many milliseconds it wants the
+   * next visit at the latest, or `null` when it can wait for the usual one.
+   */
+  errand?: (calls: Pick<LinkCalls, 'call'>) => Promise<number | null>;
   /** Told about failures that the table of 8.4 does not explain. */
   report?: (error: unknown) => void;
   /** Of the link to the same Facade that this one takes the place of. */
@@ -76,41 +86,57 @@ export type Past = Pick<LinkStatus, 'since' | 'lastExchange'> & {
   hadFalseMarks: boolean;
 };
 
+/** What one node has at most while the other one goes on. */
+export const EVERY_MS = 5 * 60_000;
+/** Several changes within this time go in one visit. */
+export const GATHER_MS = 1000;
+/**
+ * From the end of a visit to the beginning of the next one. There are lines that lose a connection which begins directly
+ * after something has passed on another one.
+ */
+export const DISTANCE_MS = 1000;
+/**
+ * After a visit that a read has asked for, Home stays for a moment: an app reads one calendar after the other, and each
+ * read has to ask again.
+ */
+export const LINGER_MS = 1000;
 /** Beyond this a Facade that keeps refusing the page it asked for makes no sense. */
 const MAX_WRONG_CUTS = 3;
-
-type Session = { signal: AbortSignal; guard: Guard };
-
-class Unrecoverable extends Error {
-  constructor(readonly collections: Id[]) {
-    super('collections cannot be opened');
-  }
-}
+/** The Facade's clock is only read at `hello`. While it is wrong by more, Home looks again every hour. */
+const CLOCK_LIMIT_MS = 60_000;
+const CLOCK_AGAIN_MS = 60 * 60_000;
 
 export class HomeLink {
   readonly #store: LinkStore;
-  /** Remembers which call failed. */
   readonly #transport: LinkTransport;
   readonly #timing: Timing;
   readonly #onStatus: (status: LinkStatus) => void;
+  readonly #errand: NonNullable<HomeLinkOptions['errand']>;
   readonly #report: (error: unknown) => void;
   readonly #needs = new Needs();
-  readonly #retry = new Bell();
-  /** For `push`: the log grew, or the Facade asks. */
-  readonly #news = new Bell();
   readonly #stop = new AbortController();
+  /** Rings when `#due` has changed. */
+  readonly #bell = new Bell();
+  /** When the next visit begins. `null`: not before somebody asks. */
+  #due: number | null = 0;
+  /** When the last visit ended. */
+  #lastEnd = -Infinity;
   #running: Promise<void> | null = null;
   #failures = 0;
-  /** Between a failure and the next `hello` nobody has to wait for the link. */
-  #pausing = false;
-  /** Ends the long poll that is open. */
-  #poll: AbortController | null = null;
-  #askSeen = 0;
+  /** Those who wait for the end of a visit that begins after they asked. */
+  #asking: (() => void)[] = [];
   /** The call that an error came from. */
   readonly #failed = new WeakMap<object, Pick<Cause, 'call' | 'waited'>>();
-  /** What is still missing for `inSync`. */
-  #pulled = false;
-  #pushed = false;
+  /** It outlives a visit, but not a failure. */
+  #hasSession = false;
+  #lastHello = -Infinity;
+  /** Up to where the Facade has this log. */
+  #peerHas: Cut;
+  /** The number of the last read that has its answer. */
+  #needsAnswered = 0;
+  /** The highest `ask` of this session, and the highest that was answered. */
+  #askSeen = 0;
+  #askAnswered = 0;
   /** The last full exchange had removals or marks that Home never made, or a page since then a false position. */
   #hadFalseMarks: boolean;
   #status: LinkStatus;
@@ -118,20 +144,26 @@ export class HomeLink {
 
   constructor(options: HomeLinkOptions) {
     this.#store = options.store;
-    this.#transport = this.#watched(options.transport);
+    this.#transport = options.transport;
     this.#timing = options.timing ?? realTiming;
     this.#onStatus = options.onStatus ?? (() => {});
+    this.#errand = options.errand ?? (() => Promise.resolve(null));
     this.#report = safely(options.report);
+    const now = this.#timing.now();
     const { since, lastExchange, hadFalseMarks } = options.past ?? {
-      since: this.#timing.now(),
+      since: now,
       lastExchange: null,
       hadFalseMarks: false,
     };
     this.#hadFalseMarks = hadFalseMarks;
+    this.#peerHas = this.#store.state().confirmed;
     this.#status = {
       up: false,
       since,
+      checking: false,
       lastExchange,
+      next: now,
+      waitingSince: this.#store.hasUnsent(this.#peerHas) ? now : null,
       inSync: false,
       problem: this.#standing,
       cause: null,
@@ -147,11 +179,8 @@ export class HomeLink {
 
   start(): void {
     if (this.#running !== null) return;
-    const stopListening = this.#store.onGrowth(() => {
-      this.#pushed = false;
-      this.#news.ring();
-      if (this.#status.inSync) this.#set({ inSync: false });
-    });
+    this.#due = this.#timing.now();
+    const stopListening = this.#store.onGrowth(() => this.#grown());
     this.#store.catchUp(() => this.#catchUp());
     this.#running = this.#run().finally(() => {
       stopListening();
@@ -166,13 +195,25 @@ export class HomeLink {
     await this.#running;
   }
 
-  /** Says `hello` now, also after a problem that stopped the link. */
-  retry(): void {
+  /** Somebody asks for it, also after a problem that stopped the link. Resolves when that visit is over. */
+  checkNow(): Promise<void> {
+    if (this.#stop.signal.aborted) return Promise.resolve();
     this.#failures = 0;
-    this.#retry.ring();
+    // The admin has acted, so what stopped the link may be over.
+    if (this.#status.stopped) {
+      this.#set({
+        stopped: false,
+        problem: this.#standing,
+        unrecoverable: [],
+      });
+    }
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#asking.push(resolve);
+    this.#dueIn(0);
+    return promise;
   }
 
-  /** Resolves when the link is up for the first time, or when it is known why not, or when it is closed. */
+  /** Resolves when the first visit has ended, or when it is closed. */
   tried(): Promise<void> {
     return this.#tried.promise;
   }
@@ -181,44 +222,6 @@ export class HomeLink {
   get past(): Past {
     const { since, lastExchange } = this.#status;
     return { since, lastExchange, hadFalseMarks: this.#hadFalseMarks };
-  }
-
-  /** For the certificate calls of 8.6. Fails without a session. */
-  call<Name extends 'getTls' | 'putTls'>(
-    name: Name,
-    request: RequestOf<Name>,
-  ): Promise<ResponseOf<Name>> {
-    return this.#transport.call(name, request, this.#stop.signal);
-  }
-
-  #watched(transport: LinkTransport): LinkTransport {
-    const watch = async <T>(call: CallName, answer: Promise<T>) => {
-      const from = this.#timing.now();
-      try {
-        return await answer;
-      } catch (error) {
-        const waited = this.#timing.now() - from;
-        if (error instanceof Error) this.#failed.set(error, { call, waited });
-        throw error;
-      }
-    };
-    return {
-      hello: (state, signal) => watch('hello', transport.hello(state, signal)),
-      call: (name, request, signal) =>
-        watch(name, transport.call(name, request, signal)),
-    };
-  }
-
-  #causeOf(error: unknown): Cause {
-    const failed = error instanceof Error ? this.#failed.get(error) : undefined;
-    return { call: null, waited: 0, ...failed, end: endOf(error) };
-  }
-
-  /** The Facade has answered something that needs a working line. */
-  #passed(): void {
-    if (this.#status.up) return;
-    this.#set({ up: true, cause: null });
-    this.#tried.resolve();
   }
 
   #set(change: Partial<LinkStatus>): void {
@@ -233,20 +236,76 @@ export class HomeLink {
     }
   }
 
-  async #run(): Promise<void> {
-    const { signal } = this.#stop;
-    while (!signal.aborted) {
-      const error = await this.#session();
-      if (signal.aborted) break;
-      await this.#rest(error);
-    }
-    this.#set({ up: false, inSync: false, cause: null });
-    this.#tried.resolve();
+  // When
+
+  /** The next visit begins in `ms`, if it was not to begin sooner. */
+  #dueIn(ms: number): void {
+    const at = Math.max(
+      this.#timing.now() + ms,
+      this.#lastEnd + DISTANCE_MS,
+    );
+    if (this.#due !== null && this.#due <= at) return;
+    this.#due = at;
+    if (!this.#status.checking) this.#set({ next: at });
+    this.#bell.ring();
   }
 
-  /** The pause after a session has ended with this error. */
-  async #rest(error: unknown): Promise<void> {
+  async #untilDue(): Promise<void> {
     const { signal } = this.#stop;
+    while (!signal.aborted) {
+      const left = this.#due === null ? null : this.#due - this.#timing.now();
+      if (left !== null && left <= 0) return;
+      await (left === null
+        ? this.#bell.next(signal)
+        : ringOrTime(this.#bell, left, this.#timing, signal));
+    }
+  }
+
+  async #run(): Promise<void> {
+    const { signal } = this.#stop;
+    while (true) {
+      await this.#untilDue();
+      if (signal.aborted) break;
+      const asking = this.#asking.splice(0);
+      this.#due = null;
+      this.#set({ checking: true, next: null });
+      const result = await this.#visit();
+      this.#lastEnd = this.#timing.now();
+      if (!signal.aborted) {
+        if ('error' in result) this.#hasFailed(result.error);
+        else this.#hasSucceeded(result.pause);
+      }
+      this.#tried.resolve();
+      for (const resolve of asking) resolve();
+    }
+    this.#set({ up: false, checking: false, inSync: false, cause: null });
+    this.#tried.resolve();
+    for (const resolve of this.#asking.splice(0)) resolve();
+  }
+
+  #hasSucceeded(pause: number | null): void {
+    this.#failures = 0;
+    const { clockDifference } = this.#status;
+    const age = this.#timing.now() - this.#lastHello;
+    const isWrong = Math.abs(clockDifference ?? 0) > CLOCK_LIMIT_MS;
+    if (isWrong && age >= CLOCK_AGAIN_MS) this.#hasSession = false;
+    // What came too late for this visit.
+    if (this.#asking.length > 0 || this.#needs.isWaiting) this.#dueIn(0);
+    else if (this.#isUnsent) this.#dueIn(GATHER_MS);
+    else this.#dueIn(Math.min(pause ?? EVERY_MS, EVERY_MS));
+    this.#set({
+      up: true,
+      checking: false,
+      next: this.#due,
+      lastExchange: this.#timing.now(),
+      inSync: !this.#isUnsent,
+      problem: this.#standing,
+      cause: null,
+    });
+  }
+
+  #hasFailed(error: unknown): void {
+    this.#hasSession = false;
     this.#failures++;
     if (error instanceof FalsePositionError) this.#hadFalseMarks = true;
     const lost = error instanceof Unrecoverable ? error.collections : [];
@@ -254,94 +313,175 @@ export class HomeLink {
       ? { problem: 'unrecoverable' as const, pause: null }
       : reactTo(error, this.#failures);
     if (problem === 'failed') this.#report(error);
-    this.#pausing = pause !== 0;
-    // Before anybody is told, because that can already lead to `retry`.
-    const over = pause === null
-      ? this.#retry.next(signal)
-      : pause === 0
-      ? Promise.resolve()
-      : ringOrTime(this.#retry, pause, this.#timing, signal);
+    // What waits for this visit has its answer. What asked since then gets the next one.
+    this.#due = null;
+    if (this.#asking.length > 0) this.#dueIn(0);
+    else if (pause !== null) this.#dueIn(pause);
+    this.#needs.giveUp();
     this.#set({
       up: false,
+      checking: false,
+      next: this.#due,
       inSync: false,
       problem: problem ?? this.#standing,
       cause: this.#causeOf(error),
-      stopped: pause === null,
+      stopped: this.#due === null,
       unrecoverable: lost,
     });
-    if (this.#pausing) {
-      this.#needs.giveUp();
-      this.#tried.resolve();
-    }
-    await over;
-    this.#pausing = false;
-    // The admin has acted, so what stopped the link may be over.
-    if (pause === null) {
+  }
+
+  /** Home has something new to send. */
+  #grown(): void {
+    const { stopped, waitingSince, inSync, checking } = this.#status;
+    if (waitingSince === null || inSync) {
       this.#set({
-        stopped: false,
-        problem: this.#standing,
-        unrecoverable: [],
+        waitingSince: waitingSince ?? this.#timing.now(),
+        inSync: false,
       });
+    }
+    // A visit sends everything before it ends.
+    if (checking) this.#bell.ring();
+    else if (!stopped) this.#dueIn(GATHER_MS);
+  }
+
+  /** A read asks what the Facade has now. */
+  #catchUp(): ReturnType<CatchUp> {
+    const { stopped, cause } = this.#status;
+    const no = { done: Promise.resolve(false), isSoon: false };
+    if (stopped || this.#stop.signal.aborted) return no;
+    if (cause !== null) {
+      // The last visit failed. The next one is made soon, but nobody waits for it.
+      this.#dueIn(FIRST_PAUSE_MS);
+      return no;
+    }
+    const { done } = this.#needs.add();
+    // A visit that goes on looks again before it ends.
+    if (this.#status.checking) this.#bell.ring();
+    else this.#dueIn(0);
+    return { done, isSoon: true };
+  }
+
+  // A visit
+
+  /** `pause`: when the errand wants the next one. */
+  async #visit(): Promise<{ pause: number | null } | { error: unknown }> {
+    const { signal } = this.#stop;
+    this.#set({ stopped: false, unrecoverable: [] });
+    const from = this.#timing.now();
+    const asked = this.#needsAnswered;
+    try {
+      const pause = await this.#transport.visit(async (bare) => {
+        const calls = this.#watched(bare);
+        await this.#exchange(calls);
+        const pause = await this.#errand(calls);
+        const hasRead = this.#needs.last > asked;
+        while (await this.#hasMore(hasRead)) await this.#exchange(calls);
+        return pause;
+      }, signal);
+      return { pause };
+    } catch (error) {
+      this.#noteWay(error, from);
+      return { error };
     }
   }
 
-  /** From `hello` until something ends it. Returns the reason. */
-  async #session(): Promise<unknown> {
-    const end = new AbortController();
-    const signal = AbortSignal.any([this.#stop.signal, end.signal]);
+  /** Has something come during this visit, or does it come in a moment? */
+  async #hasMore(lingers: boolean): Promise<boolean> {
+    const has = () => this.#needs.isWaiting || this.#isUnsent;
+    if (!has() && lingers) {
+      const { signal } = this.#stop;
+      await ringOrTime(this.#bell, LINGER_MS, this.#timing, signal);
+      signal.throwIfAborted();
+    }
+    return has();
+  }
+
+  /** The order of calls is one that the rules have always allowed: `hello` if needed, `changes`, `push`. */
+  async #exchange(calls: LinkCalls): Promise<void> {
+    let hasBegunAgain = false;
+    while (true) {
+      try {
+        const guard = this.#guard();
+        if (!this.#hasSession) await this.#begin(calls, guard);
+        do {
+          await this.#pull(calls, guard);
+          await this.#push(calls, guard);
+        } while (this.#needs.isWaiting);
+        return;
+      } catch (error) {
+        if (!beginsAgain(error) || hasBegunAgain) throw error;
+        hasBegunAgain = true;
+        this.#hasSession = false;
+      }
+    }
+  }
+
+  /** Nothing may change after the link was closed or the store has begun another run. */
+  #guard(): Guard {
+    const { signal } = this.#stop;
     const { run } = this.#store;
-    const guard = () => {
+    return () => {
       signal.throwIfAborted();
       if (this.#store.run !== run) throw new StartAgain();
     };
-    const session = { signal, guard };
-    try {
-      const peerHas = await this.#begin(session);
-      const loops = [this.#pullAll(session), this.#pushAll(session, peerHas)];
-      try {
-        return await Promise.race(loops);
-      } finally {
-        // The other one must be over before a new session begins.
-        end.abort();
-        await Promise.allSettled(loops);
-      }
-    } catch (error) {
-      return error;
-    } finally {
-      end.abort();
-    }
   }
 
-  /** `hello`, and a full exchange if one is needed. Returns up to where the Facade has this log. The link is not up yet. */
-  async #begin({ signal, guard }: Session): Promise<Cut> {
-    this.#askSeen = 0;
+  #watched(calls: LinkCalls): LinkCalls {
+    const watch = async <T>(call: CallName, answer: Promise<T>) => {
+      const from = this.#timing.now();
+      try {
+        return await answer;
+      } catch (error) {
+        const waited = this.#timing.now() - from;
+        if (error instanceof Error) this.#failed.set(error, { call, waited });
+        throw error;
+      }
+    };
+    return {
+      hello: (state) => watch('hello', calls.hello(state)),
+      call: (name, request) => watch(name, calls.call(name, request)),
+    };
+  }
+
+  #causeOf(error: unknown): Cause {
+    const failed = error instanceof Error ? this.#failed.get(error) : undefined;
+    return { call: null, waited: 0, ...failed, end: endOf(error) };
+  }
+
+  /** What fails outside of all calls is the way there. */
+  #noteWay(error: unknown, from: number): void {
+    if (!(error instanceof LinkFailure) || this.#failed.has(error)) return;
+    const waited = this.#timing.now() - from;
+    this.#failed.set(error, { call: 'connect', waited });
+  }
+
+  /** `hello`, and a full exchange if one is needed. */
+  async #begin(calls: LinkCalls, guard: Guard): Promise<void> {
+    this.#askSeen = this.#askAnswered = 0;
     const before = this.#timing.now();
-    const answer = await this.#transport.hello(this.#store.state(), signal);
-    const middle = (before + this.#timing.now()) / 2;
+    const answer = await calls.hello(this.#store.state());
+    this.#lastHello = this.#timing.now();
+    const middle = (before + this.#lastHello) / 2;
     this.#set({ clockDifference: Math.round(answer.time - middle) });
     const greeting = await this.#store.greeted(answer, answer.filled, guard);
     guard();
-    const peerHas = greeting.full
-      ? await this.#exchangeAll({ signal, guard }, answer, greeting)
+    this.#peerHas = greeting.full
+      ? await this.#exchangeAll(calls, guard, answer, greeting)
       : answer.processed;
-    this.#pulled = this.#pushed = false;
-    return peerHas;
+    this.#hasSession = true;
   }
 
   /** Section 8.5. */
   async #exchangeAll(
-    { signal, guard }: Session,
+    calls: LinkCalls,
+    guard: Guard,
     { head: facade, runs }: State,
     { rollback, restored }: Greeting,
   ): Promise<Cut> {
-    const [store, transport] = [this.#store, this.#transport];
+    const store = this.#store;
     let cursor: string | null = null;
     do {
-      const page: ResponseOf<'all'> = await transport.call(
-        'all',
-        { cursor },
-        signal,
-      );
+      const page: ResponseOf<'all'> = await calls.call('all', { cursor });
       await store.putAside(page, guard);
       cursor = page.next;
     } while (cursor !== null);
@@ -354,96 +494,54 @@ export class HomeLink {
     const { merged, falseRemovals } = result;
     this.#hadFalseMarks = Object.values(falseRemovals)
       .some((all) => all.length > 0);
-    for (const page of store.mergePages()) {
-      await transport.call('merge', page, signal);
-    }
-    const resume = {
+    for (const page of store.mergePages()) await calls.call('merge', page);
+    await calls.call('resume', {
       home: merged,
       facade,
       runs: store.runs(),
       salt: toBase64(store.salt()),
-    };
-    await transport.call('resume', resume, signal);
+    });
     await store.resumed(runs, guard);
     return merged;
   }
 
-  /** The Facade's log, for as long as the session lasts. */
-  async #pullAll({ signal, guard }: Session): Promise<never> {
-    // The first call does not wait, so that Home soon knows whether both have everything.
-    let more = true;
+  /** The Facade's log, until nothing is left. */
+  async #pull(calls: LinkCalls, guard: Guard): Promise<void> {
     while (true) {
       const after = this.#store.processed();
       const rejected = this.#store.unreported();
       // Every need that came before this call is answered by it.
       const needs = this.#needs.last;
-      const wait = more || this.#needs.isWaiting ? 0 : MAX_WAIT_SECONDS;
-      const page = await this.#ask({ after, wait, rejected }, signal);
-      if (page === null) continue;
-      this.#passed();
+      const page = await calls.call('changes', { after, rejected });
       await this.#store.reported(rejected, guard);
       await this.#store.apply(page, after, guard);
-      if (page.ask > this.#askSeen) {
-        this.#askSeen = page.ask;
-        this.#pushed = false; // Not before it has its answer.
-        this.#news.ring();
-      }
-      more = page.through !== page.head;
-      if (!more) this.#needs.settle(needs);
-      this.#pulled = !more;
-      this.#succeeded();
+      this.#askSeen = Math.max(this.#askSeen, page.ask);
+      if (page.through !== page.head) continue;
+      this.#needs.settle(needs);
+      this.#needsAnswered = needs;
+      // Asking again confirms what came, and says which of it Home refused.
+      if (page.entries.length === 0) return;
     }
   }
 
-  /** `null` when a read could not wait for the end of the long poll. */
-  async #ask(
-    request: RequestOf<'changes'>,
-    signal: AbortSignal,
-  ): Promise<ResponseOf<'changes'> | null> {
-    if (request.wait === 0) {
-      return await this.#transport.call('changes', request, signal);
-    }
-    const poll = this.#poll = new AbortController();
-    try {
-      return await this.#transport.call(
-        'changes',
-        request,
-        AbortSignal.any([signal, poll.signal]),
-      );
-    } catch (error) {
-      if (poll.signal.aborted && !signal.aborted) return null;
-      throw error;
-    } finally {
-      this.#poll = null;
-    }
-  }
-
-  /** This log, for as long as the session lasts. `peerHas` is what the Facade has processed. */
-  async #pushAll({ signal, guard }: Session, peerHas: Cut): Promise<never> {
-    let answered = 0;
+  /** This log, until nothing is left. */
+  async #push(calls: LinkCalls, guard: Guard): Promise<void> {
     let refused = 0;
-    while (true) {
-      signal.throwIfAborted();
-      if (this.#store.head() === peerHas && this.#askSeen <= answered) {
-        this.#pushed = true;
-        this.#succeeded();
-        await this.#news.next(signal);
-        continue;
-      }
+    while (this.#isUnsent || this.#askSeen > this.#askAnswered) {
+      guard();
       // Read first: the answer needs a `head` from after the question.
       const answers = this.#askSeen;
-      const page = this.#store.outgoing(peerHas);
+      const after = this.#peerHas;
+      const page = this.#store.outgoing(after);
       if (page === 'full-needed') throw new StartAgain();
       try {
-        const request = { ...page, after: peerHas, answers };
-        const { processed } = await this.#transport.call(
-          'push',
-          request,
-          signal,
-        );
-        peerHas = processed;
+        const { processed } = await calls.call('push', {
+          ...page,
+          after,
+          answers,
+        });
+        this.#peerHas = processed;
         refused = 0;
-        this.#passed();
       } catch (error) {
         if (!(error instanceof LinkError) || error.code !== 'wrong_cut') {
           throw error;
@@ -451,37 +549,21 @@ export class HomeLink {
         if (error.processed === undefined || ++refused > MAX_WRONG_CUTS) {
           throw new LinkFailure('bad_answer');
         }
-        peerHas = error.processed;
+        this.#peerHas = error.processed;
         continue;
       }
-      await this.#store.confirm(peerHas, guard);
-      if (page.through === page.head) answered = answers;
+      await this.#store.confirm(this.#peerHas, guard);
+      if (page.through === page.head) this.#askAnswered = answers;
     }
+    if (this.#status.waitingSince !== null) this.#set({ waitingSince: null });
+  }
+
+  get #isUnsent(): boolean {
+    return this.#store.head() !== this.#peerHas;
   }
 
   /** What is still wrong when everything works. */
   get #standing(): LinkProblem | null {
     return this.#hadFalseMarks ? 'false-marks' : null;
-  }
-
-  #succeeded(): void {
-    const inSync = this.#pulled && this.#pushed;
-    // One direction can work while the other fails each time.
-    if (inSync) this.#failures = 0;
-    this.#set(
-      inSync
-        ? { inSync, lastExchange: this.#timing.now(), problem: this.#standing }
-        : { inSync },
-    );
-  }
-
-  /** Asks the Facade now, instead of waiting for the end of the long poll. */
-  #catchUp(): Promise<boolean> {
-    if (this.#pausing || this.#stop.signal.aborted) {
-      return Promise.resolve(false);
-    }
-    const { done } = this.#needs.add();
-    this.#poll?.abort();
-    return done;
   }
 }

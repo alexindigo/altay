@@ -70,9 +70,7 @@ Deno.test('a false rollback with false removals and marks takes nothing away', a
     const id = await fill(w);
     const before = belongings(w, id);
     w.attack = { hello: claimRollback, all: removeAll(w, id) };
-    await w.setLink(false);
-    await w.setLink(true);
-    for (let i = 0; i < 40; i++) await w.deliver();
+    await again(w);
     assertEquals(belongings(w, id), before);
     assert(!w.home.home!.status.up);
   });
@@ -80,9 +78,10 @@ Deno.test('a false rollback with false removals and marks takes nothing away', a
 
 const asks = (w: World) => w.home.look(readExchange).asked;
 
-/** A new `hello`. */
+/** The Facade ends the session, so that Home says `hello` again. */
 async function again(w: World): Promise<void> {
   await w.setLink(false);
+  w.network.endSession();
   await w.setLink(true);
   for (let i = 0; i < 40; i++) await w.deliver();
 }

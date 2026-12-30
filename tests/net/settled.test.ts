@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { settled } from '#altay/net/settled.ts';
+import { settled, within } from '#altay/net/settled.ts';
 
 Deno.test('settled waits for all work, also later work, but not for ever', async () => {
   const work = new Set<Promise<void>>();
@@ -19,4 +19,12 @@ Deno.test('settled waits for all work, also later work, but not for ever', async
   await settled(work, 10);
   assertEquals(done.length, 2);
   await settled(new Set(), 60_000);
+});
+
+Deno.test('one piece of work is waited for until it is done, but not for ever', async () => {
+  await within(Promise.resolve(), 1e9);
+  let isOver = false;
+  const never = new Promise<void>(() => {});
+  await within(never, 20).then(() => isOver = true);
+  assertEquals(isOver, true);
 });

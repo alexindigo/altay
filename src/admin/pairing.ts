@@ -33,6 +33,10 @@ export async function moveServer(
   if (!isPaired) throw new Refusal('not_paired');
 }
 
+export async function checkServer(server: PublicServer): Promise<void> {
+  if (!await server.checkNow()) throw new Refusal('not_paired');
+}
+
 export async function unpairServer(
   server: PublicServer,
   { exposed }: RemoveServer,

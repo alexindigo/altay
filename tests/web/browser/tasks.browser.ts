@@ -775,7 +775,7 @@ Deno.test('tasks', async (t) => {
       await page.click('Pair server');
       await page.title('Public server');
       await page.sees('Waiting for the certificate');
-      await page.sees('No sync since Home started');
+      await page.sees('No check since Home started');
       await page.sees('2001:db8::7, port 8443');
       await page.click('Remove server');
       await page.click(

@@ -1,11 +1,26 @@
 // Waiting for the peer. See the Home-Facade API, section 11.3 and amendments 1 and 2.
 import type { Id } from '#altay/contract/ids.ts';
+import { within } from '#altay/net/settled.ts';
 
 export const CATCH_UP_MS = 5000;
 export const RETRY_AFTER_SECONDS = 60;
 
-/** Set by the link. Resolves to true once this node has everything the peer had when it was called. */
-export type CatchUp = () => Promise<boolean>;
+/** Set by the link. */
+export type CatchUp = () => {
+  /** True once this node has everything the peer had when it was called, whenever that is. */
+  done: Promise<boolean>;
+  /** Can it be so soon that a read may wait for it? */
+  isSoon: boolean;
+};
+
+type Question = {
+  done: Promise<boolean>;
+  /** When the last of those who asked it came. */
+  since: number;
+  step: number;
+  /** Resolves when `done` has been taken note of. */
+  heard: Promise<void>;
+};
 
 export type CatchUpOptions = {
   isPaired: () => boolean;
@@ -24,8 +39,17 @@ export class CatchUps {
   /** The latest question that was answered. */
   #answered = 0;
   /** Which device got `behind` for which path, and when it had asked. In memory only. */
-  readonly #refused = new Map<string, number>();
+  readonly #refused = new Map<
+    string,
+    { asked: number; token: string | null }
+  >();
+  /**
+   * By device and path: the token that was refused last, once the question of that request was answered. The token is
+   * older than the question. So a position in it that is still missing is one that nobody has.
+   */
+  readonly #judged = new Map<string, string>();
   #since = -Infinity;
+  #open: Question | null = null;
 
   constructor({ isPaired, clock, limit = CATCH_UP_MS }: CatchUpOptions) {
     this.#isPaired = isPaired;
@@ -39,6 +63,8 @@ export class CatchUps {
     this.#link++;
     this.#since = -Infinity;
     this.#answered = 0;
+    this.#open = null;
+    this.#judged.clear();
   }
 
   /** When the last catching up that succeeded began. */
@@ -71,13 +97,33 @@ export class CatchUps {
     const since = this.#clock();
     const step = ++this.#step;
     const link = this.#link;
-    if (!await within(run, this.#limit)) return;
-    // Another link has taken over meanwhile. What the old one heard says nothing about its peer.
-    if (this.#link !== link) return;
+    const { done, isSoon } = run();
+    const one = this.#open?.done === done
+      ? this.#open
+      : this.#open = this.#listen(done, link);
+    // The link may have joined this question to the one before.
+    Object.assign(one, { since, step });
+    if (isSoon) await within(one.heard, this.#limit);
+  }
+
+  /** It counts also when it comes after the read has given up. */
+  #listen(done: Promise<boolean>, link: number): Question {
+    const heard = done.then((isDone) => {
+      if (this.#open === one) this.#open = null;
+      // Another link has taken over meanwhile. What the old one heard says nothing about its peer.
+      if (isDone && this.#link === link) this.#hear(one);
+    }, () => {});
+    const one: Question = { done, heard, since: 0, step: 0 };
+    return one;
+  }
+
+  #hear({ since, step }: Question): void {
     this.#since = Math.max(this.#since, since);
     this.#answered = Math.max(this.#answered, step);
-    for (const [who, asked] of this.#refused) {
-      if (asked < step) this.#refused.delete(who);
+    for (const [who, { asked, token }] of this.#refused) {
+      if (asked >= step) continue;
+      this.#refused.delete(who);
+      if (token !== null) this.#judged.set(who, token);
     }
   }
 
@@ -90,29 +136,34 @@ export class CatchUps {
     path: string,
     asked: number,
     isBehind: () => boolean,
+    token: string | null = null,
   ): boolean {
     if (this.isSettled(asked) || !isBehind()) return false;
     const who = `${device} ${path}`;
-    this.#refused.set(who, Math.max(asked, this.#refused.get(who) ?? 0));
+    const before = this.#refused.get(who);
+    this.#refused.set(who, {
+      asked: Math.max(asked, before?.asked ?? 0),
+      token,
+    });
     return true;
   }
 
-  wasRefused(device: Id, path: string): boolean {
-    return this.#isPaired() && this.#refused.has(`${device} ${path}`);
+  /** This token was refused, and the peer was heard since. If it is still not covered, it never will be. */
+  isJudged(device: Id, path: string, token: string): boolean {
+    return this.#judged.get(`${device} ${path}`) === token;
   }
-}
 
-/** False when it takes too long or fails. */
-async function within(run: CatchUp, limit: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(false), limit);
-  });
-  try {
-    return await Promise.race([run(), late]);
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
+  /**
+   * `isCovered`: has this node everything that the token names? Then it is no longer behind what this device had seen
+   * when it was refused, also if the peer was not heard since.
+   */
+  wasRefused(
+    device: Id,
+    path: string,
+    isCovered: (token: string) => boolean = () => false,
+  ): boolean {
+    const refusal = this.#refused.get(`${device} ${path}`);
+    if (refusal === undefined || !this.#isPaired()) return false;
+    return refusal.token === null || !isCovered(refusal.token);
   }
 }

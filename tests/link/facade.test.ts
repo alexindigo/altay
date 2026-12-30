@@ -13,7 +13,6 @@ import type { Reserve } from '#altay/store/reserve.ts';
 import type { LinkCall } from '#altay/net/link-server.ts';
 import { newEntry, newPhone, TestNode } from '../store/setup.ts';
 import { idle } from './idle.ts';
-import { SimTime } from './network.ts';
 
 const RUN = newId();
 const SALT = `${'A'.repeat(43)}=`;
@@ -31,7 +30,6 @@ async function withFacade(
     node: TestNode;
     link: FacadeLink;
     store: LinkStore;
-    time: SimTime;
     call: LinkCall;
     end: () => void;
   }) => Promise<void>,
@@ -46,13 +44,12 @@ async function withFacade(
     secret: null,
     peer: { pin: 'pin', node: newId() },
   });
-  const time = new SimTime(0);
   const store = new LinkStore(node.store);
-  const link = new FacadeLink(store, time.timing);
+  const link = new FacadeLink(store);
   const stop = new AbortController();
   const call = { signal: stop.signal, current: () => !stop.signal.aborted };
   try {
-    await work({ node, link, store, time, call, end: () => stop.abort() });
+    await work({ node, link, store, call, end: () => stop.abort() });
   } finally {
     link.close();
   }
@@ -141,62 +138,43 @@ Deno.test('a page can have gaps, and still covers every run before its end', asy
   });
 });
 
-Deno.test('a long poll ends with news, a question or the time', async () => {
-  await withFacade(async ({ node, link, time, call, store }) => {
+Deno.test('no read waits for Home, and its next visit answers all of them at once', async () => {
+  await withFacade(async ({ node, link, call, store }) => {
+    const { catchUps } = node.store;
     await link.handlers.hello(STATE, call);
-    const head = store.head();
-    let answer: { ask: number; entries: unknown[] } | null = null;
-    const poll = async () => {
-      answer = null;
-      const request = { after: head, wait: 30, rejected: [] };
-      answer = await link.handlers.changes(request, call);
+    const ask = async () => {
+      const request = { after: store.head(), rejected: [] };
+      return (await link.handlers.changes(request, call)).ask;
     };
-    void poll();
-    await idle();
-    time.advance(29_999);
-    await idle();
-    assertEquals(answer, null);
-    time.advance(1);
-    await idle();
-    assertEquals(answer!.ask, 0);
-
-    void poll();
-    await idle();
-    let caughtUp: boolean | null = null;
-    void node.store.catchUps.now().then((done) => caughtUp = done);
-    await idle();
-    assertEquals(answer!.ask, 1, 'a new question ends the wait at once');
-    void poll();
-    await idle();
-    assertEquals(answer, null, 'the same question does not');
-    // A page from before the question, and one that is not the last.
+    assertEquals(await ask(), 0, 'nobody has asked');
+    const before = catchUps.asked;
+    assertEquals([await catchUps.now(), await catchUps.now()], [false, false]);
+    const asked = catchUps.asked;
+    assertEquals([await ask(), await ask()], [1, 1], 'one question for both');
+    assertEquals(await catchUps.now(), false, 'asked after Home has heard');
     const at = (seq: number) => `${RUN}.${seq}`;
     const entry = (seq: number) => ({ at: at(seq), type: 'started' }) as const;
-    const push = (seq: number, answers: number, head: number) =>
-      link.handlers.push({
+    const push = async (seq: number, answers: number, head: number) => {
+      await link.handlers.push({
         after: seq === 1 ? null : at(seq - 1),
         entries: [entry(seq)],
         through: at(seq),
         head: at(head),
         answers,
       }, call);
+      await idle();
+    };
+    // A page from before the question, and one that is not the last.
     await push(1, 0, 1);
     await push(2, 1, 3);
-    await idle();
-    assertEquals(caughtUp, null);
+    assertEquals(catchUps.isSettled(before), false);
     await push(3, 1, 3);
-    await idle();
-    assertEquals(caughtUp, true);
-  });
-});
-
-Deno.test('without a sign of Home nobody waits for it', async () => {
-  await withFacade(async ({ node, link, time, call }) => {
-    const now = () => node.store.catchUps.now();
-    assertEquals(await now(), false, 'no session');
-    await link.handlers.hello(STATE, call);
-    time.advance(60_000);
-    assertEquals(await now(), false, 'silent for a minute');
+    assertEquals(catchUps.isSettled(before), true);
+    assertEquals(catchUps.isSettled(asked), false, 'the later one is not');
+    assertEquals(await ask(), 2);
+    await push(4, 2, 4);
+    assertEquals(catchUps.isSettled(asked), true);
+    assertEquals(await ask(), 0);
   });
 });
 

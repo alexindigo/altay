@@ -1,7 +1,8 @@
 // The Facade's end of the link. See sections 8.1, 8.2 and 8.4 of the Home-Facade API.
 //
-// Order of checks for every request: the key of the connection, then the path, then the session, and only
-// then the body. A client that is not the paired Home can reach `enroll` and nothing else.
+// Order of checks for every request: the key of the connection, then the path, and only then the body and the
+// session. A client that is not the paired Home can reach `enroll` and nothing else. The body is read also without a
+// session, because Home goes on with `hello` on the same connection.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
 import type { AddressInfo, Socket } from 'node:net';
@@ -78,6 +79,8 @@ export const STRANGERS_PER_ADDRESS = 8;
 export const MAX_STRANGERS = 32;
 const HEADERS_MS = 10_000;
 const REQUEST_MS = 5 * 60_000;
+/** Between two calls of one visit. Home can be busy with a large page. */
+const BETWEEN_MS = 60_000;
 const ENROLL_MS = 10_000;
 
 type Target = { path: string; query: string | null };
@@ -108,15 +111,20 @@ function toLinkError(error: unknown): LinkError {
   );
 }
 
-function send(response: ServerResponse, status: number, body: unknown): void {
+function send(
+  request: IncomingMessage,
+  response: ServerResponse,
+  status: number,
+  body: unknown,
+): void {
   if (response.destroyed) return;
   const bytes = new TextEncoder().encode(JSON.stringify(body));
   response.writeHead(status, {
     'content-type': 'application/json',
     'content-length': bytes.length,
     'cache-control': 'no-store',
-    // A refused request may have a body that nobody read.
-    ...(status === 200 ? {} : { connection: 'close' }),
+    // The rest of a body that nobody has read would be taken for the next request.
+    ...(request.complete ? {} : { connection: 'close' }),
   });
   response.end(bytes);
 }
@@ -213,7 +221,6 @@ export async function startLinkServer(
     if (!name) throw new LinkError('bad_request');
     const id = request.headers[SESSION_HEADER];
     const find = () => sessions.find(typeof id === 'string' ? id : '', pin);
-    if (name !== 'hello' && !find()) throw new LinkError('hello_needed');
 
     const body = calls[name].method === 'GET'
       ? queryInput(name, target.query)
@@ -236,13 +243,13 @@ export async function startLinkServer(
     closing.signal.addEventListener('abort', interrupt, { once: true });
     response.once('close', () => gone.abort());
     try {
-      send(response, 200, await answer(request, gone.signal));
+      send(request, response, 200, await answer(request, gone.signal));
     } catch (error) {
       const refusal = toLinkError(error);
       if (refusal.code === 'internal') {
         options.report?.(linkTarget(request.url)?.path ?? '', error);
       }
-      send(response, refusal.status, {
+      send(request, response, refusal.status, {
         error: refusal.code,
         message: refusal.message,
         ...(refusal.processed === undefined
@@ -264,6 +271,7 @@ export async function startLinkServer(
     handshakeTimeout: HANDSHAKE_MS,
     headersTimeout: HEADERS_MS,
     requestTimeout: REQUEST_MS,
+    keepAliveTimeout: BETWEEN_MS,
   }, (request, response) => {
     const work = serve(request, response).catch(() => {
       response.destroy();

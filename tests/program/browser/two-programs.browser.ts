@@ -7,6 +7,7 @@ import type { Browser } from '../../admin/web.ts';
 import { Cable } from '../cable.ts';
 import {
   addDevice,
+  afterCheckIn,
   appsAt,
   browserAt,
   calendarOf,
@@ -207,7 +208,7 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
 
     await step('both change one event while the link is cut', async () => {
       world.cable.cut();
-      await until(async () => {
+      await afterCheckIn(api, async () => {
         return (await api.call('GET /server')).link.state === 'down';
       }, 'Home to notice that the link is cut');
       const [mine, theirs] = [
@@ -254,7 +255,7 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
         await everywhere({ 'a.ics': 'Early lunch', 'b.ics': 'Dentist at one' });
         const lost = at('b', 'Dentist at four', 16);
         assertEquals(await two.save(world.away, 'b.ics', lost), 412);
-        const edit = await until(async () => {
+        const edit = await afterCheckIn(api, async () => {
           const { refused } = await api.call('GET /conflicts');
           return refused[0] ?? null;
         }, 'the refused edit at Home');
@@ -367,9 +368,12 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
         };
         await everywhere(all);
         for (const phone of [one, two]) {
-          phone.items.clear();
-          await phone.refresh(world.away);
-          assertEquals(phone.titles(), all);
+          // It names something that only the server before had. Home says at its next visit that nobody has it.
+          await afterCheckIn(api, async () => {
+            phone.items.clear();
+            await phone.refresh(world.away).catch(() => {});
+            return format(phone.titles()) === format(all);
+          }, 'the same on a phone that knows the server before');
         }
         await two.save(world.away, 'd.ics', at('d', 'From the new one', 17));
         await everywhere({ ...all, 'd.ics': 'From the new one' });
@@ -378,7 +382,7 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
 
     await step('the public server gets a new address', async () => {
       world.cable.move(NEW_FACADE_AT);
-      await until(async () => {
+      await afterCheckIn(api, async () => {
         const { link } = await api.call('GET /server');
         return link.state === 'down' && link.unanswered;
       }, 'nobody at the old address');

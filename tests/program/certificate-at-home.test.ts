@@ -64,7 +64,7 @@ class World {
     return made;
   }
 
-  ask(certificate: CertificateAtHome): Promise<number> {
+  ask(certificate: CertificateAtHome): Promise<number | null> {
     const call = (name: string, request: unknown) => {
       if (name === 'putTls') this.puts.push(request as PutTlsRequest);
       const nothing = { name: null, chain: null, keyPin: null };
@@ -89,7 +89,8 @@ class World {
 
 Deno.test('Home makes one key for its name, and says so each time', async () => {
   const world = new World();
-  const soon = await world.ask(world.certificate());
+  // Somebody may be waiting for it.
+  assertEquals(await world.ask(world.certificate()), 5000);
   await world.ask(world.certificate());
   const [first, second] = world.puts;
   assertEquals([first.name, first.mode], [NAME, 'production']);
@@ -98,7 +99,7 @@ Deno.test('Home makes one key for its name, and says so each time', async () => 
   await world.ask(world.certificate('other.example.org'));
   assertEquals(world.puts[2], { ...first, name: 'other.example.org' });
   world.deliver(await authority.server({ dns: NAME }));
-  assert(await world.ask(world.certificate()) > soon);
+  assertEquals(await world.ask(world.certificate()), null);
 });
 
 Deno.test('without a public name nothing is asked', async () => {
@@ -154,10 +155,10 @@ Deno.test('a renewal that fails is noticed soon, and the good certificate stays'
   world.state.wanted = { name: NAME, key: good.key, mode: 'production' };
   world.deliver(good);
   // As often while all is well as when something is wrong: Home hears of a failure only when it asks.
-  assert(await world.ask(certificate) <= 60_000);
+  assertEquals(await world.ask(certificate), null);
   assertEquals(certificate.view(true).state, 'ready');
   world.status = { ...world.status, state: 'failed', error: 'connection' };
-  assert(await world.ask(certificate) <= 60_000);
+  assertEquals(await world.ask(certificate), null);
   assertEquals(certificate.view(true), {
     state: 'failed',
     source: 'server',
@@ -258,7 +259,7 @@ Deno.test('a useless certificate with the right key never takes the place of a g
     const view = certificate.view(true);
     assert(view.state === 'failed' && view.reason === 'unusable', what);
     assertEquals(view.validUntil, lifetime(good.cert).to);
-    assert(pause <= 60_000);
+    assertEquals(pause, null);
   }
   // A key that is not the one of Home, though it says that everything is ready.
   world.deliver(await authority.server({ dns: NAME }));
@@ -311,7 +312,7 @@ Deno.test('a good certificate is never replaced by one that anybody signed', asy
   const chains = [forged.cert, signed, signed + other.root];
   for (const cert of chains) {
     world.deliver({ cert, key: good.key });
-    assert(await world.ask(certificate) <= 60_000);
+    assertEquals(await world.ask(certificate), null);
     assertEquals([certificate.credential, world.served], [good, [good]]);
     assertEquals(certificate.view(true), {
       state: 'failed',

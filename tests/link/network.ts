@@ -105,19 +105,41 @@ export class SimNetwork {
   /** For one process of Home. */
   transport(): LinkTransport {
     let session: string | null = null;
+    let isVisiting = false;
     return {
-      hello: async (state: State, signal) => {
-        const answer = await this.#send('hello', null, state, signal);
-        session = (answer as HelloResponse).session;
-        return answer as HelloResponse;
+      visit: async (work, signal) => {
+        if (isVisiting) throw new Error('two visits at a time');
+        if (!this.up || signal?.aborted) throw new LinkFailure('unreachable');
+        isVisiting = true;
+        let isCalling = false;
+        const send = async (...parts: Parameters<SimNetwork['send']>) => {
+          if (isCalling) throw new Error('two calls at a time');
+          isCalling = true;
+          try {
+            return await this.send(...parts);
+          } finally {
+            isCalling = false;
+          }
+        };
+        try {
+          return await work({
+            hello: async (state: State) => {
+              const answer = await send('hello', null, state, signal);
+              session = (answer as HelloResponse).session;
+              return answer as HelloResponse;
+            },
+            call: (name, request) =>
+              // deno-lint-ignore no-explicit-any
+              send(name as Name, session, request, signal) as Promise<any>,
+          });
+        } finally {
+          isVisiting = false;
+        }
       },
-      call: (name, request, signal) =>
-        // deno-lint-ignore no-explicit-any
-        this.#send(name as Name, session, request, signal) as Promise<any>,
     };
   }
 
-  #send(
+  send(
     name: Name,
     session: string | null,
     request: unknown,
@@ -159,11 +181,9 @@ export class SimNetwork {
     return [...this.#pending.values()].map(({ name }) => name);
   }
 
-  /** Only a long poll is open. */
+  /** Nobody waits for anything, and nothing is on its way. */
   isQuiet(): boolean {
-    const [id, ...more] = this.#pending.keys();
-    return this.queue.length === 0 && id !== undefined && more.length === 0 &&
-      this.#pending.get(id)!.name === 'changes' && this.#atFacade.has(id);
+    return this.queue.length === 0 && this.#pending.size === 0;
   }
 
   /** Home waits for something that was lost. */

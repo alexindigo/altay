@@ -6,7 +6,7 @@ import {
   type Credential,
   pinOfCertificate,
 } from '#altay/net/certificate.ts';
-import type { AllPage } from '#altay/net/link-calls.ts';
+import type { AllPage, CallName, RequestOf } from '#altay/net/link-calls.ts';
 import { connectPinned, LinkClient } from '#altay/net/link-client.ts';
 import {
   type LinkHandlers,
@@ -77,7 +77,7 @@ export type Fixture = {
   home: Credential;
   homePin: string;
   reports: [string, unknown][];
-  client(credential?: Credential): LinkClient;
+  client(credential?: Credential): OneByOne;
 };
 
 export async function withLink(
@@ -118,7 +118,8 @@ export async function withLink(
       home,
       homePin,
       reports,
-      client: (credential = home) => new LinkClient(peer, credential),
+      client: (credential = home) =>
+        new OneByOne(new LinkClient(peer, credential)),
     });
   } finally {
     await server.close();
@@ -164,5 +165,20 @@ export async function raw(
     });
   } finally {
     socket.destroy();
+  }
+}
+
+/** Each call as a visit of its own, for tests that are not about visits. */
+export class OneByOne {
+  constructor(readonly link: LinkClient) {}
+  hello(state: State, signal?: AbortSignal) {
+    return this.link.visit((calls) => calls.hello(state), signal);
+  }
+  call<Name extends Exclude<CallName, 'hello'>>(
+    name: Name,
+    request: RequestOf<Name>,
+    signal?: AbortSignal,
+  ) {
+    return this.link.visit((calls) => calls.call(name, request), signal);
   }
 }

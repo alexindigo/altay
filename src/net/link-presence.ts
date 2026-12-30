@@ -1,9 +1,8 @@
-// Whether Home is there, as the Facade sees it. Home opens every connection, and while the link is up it always has a
-// call open or begins the next one at once.
+// Whether Home is there, as the Facade sees it. Home opens every connection, and checks in every 5 minutes.
 import type { LinkHandlers } from './link-server.ts';
 
-/** Home can be busy with a large page between two calls, and rests for up to a minute after a failure. */
-const QUIET_MS = 90_000;
+/** Then two visits of Home are missing. */
+const QUIET_MS = 11 * 60_000;
 
 export type PresenceChange =
   /** `away`: milliseconds since the last call before. `null` for the first one. */

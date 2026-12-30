@@ -7,6 +7,7 @@ import { parseToken } from '#altay/store/token.ts';
 import {
   addToHome,
   allOf,
+  asking,
   event,
   giveDevice,
   login,
@@ -26,10 +27,10 @@ const BEHIND: Behind = { kind: 'behind', retryAfter: 60 };
 
 /** The link is up: asking brings everything from Home. */
 function connect({ home, facade }: Pair): void {
-  facade.store.setCatchUp(async () => {
+  facade.store.setCatchUp(asking(async () => {
     await importRevisions(facade.store, await home.held());
     return true;
-  });
+  }));
 }
 
 Deno.test('1 a listing without a token catches up while the link is up', async () => {
@@ -49,7 +50,7 @@ Deno.test('1 a listing does not wait for ever, and then shows what is here', asy
   const calendar = await both.atFacade();
   await calendar.put('x', event('u'), {});
   const { facade } = both;
-  facade.store.setCatchUp(() => Promise.resolve(false));
+  facade.store.setCatchUp(asking(() => Promise.resolve(false)));
   assertEquals(Object.keys(await shownIn(calendar)), ['x']);
 });
 
@@ -102,11 +103,11 @@ function slowFirst({ facade }: Pair, then: () => Promise<boolean>) {
   const slow = Promise.withResolvers<boolean>();
   const begun = Promise.withResolvers<void>();
   let calls = 0;
-  facade.store.setCatchUp(() => {
+  facade.store.setCatchUp(asking(() => {
     if (calls++ > 0) return then();
     begun.resolve();
     return slow.promise;
-  });
+  }));
   return { begun: begun.promise, answer: slow.resolve };
 }
 

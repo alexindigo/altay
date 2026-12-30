@@ -183,11 +183,12 @@ class StoredCollection implements Collection {
     if (token === null) return { kind: 'invalid-token' };
     const { catchUps } = this.#store;
     const { asked } = catchUps;
-    const isBehind = () =>
-      !this.#store.look((db) => covers(this.#store, db, token));
+    const isBehind = () => !this.#covers(token);
+    const { id } = this.#device;
     if (
-      isBehind() && !await catchUps.now() &&
-      catchUps.refuse(this.#device.id, this.path, asked, isBehind)
+      isBehind() && !catchUps.isJudged(id, this.path, text) &&
+      !await catchUps.now() &&
+      catchUps.refuse(id, this.path, asked, isBehind, text)
     ) return BEHIND;
     return await this.#store.read(async (db) => {
       const place = await this.#place(db);
@@ -195,11 +196,19 @@ class StoredCollection implements Collection {
     });
   }
 
+  #covers(token: NonNullable<ReturnType<typeof parseToken>>): boolean {
+    return this.#store.look((db) => covers(this.#store, db, token));
+  }
+
   /** For listings without a token: amendments 1 and 2 of the API. The refusals are read after waiting. */
   async #mustWait(): Promise<boolean> {
     const { catchUps } = this.#store;
     return !await catchUps.now() &&
-      catchUps.wasRefused(this.#device.id, this.path);
+      catchUps.wasRefused(
+        this.#device.id,
+        this.path,
+        (token) => this.#covers(parseToken(token)!),
+      );
   }
 
   async #place(db: Database): Promise<Open> {

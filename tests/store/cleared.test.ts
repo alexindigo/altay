@@ -22,6 +22,7 @@ import {
 } from '#altay/store/import.ts';
 import { loadRevision } from '#altay/store/revisions.ts';
 import {
+  asking,
   conflictsIn,
   DAY,
   dump,
@@ -491,7 +492,7 @@ Deno.test('a restored Home counts from when it had the version, or from now', as
 Deno.test('an object with an old deletion stays while its event was just replaced', async () => {
   await using both = await pair();
   const { home, facade, clock, entry } = both;
-  home.store.setCatchUp(() => Promise.resolve(true));
+  home.store.setCatchUp(asking(() => Promise.resolve(true)));
   const [here, there] = [await both.atHome(), await both.atFacade()];
   await here.put('x', event('u', 'first'), {});
   await exchange(both);

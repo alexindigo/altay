@@ -72,6 +72,18 @@ export async function until<T>(
   throw new Error(`waited in vain: ${what}`);
 }
 
+/** What is new on one side gets to the other when Home checks in. Looks each time after that. */
+export function afterCheckIn<T>(
+  browser: Browser,
+  look: () => Promise<T | null | false | undefined>,
+  what: string,
+): Promise<T> {
+  return until(async () => {
+    await browser.call('POST /server/check');
+    return await look() ?? null;
+  }, what);
+}
+
 /** It checks the name in the public DNS, where it leads to the Facade, at the port that stands for port 80. */
 export function startAuthority(
   plainPort: () => number,

@@ -29,6 +29,7 @@ import {
   shownIn,
   TestNode,
 } from '../store/setup.ts';
+import { Cable } from '../program/cable.ts';
 
 const HOME = 'a'.repeat(26);
 const FACADE = 'e'.repeat(26);
@@ -78,8 +79,10 @@ class Ends implements AsyncDisposable {
     await new LinkStore(this.home.store).pair({ ...peer, node });
   }
 
-  async connect(): Promise<void> {
-    const { url, pin } = pairedPeer(this.home.store)!;
+  /** `port`: of a cable, if there is one between them. */
+  async connect(port?: number): Promise<void> {
+    const { url: direct, pin } = pairedPeer(this.home.store)!;
+    const url = port === undefined ? direct : `https://127.0.0.1:${port}`;
     const own = await linkCredential(this.home.store);
     this.link = new HomeLink({
       store: new LinkStore(this.home.store),
@@ -115,7 +118,9 @@ class Ends implements AsyncDisposable {
   }
 }
 
-async function started(): Promise<{ ends: Ends; phone: Phone }> {
+async function started(
+  cable?: Cable,
+): Promise<{ ends: Ends; phone: Phone }> {
   await using parts = new AsyncDisposableStack();
   const ends = parts.use(new Ends());
   await ends.start();
@@ -123,7 +128,8 @@ async function started(): Promise<{ ends: Ends; phone: Phone }> {
   const entry = newEntry('work');
   const phone = await newPhone([entry]);
   await addToHome(ends.home, [entry], [phone]);
-  await ends.connect();
+  if (cable) cable.target.port = ends.server!.port;
+  await ends.connect(cable?.port);
   await ends.until(({ inSync }) => inSync);
   parts.move(); // now the test closes them
   return { ends, phone };
@@ -138,9 +144,10 @@ Deno.test('two nodes over TLS: a first exchange, then edits in both directions',
     await open(facade, phone, 'work'),
   ];
   await here.put('a', event('u', 'x'.repeat(100_000)), {});
-  // The Facade asks Home, and then has what Home has.
+  await ends.link!.checkNow();
   assertEquals(Object.keys(await shownIn(there)), ['a']);
   await there.put('b', event('v'), {});
+  // A read at Home asks the Facade.
   assertEquals(Object.keys(await shownIn(here)), ['a', 'b']);
   assertEquals(await shownIn(here), await shownIn(there));
   // A token of one node is understood by the other, which has caught up.
@@ -156,12 +163,13 @@ Deno.test('the link comes back by itself, and a read does not wait for a dead on
   await using _ = ends;
   const { port } = ends.server!;
   await ends.server!.close();
-  await ends.until(({ up }) => !up);
+  await ends.link!.checkNow();
+  assertEquals(ends.link!.status.up, false);
   const here = await open(ends.home, phone, 'work');
   await here.put('a', event('u'), {});
   assertEquals(Object.keys(await shownIn(here)), ['a']);
   await ends.start(port);
-  ends.link!.retry();
+  void ends.link!.checkNow();
   await ends.until(({ inSync }) => inSync);
   const there = await open(ends.facade, phone, 'work');
   assertEquals(Object.keys(await shownIn(there)), ['a']);
@@ -172,7 +180,31 @@ Deno.test('an unpaired Facade stops the link until somebody acts', async () => {
   await using _ = ends;
   ends.pairing.unpair();
   ends.server!.endSession();
+  void ends.link!.checkNow();
   const status = await ends.until(({ stopped }) => stopped);
   assertEquals([status.problem, status.up], ['refused', false]);
   assert(status.since >= 0);
+});
+
+Deno.test('a line that loses each connection beside another one or directly after it does not matter', async () => {
+  using cable = new Cable();
+  cable.losesWithin = 900;
+  const { ends, phone } = await started(cable);
+  await using _ = ends;
+  const [here, there] = [
+    await open(ends.home, phone, 'work'),
+    await open(ends.facade, phone, 'work'),
+  ];
+  // Changes one after the other, reads that ask the Facade, and somebody in the pages, all at once.
+  for (let i = 0; i < 4; i++) {
+    await there.put(`away${i}`, event(`v${i}`), {});
+    const asked = ends.link!.checkNow();
+    await here.put(`home${i}`, event(`u${i}`), {});
+    const [shown] = await Promise.all([shownIn(here), shownIn(here), asked]);
+    assert(`away${i}` in shown);
+  }
+  await ends.link!.checkNow();
+  assertEquals(await shownIn(here), await shownIn(there));
+  assertEquals([cable.lost, ends.link!.status.cause], [0, null]);
+  assert(cable.made >= 5);
 });

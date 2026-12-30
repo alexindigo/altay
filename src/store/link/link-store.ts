@@ -144,6 +144,13 @@ export class LinkStore {
     return this.#look((db) => outgoing(db, after, this.#limits));
   }
 
+  /** Is there something for the peer after this position? A start of this node is nothing that anybody waits for. */
+  hasUnsent(after: Cut): boolean {
+    const page = this.outgoing(after);
+    return page !== 'full-needed' &&
+      page.entries.some(({ type }) => type !== 'started');
+  }
+
   onGrowth(listener: () => void): () => void {
     let last = this.head();
     return this.#store.onCommit(() => {

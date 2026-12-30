@@ -4,6 +4,7 @@ import {
   calls,
   enrollRequest,
   position,
+  PROTOCOL,
 } from '#altay/net/link-calls.ts';
 import { LinkError, linkErrorOf } from '#altay/net/link-error.ts';
 import { Sessions } from '#altay/net/sessions.ts';
@@ -101,9 +102,8 @@ Deno.test('position', () => {
 });
 
 Deno.test('changes waits 30 seconds at most', () => {
-  const request = { after: null, wait: 30, rejected: [] };
+  const request = { after: null, rejected: [] };
   assertEquals(calls.changes.request(request), request);
-  assertThrows(() => calls.changes.request({ ...request, wait: 31 }), BadShape);
 });
 
 Deno.test('putTls takes a DNS name in lower case', () => {
@@ -127,7 +127,7 @@ Deno.test('putTls takes a DNS name in lower case', () => {
 });
 
 Deno.test('enrollRequest takes any text as a try', () => {
-  const request = { secret: '', node: HOME, protocols: [1] };
+  const request = { secret: '', node: HOME, protocols: [PROTOCOL] };
   assertEquals(enrollRequest(request), request);
   assertThrows(() => enrollRequest({ ...request, secret: null }), BadShape);
 });

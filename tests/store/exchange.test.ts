@@ -6,6 +6,7 @@ import { clean } from '#altay/store/clean.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import {
   addToHome,
+  asking,
   conflictsIn,
   DAY,
   event,
@@ -176,7 +177,7 @@ async function settle(random: Random, both: Pair, id: string): Promise<void> {
 async function quickPair(): Promise<Pair> {
   const both = await pair();
   for (const node of [both.home, both.facade]) {
-    node.store.setCatchUp(() => Promise.resolve(true));
+    node.store.setCatchUp(asking(() => Promise.resolve(true)));
   }
   // The ordinary clean-up only. Deleted conflicts have histories of their own.
   await changeSettings(both.home.store, { conflictDays: 100_000 });

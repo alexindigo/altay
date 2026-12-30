@@ -8,6 +8,7 @@ import { rows } from '#altay/store/database.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import {
   addToHome,
+  asking,
   conflictsIn,
   DAY,
   etagOf,
@@ -41,7 +42,7 @@ async function apart(work: (both: Case) => Promise<void>): Promise<void> {
   await exchange(both);
   both.clock.tick();
   await work({ ...both, h, f, x });
-  both.home.store.setCatchUp(always);
+  both.home.store.setCatchUp(asking(always));
   await requireConsistent(both.home);
   await requireConsistent(both.facade);
 }
@@ -73,7 +74,7 @@ const heldAt = (node: TestNode, { entry }: Case) =>
 /** Without the 5 seconds, as if the link answered at once. */
 async function cleanBoth({ home, facade }: Case): Promise<void> {
   for (const node of [home, facade]) {
-    node.store.setCatchUp(() => Promise.resolve(true));
+    node.store.setCatchUp(asking(() => Promise.resolve(true)));
     await clean(node.store);
     node.store.setCatchUp(null);
   }
@@ -260,7 +261,7 @@ Deno.test('case 34: a calendar is removed and one with the same name is created'
   // It has the calendar now, but only catching up proves that nothing is missing.
   const early = await open(facade, phone, next.path);
   assertEquals((await early.list()).kind, 'behind');
-  facade.store.setCatchUp(() => Promise.resolve(true));
+  facade.store.setCatchUp(asking(() => Promise.resolve(true)));
   assertEquals(await shownIn(early), { b });
   assertNotEquals(next.id, entry.id);
   await requireConsistent(home);
@@ -279,7 +280,7 @@ Deno.test('case 36: of two lost edits only the first arrived, and a deletion nam
     assertEquals(await shownIn(f), {});
     await facade.confirm();
     both.clock.tick(181 * DAY);
-    facade.store.setCatchUp(() => Promise.resolve(true));
+    facade.store.setCatchUp(asking(() => Promise.resolve(true)));
     await clean(facade.store);
     assertEquals(await shownIn(f), {});
     assertEquals(await heldAt(facade, both), []);

@@ -6,6 +6,7 @@ import { rows } from '#altay/store/database.ts';
 import { importRevisions } from '#altay/store/import.ts';
 import {
   addToHome,
+  asking,
   DAY,
   giveDevice,
   listOf,
@@ -271,7 +272,7 @@ async function runWorlds(
         await own?.nodes[Symbol.asyncDispose]();
         const nodes = await make();
         for (const { store } of [nodes.home, nodes.facade ?? nodes.home]) {
-          store.setCatchUp(() => Promise.resolve(true));
+          store.setCatchUp(asking(() => Promise.resolve(true)));
         }
         lanes.set(lane, own = { nodes, phone: nodes.phone, used: 0 });
       }

@@ -43,7 +43,12 @@ import type { Administration, Visitor } from './administration.ts';
 import { endedCookie, sessionCookie } from './browser.ts';
 import type { Call, Route, RouteName } from './handler.ts';
 import { isReady, viewOverview, viewServer } from './overview.ts';
-import { moveServer, pairServer, unpairServer } from './pairing.ts';
+import {
+  checkServer,
+  moveServer,
+  pairServer,
+  unpairServer,
+} from './pairing.ts';
 import { Refusal } from './refusal.ts';
 import * as shapes from './shapes.ts';
 import type {
@@ -390,6 +395,10 @@ export const ROUTES: { readonly [Name in RouteName]: Route<Name> } = {
   ),
   'PUT /server/address': admin(shapes.serverAddress, async ({ home, body }) => {
     await moveServer(home.server, body.address);
+    return serverOf(home);
+  }),
+  'POST /server/check': admin(nothing, async ({ home }) => {
+    await checkServer(home.server);
     return serverOf(home);
   }),
   'DELETE /server': admin(shapes.removeServer, async ({ home, body }) => {

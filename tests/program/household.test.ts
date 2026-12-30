@@ -23,6 +23,7 @@ import {
 } from '#altay/store/link/keep.ts';
 import {
   addDevice,
+  afterCheckIn,
   browserAt,
   calendarOf,
   Household,
@@ -170,7 +171,8 @@ Deno.test('the public name leads to Home for Home itself, and the link has an ad
     await house.stopFacade();
     house.facadeAt = NEW_FACADE_AT;
     await house.startFacade();
-    await until(
+    await afterCheckIn(
+      browser,
       async () => (await linkOf(browser))?.unanswered,
       'nobody at the old address',
     );
@@ -440,7 +442,7 @@ Deno.test('a database that was put back by hand waits for the admin, also after 
     assert(await asks(browser));
     await house.startFacade();
     await browser.call('POST /recovery/confirm');
-    await until(async () => {
+    await afterCheckIn(browser, async () => {
       const state = await browser.call('GET /recovery');
       return state.state === 'review' && !state.waiting;
     }, 'everything from the Facade');
@@ -489,7 +491,7 @@ Deno.test('a renewal that fails is in the log once, and both go on with the good
   await folder.run(async (home) => {
     const browser = browserAt(home);
     await browser.signIn('anna', PASSWORD);
-    const { validUntil, reason } = await until(async () => {
+    const { validUntil, reason } = await afterCheckIn(browser, async () => {
       const { certificate } = await browser.call('GET /server');
       return certificate.state === 'failed' && certificate;
     }, 'the failure in the pages');

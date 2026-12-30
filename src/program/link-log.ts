@@ -5,7 +5,7 @@ import type { LinkStatus } from '#altay/link/home.ts';
 import type { PresenceChange } from '#altay/net/link-presence.ts';
 import type { Details, Log } from './log.ts';
 
-/** On Home. One for each connection to one address. */
+/** On Home. One for each address. A visit where all went well is only told at the level `debug`. */
 export class LinkLog {
   readonly #log: Log;
   /** Since when it is down, if that is known and was not said yet to be over. */
@@ -13,6 +13,7 @@ export class LinkLog {
   #isUp = false;
   /** The reason of this outage is in the log. */
   #isTold = false;
+  #lastExchange: number | null = null;
 
   /** `downSince`: of the connection that this one takes the place of. */
   constructor(log: Log, downSince: number | null = null) {
@@ -21,7 +22,16 @@ export class LinkLog {
   }
 
   /** `since`: since when it is up or down. */
-  note({ up, since, cause }: Pick<LinkStatus, 'up' | 'since' | 'cause'>): void {
+  note(
+    { up, since, cause, lastExchange }: Pick<
+      LinkStatus,
+      'up' | 'since' | 'cause' | 'lastExchange'
+    >,
+  ): void {
+    if (up && lastExchange !== this.#lastExchange) {
+      this.#lastExchange = lastExchange;
+      this.#log.debug('link-checked');
+    }
     const wasUp = this.#isUp;
     this.#isUp = up;
     if (up) {

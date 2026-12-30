@@ -1,4 +1,5 @@
 // What Home does after a failure. See the table in section 8.4 of the Home-Facade API.
+import type { Id } from '#altay/contract/ids.ts';
 import type { CallName } from '#altay/net/link-calls.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import { UnexpectedRollback } from '#altay/store/link/exchange.ts';
@@ -36,19 +37,27 @@ export type LinkProblem =
 
 /** Why the link is down, for the log. */
 export type Cause = {
-  /** The call that failed. `null` when something else did. */
-  call: CallName | null;
-  /** Milliseconds from the call to its end. */
+  /** The call that failed, or the way to the Facade before the first one. `null` when something else did. */
+  call: CallName | 'connect' | null;
+  /** Milliseconds from its beginning to its end. */
   waited: number;
   /** Fixed words, never content or names. */
   end: string;
 };
 
+/** Home cannot open them, and must not lose them without asking (10.1). */
+export class Unrecoverable extends Error {
+  override name = 'Unrecoverable';
+  constructor(readonly collections: Id[]) {
+    super('Home cannot open some of the calendars or address books');
+  }
+}
+
 /** How a session ended, in words. */
 export function endOf(error: unknown): string {
   if (
     error instanceof LinkError || error instanceof LinkFailure ||
-    error instanceof StartAgain
+    error instanceof StartAgain || error instanceof Unrecoverable
   ) return error.message;
   if (error instanceof StorageFullError) return 'no space left at Home';
   if (error instanceof UnexpectedRollback) {
@@ -62,15 +71,17 @@ export function endOf(error: unknown): string {
 
 export type Reaction = {
   problem: LinkProblem | null;
-  /** Milliseconds until the next `hello`. `null`: not before the admin acts. */
+  /** Milliseconds until the next visit. `null`: not before the admin acts. */
   pause: number | null;
 };
 
 const MINUTE = 60_000;
+export const FIRST_PAUSE_MS = 5000;
+const PAUSES = [FIRST_PAUSE_MS, 15_000, MINUTE];
 
-/** Grows with the number of failures since the last success: 1, 2, 4 seconds and so on, at most a minute. */
+/** `failures`: since the last good visit. After the first ones Home comes as often as when all is well. */
 export function pauseAfter(failures: number): number {
-  return Math.min(MINUTE, 1000 * 2 ** Math.max(0, failures - 1));
+  return PAUSES[failures - 1] ?? 5 * MINUTE;
 }
 
 /** The session must begin again at `hello`, and nothing is wrong. */
@@ -103,8 +114,7 @@ export function reactTo(error: unknown, failures: number): Reaction {
         return { problem: 'facade-full', pause: MINUTE };
       case 'hello_needed':
       case 'full_needed':
-      case 'wrong_cut':
-        return startAgain(failures);
+        return again(null);
       default:
         return again('failed');
     }
@@ -121,14 +131,14 @@ export function reactTo(error: unknown, failures: number): Reaction {
         return again('failed');
     }
   }
-  if (error instanceof StartAgain) return startAgain(failures);
+  if (error instanceof StartAgain) return again(null);
   if (error instanceof UnexpectedRollback) return again('unexpected-rollback');
   if (error instanceof FalsePositionError) return again('false-marks');
   return again('failed');
 }
 
-/** At once, but not again and again. */
-const startAgain = (failures: number): Reaction => ({
-  problem: null,
-  pause: failures <= 1 ? 0 : pauseAfter(failures - 1),
-});
+/** Nothing is wrong, but the visit has to go on at `hello`. Once in each visit: a second time counts as a failure. */
+export function beginsAgain(error: unknown): boolean {
+  return error instanceof StartAgain || error instanceof LinkError &&
+      (error.code === 'hello_needed' || error.code === 'full_needed');
+}

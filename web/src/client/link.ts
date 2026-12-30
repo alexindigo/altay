@@ -11,12 +11,15 @@ import type { Formats } from './format.ts';
 const MINUTE = 60_000;
 
 export type LinkView = {
-  look: 'local' | 'linked' | 'down' | 'retry';
+  /** `first`: Home has not been there yet, so nothing is known. */
+  look: 'local' | 'linked' | 'first' | 'down' | 'retry';
   title: string;
   status: string;
   /** Nothing below the shore when there is no public server. */
   record: {
-    lastSync: string;
+    /** What matters most about the check-ins: the next one, or while the server is out of reach the last good one. */
+    first: string;
+    second: string | null;
     from: string;
     to: string;
     minutes: Minute[];
@@ -43,9 +46,9 @@ export function describeMinutes(
   at: (index: number) => string,
 ): string {
   const notUp = spans(minutes).filter(({ kind }) => kind !== 'up');
-  if (!notUp.length) return 'Connected throughout.';
+  if (!notUp.length) return 'In order throughout.';
   return notUp.map(({ kind, from, to }) => {
-    const what = kind === 'down' ? 'Disconnected' : 'No reading';
+    const what = kind === 'down' ? 'Out of reach' : 'No reading';
     if (from === 0 && to === minutes.length) return `${what} throughout.`;
     if (to === minutes.length) return `${what} since ${at(from)}.`;
     return `${what} from ${at(from)} until ${at(to)}.`;
@@ -69,38 +72,56 @@ export function describeLink(
   }
   const start = now - (link.minutes.length - 1) * MINUTE;
   const at = (index: number) => formats.time(start + index * MINUTE);
+  const isDown = link.state === 'down';
+  const next = link.nextCheck === null
+    ? null
+    : `Next ${isDown ? 'try' : 'check'} at ${formats.time(link.nextCheck)}`;
+  const last = link.lastSync === null
+    ? 'No check since Home started'
+    : `Last check ${formats.moment(link.lastSync, now)}`;
   const record = {
-    lastSync: link.lastSync === null
-      ? 'No sync since Home started'
-      : `Last sync ${formats.moment(link.lastSync, now)}`,
+    first: isDown ? last : next ?? last,
+    second: isDown ? next : null,
     from: at(0),
     to: at(link.minutes.length - 1),
     minutes: link.minutes,
     summary: describeMinutes(link.minutes, at),
     someUnknown: link.minutes.includes('unknown'),
   };
-  const since = formats.moment(link.since, now);
-  if (link.state === 'down') {
+  if (isDown) {
     return {
-      look: link.retrying ? 'retry' : 'down',
-      title: link.retrying ? 'Reconnecting' : 'The link is down',
-      status: `Disconnected since ${since}`,
+      look: link.checking ? 'retry' : 'down',
+      title: 'The public server cannot be reached',
+      status: link.checking
+        ? 'Trying now'
+        : `Since ${formats.moment(link.since, now)}`,
       record,
     };
   }
-  const returned = link.minutes.includes('down');
   const waits = context.certificate === 'waiting' ||
     context.certificate === 'failed';
   return {
-    look: 'linked',
-    title: waits || !link.inSync
-      ? 'The link is up'
-      : returned
+    look: link.lastSync === null ? 'first' : 'linked',
+    title: link.lastSync === null
+      ? 'The first check is under way'
+      : !link.inSync
+      ? 'Changes are on their way'
+      : waits
+      ? 'The public server answers'
+      : link.minutes.includes('down')
       ? 'Back in sync'
       : 'Everything is in sync',
-    status: returned ? `Reconnected at ${since}` : 'Connected',
+    status: link.checking ? 'Checking now' : checkedAgo(link.lastSync, now),
     record,
   };
+}
+
+/** `null`: never. */
+function checkedAgo(last: Timestamp | null, now: Timestamp): string {
+  if (last === null) return 'Not checked yet';
+  const minutes = Math.floor((now - last) / MINUTE);
+  if (minutes < 1) return 'Checked just now';
+  return `Checked ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} ago`;
 }
 
 export const problemWords: Record<
@@ -132,7 +153,7 @@ export const problemWords: Record<
       'It is not the public server that Home was paired with, so Home sends it nothing. Check the address. If you have set the public server up again, remove the pairing and pair it.',
   },
   failed: {
-    title: 'The link has stopped',
+    title: 'The two servers do not understand each other',
     text:
       'The public server gave an answer that Home does not understand. Restart Altay on both machines.',
   },

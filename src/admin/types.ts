@@ -52,6 +52,7 @@
 // |    |                                    |         |                  |               | own_address                                 |
 // | 49 | PUT    /server/address             | Admin   | ServerAddress    | Server        | not_paired, bad_address, public_name,       |
 // |    |                                    |         |                  |               | own_address                                 |
+// | 50 | POST   /server/check               | Admin   |                  | Server        | not_paired                                  |
 // | 41 | DELETE /server                     | Admin   | RemoveServer     | Server        | not_paired                                  |
 // | 42 | GET    /recovery                   | Admin   |                  | Recovery      |                                             |
 // | 43 | POST   /recovery/accept-loss       | Admin   | AcceptLoss       | Recovery      | changed                                     |
@@ -461,15 +462,17 @@ export type Link =
      */
     address: string | null;
     port: number;
-    /** Only while it is `down`: at the last try nobody answered there. */
+    /** At the last try nobody answered there. */
     unanswered: boolean;
     /** Since when it is up or down. */
     since: Timestamp;
-    /** Only while it is `down`: Home is trying to connect just now. `false` between two tries. */
-    retrying: boolean;
+    /** Home is at the public server just now, or on the way there. */
+    checking: boolean;
+    /** When it checks in again, if nothing happens before. `null` while it does, and when it has stopped. */
+    nextCheck: Timestamp | null;
     /**
-     * The last completed exchange, also while the link is down. `null`: none since Home started. It does not remember
-     * whether there was one before.
+     * When Home last checked in and both had everything, also while the link is down. `null`: not since Home started. It
+     * does not remember whether it did before.
      */
     lastSync: Timestamp | null;
     /** As far as Home knows, nothing waits in either direction. */
@@ -481,7 +484,10 @@ export type Link =
     minutes: Minute[];
   };
 
-/** `down`: not connected for at least a part of the minute. `unknown`: Home was not running or not paired. */
+/**
+ * `up`: from one good check-in to the next. `down`: out of reach for at least a part of the minute. `unknown`: Home was
+ * not running, not paired, or had not been there yet.
+ */
 export type Minute = 'up' | 'down' | 'unknown';
 
 export type LinkProblem =
@@ -831,6 +837,8 @@ export type Routes = {
   'GET /server': { request: null; answer: Server };
   'POST /server': { request: PairServer; answer: Server };
   'PUT /server/address': { request: ServerAddress; answer: Server };
+  /** Home checks in now. Answers when it has been there, or could not get there, or after 20 seconds. */
+  'POST /server/check': { request: null; answer: Server };
   'DELETE /server': { request: RemoveServer; answer: Server };
   'GET /recovery': { request: null; answer: Recovery };
   'POST /recovery/accept-loss': { request: AcceptLoss; answer: Recovery };

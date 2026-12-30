@@ -12,14 +12,14 @@ function logged(since: number | null = null) {
 
 Deno.test('an outage is one line when it begins, with the reason, and one when it ends, with its length', () => {
   const { lines, link } = logged();
-  link.note({ up: false, since: 0, cause: null });
-  link.note({ up: true, since: 1_000, cause: null });
-  link.note({ up: true, since: 1_000, cause: null });
+  link.note({ lastExchange: null, up: false, since: 0, cause: null });
+  link.note({ lastExchange: null, up: true, since: 1_000, cause: null });
+  link.note({ lastExchange: null, up: true, since: 1_000, cause: null });
   for (const waited of [15_000, 15_000, 30_000]) {
     const cause = { call: 'changes', waited, end: SILENT } as const;
-    link.note({ up: false, since: 9_000, cause });
+    link.note({ lastExchange: null, up: false, since: 9_000, cause });
   }
-  link.note({ up: true, since: 241_000, cause: null });
+  link.note({ lastExchange: null, up: true, since: 241_000, cause: null });
   assertEquals(lines, [
     'info link-up',
     `info link-down call=changes waited="15 s" end="${SILENT}"`,
@@ -27,16 +27,27 @@ Deno.test('an outage is one line when it begins, with the reason, and one when i
   ]);
 });
 
+Deno.test('a visit where all went well is only told to whoever wants to know everything', () => {
+  for (const [level, expected] of [['info', 1], ['debug', 4]] as const) {
+    const lines: string[] = [];
+    const link = new LinkLog(createLog(level, (line) => lines.push(line)));
+    for (const lastExchange of [1, 1, 2, 3]) {
+      link.note({ up: true, since: 1, cause: null, lastExchange });
+    }
+    assertEquals(lines.length, expected);
+  }
+});
+
 Deno.test('a link that does not come up at the start says why', () => {
   const { lines, link } = logged();
-  link.note({ up: false, since: 0, cause: null });
+  link.note({ lastExchange: null, up: false, since: 0, cause: null });
   const cause = {
     call: null,
     waited: 0,
     end: 'something failed at Home itself',
   };
-  link.note({ up: false, since: 0, cause });
-  link.note({ up: true, since: 60_000, cause: null });
+  link.note({ lastExchange: null, up: false, since: 0, cause });
+  link.note({ lastExchange: null, up: true, since: 60_000, cause: null });
   assertEquals(lines, [
     'info link-down end="something failed at Home itself"',
     'info link-up after="1 min"',
@@ -45,14 +56,14 @@ Deno.test('a link that does not come up at the start says why', () => {
 
 Deno.test('a link that Home closes says so, and the one after it knows since when it was down', () => {
   const first = logged();
-  first.link.note({ up: true, since: 0, cause: null });
-  first.link.note({ up: false, since: 5_000, cause: null });
+  first.link.note({ lastExchange: null, up: true, since: 0, cause: null });
+  first.link.note({ lastExchange: null, up: false, since: 5_000, cause: null });
   assertEquals(first.lines, [
     'info link-up',
     'info link-down end="closed by Home"',
   ]);
   const next = logged(5_000);
-  next.link.note({ up: true, since: 7_000, cause: null });
+  next.link.note({ lastExchange: null, up: true, since: 7_000, cause: null });
   assertEquals(next.lines, ['info link-up after="2 s"']);
 });
 
