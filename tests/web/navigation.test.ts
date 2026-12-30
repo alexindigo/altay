@@ -60,6 +60,33 @@ function fakeBrowser(hash = '') {
 
 const lost = { title: 'Lost?', text: 'Yes', leave: 'Leave' };
 
+Deno.test('who has nothing to lose any more ends only the own question', () => {
+  const browser = fakeBrowser('#/devices/a');
+  const navigation = createNavigation(browser);
+  const other = { ...lost, title: 'And this?' };
+  const endForm = navigation.protect(() => lost);
+  const endSetup = navigation.protect(() => other);
+  navigation.open('#/');
+  // The latest first. While somebody is asked, it can end.
+  assertEquals(navigation.question.get(), other);
+  endSetup();
+  assertEquals(navigation.question.get(), lost);
+  assertEquals(navigation.guarded(), true);
+  navigation.stay();
+  endForm();
+  endForm();
+  assertEquals(navigation.guarded(), false);
+  navigation.open('#/');
+  assertEquals(navigation.place.get(), '#/');
+  // What a page that is gone ends late does not touch the page after it.
+  const late = navigation.protect(() => lost);
+  navigation.release();
+  navigation.open('#/people');
+  navigation.protect(() => other);
+  late();
+  assertEquals(navigation.guarded(), true);
+});
+
 Deno.test('links, Back and Forward are followed', () => {
   const browser = fakeBrowser('#/');
   const navigation = createNavigation(browser);

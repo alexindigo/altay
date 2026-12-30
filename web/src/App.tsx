@@ -260,13 +260,14 @@ export function App(
   const place = track(navigation.place);
   const question = track(navigation.question);
   const unsaved = new Set<object>();
+  let endGuard = () => {};
   let first = true;
 
   function formChanged(form: object, has: boolean): void {
     if (has) unsaved.add(form);
     else if (!unsaved.delete(form)) return;
-    if (unsaved.size) navigation.protect(() => text.unsaved);
-    else navigation.release();
+    endGuard();
+    if (unsaved.size) endGuard = navigation.protect(() => text.unsaved);
   }
 
   /** The window is named after the page, and the focus goes to it, except right after loading. */
