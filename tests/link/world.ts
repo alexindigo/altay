@@ -30,7 +30,7 @@ import {
 } from '#altay/store/link/exchange.ts';
 import type { FalseRemovals } from '#altay/store/link/take-over.ts';
 import { confirmRestore } from '#altay/store/admin/restores.ts';
-import { readNode, type Role } from '#altay/store/log.ts';
+import { isAhead, readNode, type Role } from '#altay/store/log.ts';
 import { AccessLostError } from '#altay/store/place.ts';
 import { splitMarks } from '#altay/store/revisions.ts';
 import { NotFilledError } from '#altay/store/vault.ts';
@@ -310,7 +310,11 @@ export class World implements Names {
         if (this.attack?.all) this.attack.all(page);
         else if (!this.#believes) this.#lieInAll(page);
         if (this.#takesFalsePosition()) {
-          page.revisions.push(this.revisionAhead(1));
+          const one = this.revisionAhead(1);
+          // Home may have used the position when the page arrives. Then a key that nobody has would lead to the question
+          // whether to give the calendar up: a lie that Home has to believe after a restore.
+          if (this.#believes) one.key = this.#keyOf(one.collection) ?? one.key;
+          page.revisions.push(one);
           if (this.clock % 2) {
             page.refused.push(refusedAt(page.revisions.pop()!));
           }
@@ -713,12 +717,24 @@ export class World implements Names {
     };
   }
 
+  /** The newest one. Whoever controls the Facade reads its ID in every version. */
+  #keyOf(id: Id): Id | undefined {
+    return this.home.picture.roots.get(id)?.at(-1);
+  }
+
   tookPage(positions: readonly Position[], isRefused: boolean): void {
     if (this.attack !== null) return;
     if (isRefused) this.count('page with a false position refused');
     const wrong = positions.filter((at) => this.#claimed.has(at));
     if (isRefused && wrong.length === 0) {
       this.fail('9-refuses', 'Home refuses an honest page');
+    }
+    // Home only goes on, so it had not reached it before either.
+    const { run } = this.home.store;
+    const isStillAhead = (at: Position) =>
+      this.home.look((db) => isAhead(db, run, at));
+    if (!isRefused && wrong.some(isStillAhead)) {
+      this.fail('9-ahead', 'Home takes a position that it will use itself');
     }
     const { quarantined } = this.home.picture;
     if (wrong.some((at) => quarantined.has(at))) {

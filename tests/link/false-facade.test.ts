@@ -2,6 +2,7 @@
 // but nothing it says makes Home delete anything for good or take access away. See the Home-Facade API, amendment 25.
 import { assert, assertEquals } from '@std/assert';
 import type { Id } from '#altay/contract/ids.ts';
+import type { Revision } from '#altay/contract/revision.ts';
 import type { AllPage, HelloResponse } from '#altay/net/link-calls.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { rows } from '#altay/store/database.ts';
@@ -371,3 +372,52 @@ for (const by of [1, 3]) {
     });
   });
 }
+
+/** After `altay restore`, up to the moment when the first page of everything is on its way to Home. */
+async function untilFirstPage(w: World): Promise<void> {
+  const isPage = () =>
+    w.network.queue.some(({ to, name }) => to === 'home' && name === 'all');
+  for (let i = 0; i < 40 && !isPage(); i++) await w.deliver();
+  assert(isPage());
+}
+
+Deno.test('the simulated Facade does not ask for a calendar while Home has to believe it', async () => {
+  await withWorld(async (w) => {
+    await putBack(w, true);
+    // One page with a version at the next position of Home. When it arrives, Home has used that position.
+    await w.setLink(false);
+    await w.step({ op: 'lie', a: 0, b: 0, c: 1, t: 0 });
+    await w.setLink(true);
+    await untilFirstPage(w);
+    assertEquals(w.counts.get('false position sent'), 1);
+    const [phone] = w.phones;
+    w.edit(phone, P, 'v');
+    await w.sync(phone, P, { read: false });
+    await w.settle();
+    assertEquals([...w.given], []);
+  });
+});
+
+Deno.test('after a restore a version that nobody can open only leads to a question', async () => {
+  await withWorld(async (w) => {
+    const id = await putBack(w, true);
+    const before = belongings(w, id);
+    const forged: Revision = {
+      ...w.revisionAhead(1),
+      rev: `${w.facade.store.run}.${2 ** 30}`,
+      key: newId(),
+    };
+    w.attack = { all: ({ revisions }) => void revisions.push(forged) };
+    await again(w);
+    const { problem, stopped, unrecoverable } = w.home.home!.status;
+    assertEquals([problem, stopped], ['unrecoverable', true]);
+    assertEquals(unrecoverable, [forged.collection]);
+    assertEquals(belongings(w, id), before);
+    // Without a "yes" of the admin the exchange goes on as soon as the Facade is honest and Home tries again.
+    w.attack = null;
+    await w.crash('home');
+    await w.calm();
+    requireAsBefore(w, id);
+    assertEquals([...w.given], []);
+  });
+});
