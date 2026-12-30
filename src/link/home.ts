@@ -117,9 +117,9 @@ export class HomeLink {
   readonly #stop = new AbortController();
   /** Rings when `#due` has changed. */
   readonly #bell = new Bell();
-  /** When the next visit begins. `null`: not before somebody asks. */
-  #due: number | null = 0;
-  /** When the last visit ended. */
+  /** When the next visit begins, by the steady clock. `null`: not before somebody asks. */
+  #due: number | null = null;
+  /** When the last visit ended, by the steady clock. */
   #lastEnd = -Infinity;
   #running: Promise<void> | null = null;
   #failures = 0;
@@ -127,8 +127,9 @@ export class HomeLink {
   #asking: (() => void)[] = [];
   /** The call that an error came from. */
   readonly #failed = new WeakMap<object, Pick<Cause, 'call' | 'waited'>>();
-  /** It outlives a visit, but not a failure. */
-  #hasSession = false;
+  /** The run of the store in which the session began. It outlives a visit, but neither a failure nor that run. */
+  #sessionRun: Id | null = null;
+  /** By the steady clock. */
   #lastHello = -Infinity;
   /** Up to where the Facade has this log. */
   #peerHas: Cut;
@@ -179,7 +180,7 @@ export class HomeLink {
 
   start(): void {
     if (this.#running !== null) return;
-    this.#due = this.#timing.now();
+    this.#due = this.#timing.steady();
     const stopListening = this.#store.onGrowth(() => this.#grown());
     this.#store.catchUp(() => this.#catchUp());
     this.#running = this.#run().finally(() => {
@@ -241,19 +242,39 @@ export class HomeLink {
   /** The next visit begins in `ms`, if it was not to begin sooner. */
   #dueIn(ms: number): void {
     const at = Math.max(
-      this.#timing.now() + ms,
+      this.#timing.steady() + ms,
       this.#lastEnd + DISTANCE_MS,
     );
     if (this.#due !== null && this.#due <= at) return;
     this.#due = at;
-    if (!this.#status.checking) this.#set({ next: at });
+    if (!this.#status.checking) this.#set({ next: this.#next });
     this.#bell.ring();
+  }
+
+  /** When the next visit begins, by the clock that people see. */
+  get #next(): number | null {
+    if (this.#due === null) return null;
+    const left = this.#due - this.#timing.steady();
+    return Math.round(this.#timing.now() + left);
+  }
+
+  #since(from: number): number {
+    return Math.round(this.#timing.steady() - from);
+  }
+
+  /** What was asked for during the visit keeps its distance too. */
+  #noteEnd(): void {
+    this.#lastEnd = this.#timing.steady();
+    if (this.#due === null) return;
+    this.#due = Math.max(this.#due, this.#lastEnd + DISTANCE_MS);
   }
 
   async #untilDue(): Promise<void> {
     const { signal } = this.#stop;
     while (!signal.aborted) {
-      const left = this.#due === null ? null : this.#due - this.#timing.now();
+      const left = this.#due === null
+        ? null
+        : this.#due - this.#timing.steady();
       if (left !== null && left <= 0) return;
       await (left === null
         ? this.#bell.next(signal)
@@ -270,7 +291,7 @@ export class HomeLink {
       this.#due = null;
       this.#set({ checking: true, next: null });
       const result = await this.#visit();
-      this.#lastEnd = this.#timing.now();
+      this.#noteEnd();
       if (!signal.aborted) {
         if ('error' in result) this.#hasFailed(result.error);
         else this.#hasSucceeded(result.pause);
@@ -286,9 +307,9 @@ export class HomeLink {
   #hasSucceeded(pause: number | null): void {
     this.#failures = 0;
     const { clockDifference } = this.#status;
-    const age = this.#timing.now() - this.#lastHello;
+    const age = this.#since(this.#lastHello);
     const isWrong = Math.abs(clockDifference ?? 0) > CLOCK_LIMIT_MS;
-    if (isWrong && age >= CLOCK_AGAIN_MS) this.#hasSession = false;
+    if (isWrong && age >= CLOCK_AGAIN_MS) this.#sessionRun = null;
     // What came too late for this visit.
     if (this.#asking.length > 0 || this.#needs.isWaiting) this.#dueIn(0);
     else if (this.#isUnsent) this.#dueIn(GATHER_MS);
@@ -296,7 +317,7 @@ export class HomeLink {
     this.#set({
       up: true,
       checking: false,
-      next: this.#due,
+      next: this.#next,
       lastExchange: this.#timing.now(),
       inSync: !this.#isUnsent,
       problem: this.#standing,
@@ -305,7 +326,7 @@ export class HomeLink {
   }
 
   #hasFailed(error: unknown): void {
-    this.#hasSession = false;
+    this.#sessionRun = null;
     this.#failures++;
     if (error instanceof FalsePositionError) this.#hadFalseMarks = true;
     const lost = error instanceof Unrecoverable ? error.collections : [];
@@ -321,7 +342,7 @@ export class HomeLink {
     this.#set({
       up: false,
       checking: false,
-      next: this.#due,
+      next: this.#next,
       inSync: false,
       problem: problem ?? this.#standing,
       cause: this.#causeOf(error),
@@ -367,7 +388,7 @@ export class HomeLink {
   async #visit(): Promise<{ pause: number | null } | { error: unknown }> {
     const { signal } = this.#stop;
     this.#set({ stopped: false, unrecoverable: [] });
-    const from = this.#timing.now();
+    const from = this.#timing.steady();
     const asked = this.#needsAnswered;
     try {
       const pause = await this.#transport.visit(async (bare) => {
@@ -402,7 +423,9 @@ export class HomeLink {
     while (true) {
       try {
         const guard = this.#guard();
-        if (!this.#hasSession) await this.#begin(calls, guard);
+        if (this.#sessionRun !== this.#store.run) {
+          await this.#begin(calls, guard);
+        }
         do {
           await this.#pull(calls, guard);
           await this.#push(calls, guard);
@@ -411,7 +434,7 @@ export class HomeLink {
       } catch (error) {
         if (!beginsAgain(error) || hasBegunAgain) throw error;
         hasBegunAgain = true;
-        this.#hasSession = false;
+        this.#sessionRun = null;
       }
     }
   }
@@ -428,11 +451,11 @@ export class HomeLink {
 
   #watched(calls: LinkCalls): LinkCalls {
     const watch = async <T>(call: CallName, answer: Promise<T>) => {
-      const from = this.#timing.now();
+      const from = this.#timing.steady();
       try {
         return await answer;
       } catch (error) {
-        const waited = this.#timing.now() - from;
+        const waited = this.#since(from);
         if (error instanceof Error) this.#failed.set(error, { call, waited });
         throw error;
       }
@@ -451,8 +474,15 @@ export class HomeLink {
   /** What fails outside of all calls is the way there. */
   #noteWay(error: unknown, from: number): void {
     if (!(error instanceof LinkFailure) || this.#failed.has(error)) return;
-    const waited = this.#timing.now() - from;
-    this.#failed.set(error, { call: 'connect', waited });
+    this.#failed.set(error, { call: 'connect', waited: this.#since(from) });
+  }
+
+  /** The refusals of this call together make no sense. It is still the call that failed. */
+  #noSense(refusal: LinkError): LinkFailure {
+    const failure = new LinkFailure('bad_answer');
+    const failed = this.#failed.get(refusal);
+    if (failed !== undefined) this.#failed.set(failure, failed);
+    return failure;
   }
 
   /** `hello`, and a full exchange if one is needed. */
@@ -460,15 +490,15 @@ export class HomeLink {
     this.#askSeen = this.#askAnswered = 0;
     const before = this.#timing.now();
     const answer = await calls.hello(this.#store.state());
-    this.#lastHello = this.#timing.now();
-    const middle = (before + this.#lastHello) / 2;
+    this.#lastHello = this.#timing.steady();
+    const middle = (before + this.#timing.now()) / 2;
     this.#set({ clockDifference: Math.round(answer.time - middle) });
     const greeting = await this.#store.greeted(answer, answer.filled, guard);
     guard();
     this.#peerHas = greeting.full
       ? await this.#exchangeAll(calls, guard, answer, greeting)
       : answer.processed;
-    this.#hasSession = true;
+    this.#sessionRun = this.#store.run;
   }
 
   /** Section 8.5. */
@@ -547,7 +577,7 @@ export class HomeLink {
           throw error;
         }
         if (error.processed === undefined || ++refused > MAX_WRONG_CUTS) {
-          throw new LinkFailure('bad_answer');
+          throw this.#noSense(error);
         }
         this.#peerHas = error.processed;
         continue;

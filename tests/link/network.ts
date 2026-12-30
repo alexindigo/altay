@@ -15,7 +15,10 @@ import type {
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 
 export class SimTime {
+  /** What the clock says. */
   now: number;
+  /** How far somebody has put the clock forward, or back. */
+  #jumped = 0;
   readonly #timers = new Set<{ at: number; fire: () => void }>();
 
   constructor(start: number) {
@@ -24,6 +27,7 @@ export class SimTime {
 
   readonly timing: Timing = {
     now: () => this.now,
+    steady: () => this.now - this.#jumped,
     wait: (ms, signal) =>
       new Promise((resolve) => {
         if (signal.aborted) return resolve();
@@ -37,6 +41,13 @@ export class SimTime {
         signal.addEventListener('abort', fire, { once: true });
       }),
   };
+
+  /** The clock is set to another time. What waits goes on as before. */
+  jump(ms: number): void {
+    this.now += ms;
+    this.#jumped += ms;
+    for (const timer of this.#timers) timer.at += ms;
+  }
 
   advance(ms: number): void {
     this.now += ms;

@@ -707,3 +707,91 @@ Deno.test('while the clock of the Facade is wrong, Home looks at it again every 
     assertEquals(hellos, [13, 26]);
   });
 });
+
+Deno.test('a visit that somebody asks for during another one does not begin directly after it', async () => {
+  await withHome(async ({ link, time, visits, failWith }) => {
+    link.start();
+    await rest();
+    time.advance(DISTANCE_MS);
+    const slow = Promise.withResolvers<never>();
+    failWith('changes', slow.promise);
+    void link.checkNow();
+    await rest();
+    time.advance(10 * DISTANCE_MS);
+    void link.checkNow();
+    failWith('changes', null);
+    // The visit begins again at `hello`, and is a good one.
+    slow.reject(new LinkError('hello_needed'));
+    visits();
+    await rest();
+    assertEquals([visits(), link.status.up], [0, true]);
+    assertEquals(link.status.next, time.now + DISTANCE_MS);
+    time.advance(DISTANCE_MS);
+    await rest();
+    assertEquals(visits(), 1);
+  });
+});
+
+Deno.test('a clock that is put back or forward does not change when Home checks in', async () => {
+  for (const jump of [-3_600_000, 3_600_000]) {
+    await withHome(async ({ home, link, time, visits }) => {
+      link.start();
+      await rest();
+      visits();
+      time.jump(jump);
+      time.advance(DISTANCE_MS);
+      void link.checkNow();
+      await rest();
+      assertEquals(visits(), 1);
+      time.jump(jump);
+      await new LinkStore(home.store).giveUp([newId()]);
+      time.advance(GATHER_MS);
+      await rest();
+      assertEquals(visits(), 1);
+      // What people see is the time of the clock.
+      assertEquals(link.status.next, time.now + EVERY_MS);
+      assertEquals(link.status.lastExchange, time.now);
+      time.jump(jump);
+      time.advance(EVERY_MS - 1);
+      await rest();
+      assertEquals(visits(), 0);
+      time.advance(1);
+      await rest();
+      assertEquals(visits(), 1);
+    });
+  }
+});
+
+Deno.test('when Home begins another run between two visits, the next one begins with hello', async () => {
+  await withHome(async ({ home, link, time, calls }) => {
+    link.start();
+    await rest();
+    calls();
+    await home.store.write(() => Promise.resolve(home.store.beginRun()));
+    time.advance(EVERY_MS);
+    await rest();
+    assertEquals(calls()[0], 'hello');
+    assertEquals([link.status.up, link.status.inSync], [true, true]);
+    time.advance(EVERY_MS);
+    await rest();
+    assertEquals(calls(), ['changes']);
+  });
+});
+
+Deno.test('a push that the Facade refuses again and again is the call that failed', async () => {
+  await withHome(async ({ home, link, time, failWith }) => {
+    link.start();
+    await rest();
+    const answer = Promise.withResolvers<never>();
+    failWith('push', answer.promise);
+    await new LinkStore(home.store).giveUp([newId()]);
+    time.advance(GATHER_MS);
+    await rest();
+    time.advance(7000);
+    answer.reject(new LinkError('wrong_cut'));
+    await rest();
+    const { call, waited, end } = link.status.cause!;
+    assertEquals([call, waited], ['push', 7000]);
+    assertEquals(end, new LinkFailure('bad_answer').message);
+  });
+});
