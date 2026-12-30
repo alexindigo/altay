@@ -1950,3 +1950,26 @@ test('70 an unverified edit hides another event, below a newer version', async (
   bothShow(w, 'a', last);
   await settled(w);
 });
+
+test('71 Home cleans up what named its next positions, the Facade not yet', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await put(w, h, 'a');
+  await syncAll(w);
+  await w.forge(f, P, 15, 0); // of `x`, and it names what Home writes next
+  await syncAll(w);
+  await erase(w, f, 'x');
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  for (let i = 0; i < 2; i++) {
+    await w.cleanUp('home');
+    await w.calm();
+  }
+  check(!w.home.picture.held.get(idOf(w))!.has('x'), 'it is still there', w);
+  const made = [];
+  for (let i = 0; i < 8; i++) made.push(await put(w, h, `new${i}`));
+  await w.calm();
+  for (const [i, rev] of made.entries()) bothShow(w, `new${i}`, rev);
+  await settled(w);
+});

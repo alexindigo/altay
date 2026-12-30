@@ -455,7 +455,7 @@ export class LinkStore {
   async giveUp(collections: readonly Id[]): Promise<void> {
     const store = this.#store;
     await store.write(async (db) => {
-      const draft = new Draft(store.run, db);
+      const draft = new Draft(store, db);
       for (const id of collections) {
         draft.add({ type: 'collection-removed', id });
       }

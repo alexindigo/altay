@@ -211,7 +211,7 @@ class StoredSession implements Session {
           ({ account, collections }) =>
             account === this.account ? [...collections, entry] : null,
         );
-        const draft = new Draft(this.#store.run, db);
+        const draft = new Draft(this.#store, db);
         const { access: _, ...collection } = entry;
         const apply = await prepareAccess(this.#store, db, draft, {
           collections: [{ ...collection, props }],
@@ -245,7 +245,7 @@ class StoredSession implements Session {
           return { kind: 'ok', etag: null, created: false };
         }
         if (access !== 'write') return { kind: 'read-only' };
-        const draft = new Draft(this.#store.run, db);
+        const draft = new Draft(this.#store, db);
         draft.add({ type: 'collection-removed', id });
         const devices = await changeKeyrings(db, ({ collections }) => {
           const rest = collections.filter((entry) => entry.id !== id);

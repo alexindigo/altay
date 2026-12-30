@@ -41,7 +41,7 @@ export async function writeAccess(
   records: AccessRecords,
 ): Promise<void> {
   await store.write(async (db) => {
-    const draft = new Draft(store.run, db);
+    const draft = new Draft(store, db);
     const apply = await prepareAccess(store, db, draft, records);
     store.commit(apply);
   });

@@ -157,7 +157,7 @@ function quarantine(
   now: number,
 ): void {
   if (refused.length === 0) return;
-  const draft = new Draft(store.run, db);
+  const draft = new Draft(store, db);
   const entries: Entry[] = [];
   for (const one of refused) {
     const { rev, collection, object } = one.revision;

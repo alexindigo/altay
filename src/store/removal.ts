@@ -35,6 +35,7 @@ export function removeRevisions(
     object,
     replaces: splitMarks(replaces),
   }));
+  for (const { replaces } of removed) store.cleanedNames.add(replaces);
   const touched = updateShown(db, collection, new Set(), affectedBy(removed));
   noteConflicts(store, db, collection, touched, store.clock());
   const emptied = [...new Set(gone.map(({ object }) => object))]

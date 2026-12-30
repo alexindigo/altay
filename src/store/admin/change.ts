@@ -58,7 +58,7 @@ export async function commitAccess(
   const kept = changed.filter(({ record }) =>
     !removedDevices.includes(record.device)
   );
-  const draft = new Draft(store.run, db);
+  const draft = new Draft(store, db);
   for (const id of removedCollections) {
     draft.add({ type: 'collection-removed', id });
   }

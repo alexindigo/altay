@@ -424,7 +424,7 @@ export async function forge(
   replaces: Mark[],
 ): Promise<Position> {
   return await store.write(async (db) => {
-    const draft = new Draft(store.run, db);
+    const draft = new Draft(store, db);
     const { key } = roots.seals.at(-1)!;
     const { revision } = await draft.seal(
       await collectionKeys(roots),

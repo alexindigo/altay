@@ -375,7 +375,7 @@ function applyPlan(
       now,
     );
   }
-  const draft = new Draft(store.run, db);
+  const draft = new Draft(store, db);
   for (const { record, unlock, logged } of plan.records) {
     storeDevice(db, record, unlock);
     if (logged) draft.add({ type: 'device', record });
