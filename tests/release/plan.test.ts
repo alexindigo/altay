@@ -32,6 +32,12 @@ Deno.test('a correction of an older version takes no name from a newer one', () 
   assertEquals(imageTags('v2.0.0', all), ['2.0.0', '2.0', '2', 'latest']);
 });
 
+Deno.test('a tag that was removed meanwhile gets no names', () => {
+  for (const all of [[], [''], ['v0.1.1']]) {
+    assertThrows(() => imageTags('v0.1.0', all), Error, 'no tag v0.1.0');
+  }
+});
+
 Deno.test('the notes are the part of the changelog about this version', () => {
   const changelog = `# Changelog
 
@@ -59,4 +65,6 @@ One.
   for (const missing of ['0.1.0', '0.1', '0.2.0']) {
     assertThrows(() => notesFor(changelog, missing), Error, missing);
   }
+  // The file ends with the heading.
+  assertThrows(() => notesFor('## 0.1.0', '0.1.0'), Error, '0.1.0');
 });

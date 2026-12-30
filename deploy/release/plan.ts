@@ -1,5 +1,6 @@
 // What a version tag means: whether it fits the version in deno.json, and what the image is then called.
 //   git tag --list | deno run --allow-read plan.ts v1.2.3     for this tag
+//   git tag --list | deno run --allow-read plan.ts names v1.2.3     only the names of its image
 //   deno run --allow-read plan.ts                             a rehearsal, which publishes nothing
 //   deno run --allow-read plan.ts notes                       what CHANGELOG.md says about this version
 import metadata from '../../deno.json' with { type: 'json' };
@@ -35,6 +36,7 @@ export function requireFit(tag: string, version: string): void {
  * older version does not take them from a newer one. There is no `0`, because 0.2 may be very different from 0.1.
  */
 export function imageTags(tag: string, all: string[]): string[] {
+  if (!all.includes(tag)) throw new Error(`there is no tag ${tag} any more`);
   const own = numbersOf(tag)!;
   const isNewest = (same: number) =>
     all.map(numbersOf).every((other) =>
@@ -57,13 +59,21 @@ export function notesFor(changelog: string, heading: string): string {
   const section = sections.find((one) =>
     one.split('\n', 1)[0].split(' ', 1)[0] === heading
   );
-  const text = section?.slice(section.indexOf('\n')).trim();
+  const text = section?.split('\n').slice(1).join('\n').trim();
   if (!text) throw new Error(`CHANGELOG.md says nothing about ${heading}`);
   return text;
 }
 
-async function main([what]: string[]): Promise<void> {
+async function givenTags(): Promise<string[]> {
+  return (await new Response(Deno.stdin.readable).text()).split('\n');
+}
+
+async function main([what, tag]: string[]): Promise<void> {
   const { version } = metadata;
+  if (what === 'names') {
+    requireFit(tag, version);
+    return console.log(imageTags(tag, await givenTags()).join(' '));
+  }
   const changelog = await Deno.readTextFile(
     new URL('../../CHANGELOG.md', import.meta.url),
   );
@@ -76,8 +86,7 @@ async function main([what]: string[]): Promise<void> {
   if (what !== undefined) {
     requireFit(what, version);
     notesFor(changelog, version);
-    const all = await new Response(Deno.stdin.readable).text();
-    tags = imageTags(what, all.split('\n'));
+    tags = imageTags(what, await givenTags());
   }
   console.log(`version=${version}\ntags=${tags.join(' ')}`);
 }
