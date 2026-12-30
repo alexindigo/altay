@@ -70,9 +70,9 @@ Every phone and computer gets its own password. So you can remove one without
 touching the others, and you see when each was last at home.
 
 Under **Devices**, choose **Add a device**, then the person and the app. The
-password is shown only once, and nobody has to remember it. If it is lost,
-remove the device and add it again. Capital letters, spaces and hyphens in it do
-not matter.
+password is four words, such as `walnut-candle-oyster-velvet`. It is shown only
+once, and nobody has to remember it. If it is lost, remove the device and add it
+again. Capital letters, spaces and hyphens in it do not matter.
 
 A device can be added only when Altay has a name and a valid certificate.
 
@@ -379,10 +379,11 @@ If the phone is found, add it as a new device. A removal cannot be undone.
 ### Somebody copied the disk of the public server
 
 This can be a stolen disk, or a snapshot at the provider. Events, contacts and
-names in it are encrypted, and the passwords of the devices are not in it. But
-it has the key of your certificate. So do steps 1 to 3 of the next section. The
-devices need new passwords only if somebody may have used that key to pretend to
-be your server.
+names in it are encrypted, and the passwords of the devices are not in it.
+Trying out all passwords of four words would take a computer thousands of years.
+But the disk has the key of your certificate. So do steps 1 to 3 of the next
+section. The devices need new passwords only if somebody may have used that key
+to pretend to be your server.
 
 ### The public server was broken into
 

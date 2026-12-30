@@ -3,6 +3,7 @@
 // sections 8.4, 8.5 and 11.3.
 import type { Cut, Id } from '#altay/contract/ids.ts';
 import type { State } from '#altay/contract/revision.ts';
+import { toBase64 } from '#altay/crypto/bytes.ts';
 import {
   type CallName,
   type HelloResponse,
@@ -314,7 +315,12 @@ export class HomeLink {
     for (const page of store.mergePages()) {
       await transport.call('merge', page, signal);
     }
-    const resume = { home: merged, facade, runs: store.runs() };
+    const resume = {
+      home: merged,
+      facade,
+      runs: store.runs(),
+      salt: toBase64(store.salt()),
+    };
     await transport.call('resume', resume, signal);
     await store.resumed(runs, guard);
     return merged;

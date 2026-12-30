@@ -36,7 +36,7 @@ import { splitMarks } from '#altay/store/revisions.ts';
 import { MIGRATIONS } from '#altay/store/schema.ts';
 import { Store } from '#altay/store/store.ts';
 import { StoreVault } from '#altay/store/vault.ts';
-import { plainContent } from '../store/setup.ts';
+import { plainContent, QUICK_LOGINS } from '../store/setup.ts';
 import type { SimNetwork, SimTime } from './network.ts';
 
 export const PROPS = '@props';
@@ -198,6 +198,7 @@ export class SimNode {
       clock: () => this.clock(),
       reserve: null,
       catchUpLimit: 2 ** 31 - 1,
+      logins: QUICK_LOGINS,
     });
     this.#watch(store);
     this.link = new LinkStore(store, limits);

@@ -537,7 +537,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       if (ticket) profiles.set(ticket, now() + 15 * MINUTE);
       return {
         device: device(added),
-        password: 'F7KR 3HWM WJ2V RY6Q LG5B T2PC N7XS D4MA',
+        password: 'commodore-earthworm-amusement-chamomile',
         server: `https://${home.publicName}/`,
         profile: ticket && `/api/v1/profiles/${ticket}`,
       };

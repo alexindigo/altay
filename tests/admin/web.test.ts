@@ -337,7 +337,7 @@ Deno.test('an iPhone gets its profile, with a password that works', async () => 
     lastSeen: null,
     person: { id: jun.id, name: 'Jun Vale', username: 'jun' },
   });
-  assertMatch(setup.password, /^([A-Z2-7]{4} ){7}[A-Z2-7]{4}$/);
+  assertMatch(setup.password, /^([a-z]{3,9}-){3}[a-z]{3,9}$/);
   assertEquals(setup.server, 'https://sync.vale.example/');
   const path = setup.profile!.replace('/api/v1', '');
   const head = await mara.browser.send('HEAD', path);
@@ -351,7 +351,7 @@ Deno.test('an iPhone gets its profile, with a password that works', async () => 
   assertEquals(profile.headers.get('cache-control'), 'no-store');
   const password = /<key>CalDAVPassword<\/key>\s*<string>([^<]+)/
     .exec(profile.text)![1];
-  assertEquals(password, setup.password.replaceAll(' ', '').toLowerCase());
+  assertEquals(password, setup.password);
   assert(await web.node.vault.unlock('jun', password) !== null);
   // Safari may ask twice.
   assertEquals((await mara.browser.send('GET', path)).text, profile.text);

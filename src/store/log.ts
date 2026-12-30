@@ -1,7 +1,7 @@
 // Positions, runs and the log of this node. See the Home-Facade API, sections 3 and 8.3.
 import type { Cut, Id, Position } from '#altay/contract/ids.ts';
 import type { Entry } from '#altay/contract/revision.ts';
-import { randomBytes } from '#altay/crypto/bytes.ts';
+import { type Bytes, randomBytes } from '#altay/crypto/bytes.ts';
 import { formatPosition, parsePosition } from '#altay/crypto/ids.ts';
 import { type Database, row, run as change } from './database.ts';
 
@@ -33,6 +33,16 @@ export function createNode(db: Database, node: Id, role: Role): void {
     role,
     role === 'home' ? 1 : 0,
   );
+}
+
+/** For device passwords. The same for a whole installation: Home makes it, and a Facade gets it with `filled`. */
+export function saltOf(db: Database): Bytes | null {
+  return row<{ salt: Bytes | null }>(db, 'SELECT salt FROM node')?.salt ?? null;
+}
+
+/** Part of a transaction. */
+export function setSalt(db: Database, salt: Bytes): void {
+  change(db, 'UPDATE node SET salt = ?', salt);
 }
 
 /** Every run begins with `started`, so `head` always belongs to the present run. */

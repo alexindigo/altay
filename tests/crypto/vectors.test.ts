@@ -18,8 +18,9 @@ import {
   deriveKey,
   deviceKeys,
   importSealingKey,
+  phraseKey,
 } from '#altay/crypto/keys.ts';
-import { formatPassword, parsePassword } from '#altay/crypto/password.ts';
+import { parsePhrase } from '#altay/crypto/password.ts';
 import { openRevision, prepareRevision } from '#altay/crypto/revision.ts';
 import { nameObject, propsObject, uidTag } from '#altay/crypto/tags.ts';
 
@@ -33,8 +34,10 @@ type Vectors = {
     key: string;
   }[];
   passwords: {
-    bytes: string;
-    text: string;
+    typed: string;
+    username: string;
+    salt: string;
+    phrase: string;
     verifier: string;
     unlock: string;
   }[];
@@ -50,6 +53,7 @@ type Vectors = {
   keyrings: {
     title: string;
     password: string;
+    salt: string;
     nonce: string;
     keyring: Keyring;
     associated: string;
@@ -79,10 +83,12 @@ Deno.test('vectors: keys and passwords', async () => {
   for (const { purpose, input, key } of vectors.keys) {
     assertEquals(await deriveKey(fromHex(input), purpose), fromHex(key));
   }
-  for (const { bytes, text, verifier, unlock } of vectors.passwords) {
-    assertEquals(formatPassword(fromHex(bytes)), text);
-    assertEquals(parsePassword(text), fromHex(bytes));
-    const keys = await deviceKeys(fromHex(bytes));
+  for (const one of vectors.passwords) {
+    const { typed, username, salt, verifier, unlock } = one;
+    const phrase = parsePhrase(typed)!;
+    const key = await phraseKey({ phrase, username }, fromHex(salt));
+    assertEquals(key, fromHex(one.phrase));
+    const keys = await deviceKeys(key);
     assertEquals(keys, { verifier, unlock: fromHex(unlock) });
   }
 });
@@ -115,9 +121,14 @@ for (const { title, nonce, plain, associated, revision } of vectors.revisions) {
 }
 
 for (const vector of vectors.keyrings) {
-  const { title, password, nonce, keyring, associated, record } = vector;
+  const { title, password, salt, nonce, keyring, associated, record } = vector;
   Deno.test(`vectors: keyring, ${title}`, async () => {
-    const { verifier, unlock } = await deviceKeys(parsePassword(password)!);
+    const { verifier, unlock } = await deviceKeys(
+      await phraseKey(
+        { phrase: parsePhrase(password)!, username: keyring.username },
+        fromHex(salt),
+      ),
+    );
     const data = keyringData({ ...record, verifier });
     const sealed = await sealWithNonce(
       await importSealingKey(unlock),

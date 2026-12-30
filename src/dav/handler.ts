@@ -21,6 +21,8 @@ import { parsePath, ROOT, type Target } from './paths.ts';
 export type Services = {
   vault: Vault;
   content: Content;
+  /** Where each request comes from. */
+  addresses: WeakMap<Request, string>;
   /** Shared by all requests. */
   reads: ReadVersions;
   /** Only Home creates and removes collections. A Facade does not offer it to apps. */
@@ -39,12 +41,12 @@ export type Dav = Services & {
 
 export type Run = (dav: Dav) => Response | Promise<Response>;
 
-const RETRY_SECONDS = 60;
-
 /** No content, names or paths go to the log. */
 function failure(error: unknown): Response {
   if (error instanceof DavError) return error.toResponse();
-  if (error instanceof NotNowError) return behind(RETRY_SECONDS).toResponse();
+  if (error instanceof NotNowError) {
+    return behind(error.retryAfter).toResponse();
+  }
   console.error(
     `dav: internal error (${error instanceof Error ? error.name : 'unknown'})`,
   );
@@ -59,7 +61,11 @@ export async function requireLogin(
   state: LoginState,
 ): Promise<Response | void> {
   try {
-    const session = await authenticate(app.vault, request.headers);
+    const session = await authenticate(
+      app.vault,
+      request.headers,
+      app.addresses.get(request),
+    );
     if (session !== null) {
       state.session = session;
       return;

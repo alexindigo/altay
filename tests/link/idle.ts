@@ -1,7 +1,9 @@
 // What is replaced around the real code. `idle` runs everything until only the simulated network and clock can
-// go on: the only real waiting in the store and the link is for WebCrypto, so counting its calls is enough. Import this file before anything opens a store.
+// go on: the only real waiting in the store and the link is for WebCrypto and for the turns of device passwords, so counting
+// these is enough. Import this file before anything opens a store.
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers';
+import { type Place, Turns } from '#altay/login/turns.ts';
 
 let pending = 0;
 
@@ -24,6 +26,14 @@ for (const name of methods) {
     });
   };
 }
+
+const take = Turns.prototype.take;
+Turns.prototype.take = function <T>(place: Place, work: () => Promise<T>) {
+  pending++;
+  return take.call(this, place, work).finally(() => {
+    pending--;
+  }) as Promise<T>;
+};
 
 const getRandomValues = crypto.getRandomValues.bind(crypto);
 let bytes: (() => number) | null = null;
@@ -51,7 +61,7 @@ DatabaseSync.prototype.prepare = function (sql: string) {
 /** One turn of the event loop. Every microtask before it has run. */
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-/** The end of a WebCrypto call and a turn can come together, so one quiet turn is not enough. */
+/** The end of such a call and a turn can come together, so one quiet turn is not enough. */
 export async function idle(): Promise<void> {
   for (let quiet = 0; quiet < 2;) {
     await turn();

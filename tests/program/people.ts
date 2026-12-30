@@ -3,8 +3,9 @@ import type { CollectionType } from '#altay/contract/revision.ts';
 import { toBase64 } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { sealKeyring } from '#altay/crypto/keyring.ts';
-import { deviceKeys, newRoot } from '#altay/crypto/keys.ts';
-import { formatPassword, newPassword } from '#altay/crypto/password.ts';
+import { newRoot } from '#altay/crypto/keys.ts';
+import { saltOf } from '#altay/store/log.ts';
+import { newPhrase } from '#altay/crypto/password.ts';
 import {
   type HomeDevice,
   type NewCollection,
@@ -48,8 +49,10 @@ export async function addPerson(
   const logins: Login[] = [];
   const records: HomeDevice[] = [];
   for (let i = 0; i < devices; i++) {
-    const secret = newPassword();
-    const { verifier, unlock } = await deviceKeys(secret);
+    const phrase = newPhrase();
+    const salt = store.look(saltOf)!;
+    const attempt = { phrase, username, salt, address: null };
+    const { verifier, unlock } = await store.logins.open(attempt);
     const fields = { device: newId(), version: 1, verifier };
     const record = await sealKeyring(unlock, fields, {
       account,
@@ -60,7 +63,7 @@ export async function addPerson(
       })),
     });
     records.push({ record, unlock });
-    logins.push({ username, password: formatPassword(secret) });
+    logins.push({ username, password: phrase });
   }
   await writeAccess(store, {
     accounts: [{ id: account, username }],

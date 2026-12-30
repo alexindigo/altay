@@ -363,7 +363,7 @@ export type NewDevice = {
 /** Sent once. Home does not keep the password in readable form and cannot show it again. */
 export type DeviceSetup = {
   device: Device;
-  /** 32 characters in eight groups of four, separated by spaces, in upper case. */
+  /** Four words, separated by hyphens, in lower case. */
   password: string;
   /** What to enter in the app, such as `https://sync.example.com/`. */
   server: string;

@@ -20,9 +20,14 @@ import type {
 import { type Bytes, toBase64 } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { sealKeyring } from '#altay/crypto/keyring.ts';
-import { collectionKeys, deviceKeys, newRoot } from '#altay/crypto/keys.ts';
+import {
+  collectionKeys,
+  deviceKeys,
+  newRoot,
+  phraseKey,
+} from '#altay/crypto/keys.ts';
 import { sealRevision } from '#altay/crypto/revision.ts';
-import { formatPassword, newPassword } from '#altay/crypto/password.ts';
+import { newPhrase } from '#altay/crypto/password.ts';
 import {
   type HomeDevice,
   storeDevice,
@@ -36,7 +41,7 @@ import { importRevisions } from '#altay/store/import.ts';
 import type { Role } from '#altay/store/log.ts';
 import type { Reserve } from '#altay/store/reserve.ts';
 import { loadRevision, splitMarks } from '#altay/store/revisions.ts';
-import { Store } from '#altay/store/store.ts';
+import { Store, type StoreOptions } from '#altay/store/store.ts';
 import { StoreVault } from '#altay/store/vault.ts';
 
 export const DAY = 24 * 60 * 60 * 1000;
@@ -88,10 +93,18 @@ export type NodeOptions = {
   clock?: Clock;
   reserve?: Reserve | null;
   catchUpLimit?: number;
+  /** Instead of the cheap ones. */
+  logins?: StoreOptions['logins'];
   report?: (error: unknown) => void;
   dir?: string;
   /** As in real use. Otherwise nothing waits for the disk, which only a power cut could tell. */
   durable?: boolean;
+};
+
+/** Cheap derivations. The salt is the same everywhere, so a phone can be made before the store that gets it. */
+export const QUICK_LOGINS = {
+  costs: { phrase: { N: 2, r: 1, p: 1 }, memory: { N: 2, r: 1, p: 1 } },
+  salt: new Uint8Array(32).fill(7),
 };
 
 /** One store, its vault and its folder. Without a reserve unless a test wants one. */
@@ -119,6 +132,7 @@ export class TestNode {
       reserve: this.#options.reserve ?? null,
       catchUpLimit: this.#options.catchUpLimit,
       report: this.#options.report,
+      logins: this.#options.logins ?? QUICK_LOGINS,
     });
     if (!this.#options.durable) {
       store.write((db) => {
@@ -163,7 +177,10 @@ export class TestNode {
   }
 
   /** Changes the database behind the back of the rules. */
-  async sql(text: string, ...params: (string | number)[]): Promise<void> {
+  async sql(
+    text: string,
+    ...params: (string | number | Bytes)[]
+  ): Promise<void> {
     await this.store.write((db) =>
       Promise.resolve(
         this.store.commit(() => {
@@ -179,7 +196,10 @@ export class TestNode {
 
   /** Pairing belongs to the link. This is what it leaves behind, on a new store. */
   async pair(catchUp: CatchUp | null = null): Promise<void> {
-    await this.sql('UPDATE node SET paired = 1, filled = 1, pruned = seq');
+    await this.sql(
+      'UPDATE node SET paired = 1, filled = 1, pruned = seq, salt = ?',
+      QUICK_LOGINS.salt,
+    );
     this.store.setCatchUp(catchUp);
   }
 
@@ -243,15 +263,17 @@ export async function newPhone(
   account = newId(),
   username = USER,
 ): Promise<Phone> {
-  const secret = newPassword();
-  const { verifier, unlock } = await deviceKeys(secret);
+  const phrase = newPhrase();
+  const { costs, salt } = QUICK_LOGINS;
+  const key = await phraseKey({ phrase, username }, salt, costs.phrase);
+  const { verifier, unlock } = await deviceKeys(key);
   const fields = { device: newId(), version: 1, verifier };
   const record = await sealKeyring(unlock, fields, {
     account,
     username,
     collections,
   });
-  return { password: formatPassword(secret), account, record, unlock };
+  return { password: phrase, account, record, unlock };
 }
 
 /** The next version of a phone's record. */

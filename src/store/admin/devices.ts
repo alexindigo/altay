@@ -9,12 +9,11 @@ import type {
   MyDeviceView,
   Removal,
 } from '#altay/admin/types.ts';
-import type { Bytes } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { sealKeyring } from '#altay/crypto/keyring.ts';
-import { deviceKeys } from '#altay/crypto/keys.ts';
-import { newPassword } from '#altay/crypto/password.ts';
+import { newPhrase } from '#altay/crypto/password.ts';
 import { type Database, row, rows, run } from '../database.ts';
+import { saltOf } from '../log.ts';
 import type { Store } from '../store.ts';
 import { commitAccess, entriesOf } from './change.ts';
 import { accessOf } from './collections.ts';
@@ -44,14 +43,26 @@ export function deviceName(
 export async function addDevice(
   store: Store,
   { person, kind, name }: { person: Id; kind: DeviceKind; name: string | null },
-): Promise<{ id: Id; password: Bytes }> {
-  return await store.write(async (db) => {
+): Promise<{ id: Id; password: string }> {
+  const { username, salt } = store.look((db) => {
     const owner = personById(db, person);
     if (owner === undefined) throw invalid('person');
+    return { username: owner.username, salt: saltOf(db)! };
+  });
+  const password = newPhrase();
+  // Before the write, because it is slow and others want to write too.
+  const { verifier, unlock } = await store.logins.open({
+    phrase: password,
+    username,
+    salt,
+    address: null,
+  });
+  return await store.write(async (db) => {
+    const owner = personById(db, person);
+    // The keys are only for this username.
+    if (owner?.username !== username) throw invalid('person');
     const grants = readGrants(db);
     const id = newId();
-    const password = newPassword();
-    const { verifier, unlock } = await deviceKeys(password);
     const fields = { device: id, version: 1, verifier };
     const record = await sealKeyring(unlock, fields, {
       account: person,

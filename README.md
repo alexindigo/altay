@@ -49,8 +49,8 @@ sides, the later change is shown, and the other one is kept for you to look at.
 
 - Calendars, task lists and address books, private or shared with others in the
   family, to view or to change.
-- A password of its own for every device. A lost phone is removed without
-  touching the others.
+- A password of its own for every device, of four words. A lost phone is removed
+  without touching the others.
 - A ready-made profile for iPhone and Mac.
 - History: older versions of an event, a task or a contact can be restored for
   at least 180 days. For the version that lost a conflict, you set the time.
@@ -140,3 +140,8 @@ deno task dev      # then open http://127.0.0.1:8420/dev/
 ## License
 
 [AGPL-3.0-or-later](LICENSE)
+
+The words of device passwords are the [long word list](https://www.eff.org/dice)
+of the Electronic Frontier Foundation, licensed under
+[CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/). Hyphens inside
+words were removed.

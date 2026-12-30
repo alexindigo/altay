@@ -29,9 +29,21 @@ export function isDavRequest(method: string, pathname: string): boolean {
   return kind !== 'unknown' || pathname.startsWith(ROOT);
 }
 
+/** Both servers of `src/program/` say it. */
+function remoteAddressOf(info: unknown): string | null {
+  const address = (info as { remoteAddress?: unknown } | null)?.remoteAddress;
+  return typeof address === 'string' ? address : null;
+}
+
 /** Answers everything that `isDavRequest` names. */
 export async function createDav(options: DavOptions): Promise<DavHandler> {
-  const services: Services = { ...options, reads: new ReadVersions() };
+  // The router passes on the request, but not what came with it.
+  const addresses = new WeakMap<Request, string>();
+  const services: Services = {
+    ...options,
+    addresses,
+    reads: new ReadVersions(),
+  };
   const app = await pathfinder({ roots: [LAYER], app: services });
   return async (request, info) => {
     const { pathname } = new URL(request.url);
@@ -43,6 +55,8 @@ export async function createDav(options: DavOptions): Promise<DavHandler> {
     if (decodeSegment(pathname) === null) {
       return new Response(null, { status: 400, headers: { dav: COMPLIANCE } });
     }
+    const address = remoteAddressOf(info);
+    if (address !== null) addresses.set(request, address);
     return await app(request, info);
   };
 }
