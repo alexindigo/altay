@@ -66,6 +66,7 @@ export async function withHome(
   network.up = true;
   const { transport: inner, wake } = network.transports();
   const calls: string[] = [];
+  let visits = 0;
   const failures = new Map<string, unknown>();
   const arrive = async () => {
     while (network.queue.length > 0) {
@@ -75,7 +76,8 @@ export async function withHome(
   };
   /** Everything arrives at once. */
   const deliver = <T>(name: string, send: () => Promise<T>): Promise<T> => {
-    calls.push(name);
+    if (name === 'visit') visits++;
+    else calls.push(name);
     const error = failures.get(name);
     if (error instanceof Promise) return error;
     if (error) return Promise.reject(error);
@@ -126,11 +128,11 @@ export async function withHome(
       network,
       news,
       isLost,
-      calls: () => calls.splice(0).filter((name) => name !== 'visit'),
+      calls: () => calls.splice(0),
       visits: () => {
-        const { length } = calls.filter((name) => name === 'visit');
-        calls.length = 0;
-        return length;
+        const count = visits;
+        visits = 0;
+        return count;
       },
       failWith: (name, error) =>
         error === null ? failures.delete(name) : failures.set(name, error),

@@ -7,6 +7,7 @@ import {
   LONGEST_PAUSE_MS,
   pauseAfter,
   WakeSignal,
+  type WakeSignalOptions,
 } from '#altay/link/wake-signal.ts';
 import type { WakeEvents } from '#altay/net/link-client.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
@@ -306,6 +307,7 @@ async function withSignal(
     begun: () => number;
     pass: (ms: number) => Promise<void>;
   }) => Promise<void>,
+  watching: Pick<WakeSignalOptions, 'onNews' | 'report'> = {},
 ): Promise<void> {
   const time = new SimTime(0);
   const lines: { on: WakeEvents; end: (error: unknown) => void }[] = [];
@@ -319,6 +321,7 @@ async function withSignal(
     },
     timing: time.timing,
     on: { opened: () => {}, passed: () => {}, woken: () => {} },
+    ...watching,
   });
   try {
     await work({
@@ -424,4 +427,32 @@ Deno.test('only a visit that began beside the signal shows that the line carries
     await pass(AWAY_MS[0]);
     assertEquals(begun(), 4);
   });
+});
+
+Deno.test('whoever watches the signal cannot stop it', async () => {
+  const told: string[] = [];
+  const reports: unknown[] = [];
+  const failure = new Error('the log is full');
+  await withSignal(async ({ signal, line, begun, pass }) => {
+    signal.allow();
+    await pass(DISTANCE_MS);
+    line().on.opened();
+    line().end(SILENT);
+    await idle();
+    await pass(1000);
+    assertEquals([begun(), signal.isBeside], [2, true]);
+    line().on.opened();
+    await signal.giveWay();
+    for (const _ of AWAY_MS) signal.stayAway();
+    await pass(AWAY_MS[1]);
+    assertEquals([begun(), signal.isBeside], [3, true]);
+  }, {
+    onNews: ({ state }) => {
+      told.push(state);
+      throw failure;
+    },
+    report: (error) => reports.push(error),
+  });
+  assertEquals(told, ['open', 'closed', 'open', 'closed', 'away']);
+  assertEquals(reports, told.map(() => failure));
 });

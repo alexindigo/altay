@@ -109,24 +109,17 @@ Deno.test('while both are there the signal lasts, and nothing but signs of life 
 
 Deno.test('a new signal takes the place of the one before', async () => {
   await withWake(QUIET, async (link, bells) => {
-    const [first, second] = [
-      new Line(clientOf(link)),
-      new Line(clientOf(link)),
-    ];
-    await happens('one of them ends', Promise.race([first.over, second.over]));
+    const first = new Line(clientOf(link));
+    await happens('the first one opens', first.opened.promise);
+    const second = new Line(clientOf(link));
+    await happens('the first one ends', first.over);
+    await happens('the second one opens', second.opened.promise);
     assertEquals(bells.rings.size, 1);
     bells.ring();
-    await happens(
-      'the signal',
-      Promise.race([
-        first.until(() => first.woken > 0, 'first'),
-        second.until(() => second.woken > 0, 'second'),
-      ].map((one) => one.catch(() => new Promise<void>(() => {})))),
-    );
-    assertEquals(first.woken + second.woken, 1);
-    first.stop.abort();
+    await second.until(() => second.woken > 0, 'the signal');
+    assertEquals([first.woken, second.woken], [0, 1]);
     second.stop.abort();
-    await Promise.all([first.over, second.over]);
+    await second.over;
   });
 });
 
