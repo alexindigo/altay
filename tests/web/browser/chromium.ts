@@ -331,9 +331,15 @@ export class Page {
   }
 
   /** The size of the window, and what the system says about colors. The page has to follow both. */
-  async show({ phone = false, dark = false }): Promise<void> {
+  async show(
+    { phone = false, dark = false, width }: {
+      phone?: boolean;
+      dark?: boolean;
+      width?: number;
+    },
+  ): Promise<void> {
     await this.#send('Emulation.setDeviceMetricsOverride', {
-      width: phone ? 390 : 1280,
+      width: width ?? (phone ? 390 : 1280),
       height: phone ? 844 : 900,
       deviceScaleFactor: 1,
       mobile: phone,

@@ -302,7 +302,8 @@ export function SetUpAgain(props: {
   ): JSX.Element;
 }) {
   const go = useGo();
-  const { setup, task, begin } = useSetup();
+  // The page behind is about the device before, which does not exist any more.
+  const { setup, task, begin } = useSetup(() => go(props.back.to));
   return (
     <Show
       when={setup()}

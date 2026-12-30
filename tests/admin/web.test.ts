@@ -12,7 +12,7 @@ import { changeHomeCertificate } from '#altay/store/link/keep.ts';
 import { Passwords } from '#altay/admin/passwords.ts';
 import { BusyError as QueueFull } from '#altay/login/turns.ts';
 import { replacePassword } from '#altay/store/admin/people.ts';
-import { openWriter, transaction } from '#altay/store/database.ts';
+import { openWriter, run, transaction } from '#altay/store/database.ts';
 import { DAY, household, linkUp, PASSWORD, Web } from './web.ts';
 
 const SETUP = {
@@ -459,6 +459,49 @@ Deno.test('a new address for the profile needs the password, and ends the old on
   });
 });
 
+Deno.test('a device that is removed while its password is checked gets no profile', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { store } = web.node;
+  const open = store.logins.open.bind(store.logins);
+  const { profiles } = web.home;
+  const kept: string[] = [];
+  const add = profiles.add.bind(profiles);
+  // Before the password is compared, and right after it was found to be right.
+  for (const moment of ['before', 'after'] as const) {
+    store.logins.open = open;
+    profiles.add = add;
+    const { device, password } = await mara.browser.call('POST /devices', {
+      body: { person: jun.id, kind: 'iphone', name: moment },
+    });
+    profiles.add = (id, text) => {
+      kept.push(moment);
+      return add(id, text);
+    };
+    const remove = () =>
+      store.commitNow((db) => {
+        run(db, 'DELETE FROM device_details WHERE device = ?', device.id);
+        run(db, 'DELETE FROM devices WHERE device = ?', device.id);
+      });
+    store.logins.open = async (attempt) => {
+      const opened = await open(attempt);
+      if (moment === 'before') remove();
+      return {
+        ...opened,
+        settle(isRight) {
+          opened.settle(isRight);
+          if (moment === 'after') remove();
+        },
+      };
+    };
+    await mara.browser.refused('POST /devices/:device/profile', 'not_found', {
+      path: [device.id],
+      body: { password },
+    });
+  }
+  assertEquals(kept, []);
+});
+
 Deno.test('a device that never connected gets a new password, and the old one ends', async () => {
   const { web, mara, jun } = await household();
   await using _ = web;
@@ -500,7 +543,13 @@ Deno.test('a device that never connected gets a new password, and the old one en
       [mara.browser, 'POST /devices/:device/setup'],
       [jun.browser, 'POST /my/devices/:device/setup'],
     ] as const
-  ) await browser.refused(route, 'in_use', { path: [third.device.id] });
+  ) {
+    const { message } = await browser.refused(route, 'in_use', {
+      path: [third.device.id],
+    });
+    // A member cannot remove a device.
+    assert(message.includes('the admin'), message);
+  }
   assert(await vault.unlock('jun', third.password) !== null);
 });
 

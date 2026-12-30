@@ -3,6 +3,7 @@ import { assert, assertEquals } from '@std/assert';
 import { PASSWORD, SETUP_CODE } from '../../../web/dev/home.ts';
 import { encodePairingCode } from '../../../src/net/pairing-code.ts';
 import type { Page } from './chromium.ts';
+import { smallFields } from './layout.ts';
 import { type Start, withWorld } from './world.ts';
 
 /** For work on one of them: a part of its name. */
@@ -60,6 +61,53 @@ Deno.test('tasks', async (t) => {
       await page.title('Overview');
       await page.sees('Ready to connect');
       await page.sees('Ada Vale / Admin');
+    });
+
+    await task('the whole setup code is seen on a phone, and Enter sends it', {
+      scenario: 'setup',
+    }, async (page) => {
+      const field = `document.querySelector('[name=code]')`;
+      const height = () =>
+        page.evaluate<number>(`${field}.getBoundingClientRect().height`);
+      for (const width of [320, 390, 1280]) {
+        await page.show({ phone: width < 1280, width });
+        await page.fill('One-time code', '');
+        const empty = await height();
+        // As it comes from the clipboard.
+        await page.type(`${SETUP_CODE}\n`);
+        assertEquals(
+          await page.evaluate(
+            `[${field}.scrollWidth <= ${field}.clientWidth, ${field}.scrollHeight <= ${field}.clientHeight]`,
+          ),
+          [true, true],
+          `cut at ${width}`,
+        );
+        // One line where there is room for it.
+        assertEquals(await height() > empty, width < 1280, String(width));
+        assertEquals(await page.evaluate(smallFields), []);
+      }
+      await page.fill('One-time code', SETUP_CODE);
+      await page.press('Enter');
+      await page.title('Your account');
+    });
+
+    await task('nothing stays marked after a tap', {}, async (page) => {
+      // Touch screens keep `:hover` until something else is tapped.
+      assertEquals(
+        await page.evaluate(`(() => {
+          const found = [];
+          const look = (rules, isFine) => {
+            for (const rule of rules) {
+              const fine = isFine || rule.conditionText === '(hover: hover)';
+              if (rule.selectorText?.includes(':hover') && !fine) found.push(rule.selectorText);
+              look(rule.cssRules ?? [], fine);
+            }
+          };
+          for (const sheet of document.styleSheets) look(sheet.cssRules, false);
+          return found;
+        })()`),
+        [],
+      );
     });
 
     await task('setup starts again after a reload', {

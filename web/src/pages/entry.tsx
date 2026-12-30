@@ -4,7 +4,7 @@ import { colors } from '../client/colors.ts';
 import { address } from '../client/routes.ts';
 import { type SetupStep, stepOfProblem } from '../client/setup.ts';
 import { Entry } from '../components/Entry.tsx';
-import { Field, Form } from '../components/Form.tsx';
+import { Field, Form, WideField } from '../components/Form.tsx';
 import { Button } from '../components/Link.tsx';
 import { Notice } from '../components/Notice.tsx';
 import { CollectionFields } from '../components/Sharing.tsx';
@@ -179,7 +179,7 @@ function CodeStep() {
             go(app, 'person');
           })}
       >
-        <Field label={text.code} name='code' />
+        <WideField label={text.code} name='code' />
       </Form>
     </Entry>
   );

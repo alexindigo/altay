@@ -148,9 +148,9 @@ is gone when there is an admin.
 3. Under **People**, add the others in your family.
 4. Under **Devices**, add each phone and computer. Every device gets its own
    password of four words, which is shown only this once. If it is lost before
-   the device has connected, open the device and choose **Set up again**. After
-   that, remove the device and add it again. An iPhone loads a profile with a QR
-   code instead of typing, and a Mac with a button.
+   the device has connected, open the device and choose **Set up again**. If it
+   is lost later, remove the device and add it again. An iPhone loads a profile
+   with a QR code instead of typing, and a Mac with a button.
 
 A device can only be added when Altay has a public name and a certificate that
 is valid.

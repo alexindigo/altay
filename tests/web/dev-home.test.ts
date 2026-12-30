@@ -108,6 +108,21 @@ Deno.test('only GET gets a profile, and nothing else begins its last minutes', a
   assertEquals((await ask(profile!.path)).status, 200);
 });
 
+Deno.test('without a certificate there is no new address, and the old one stays', () => {
+  const { call, profile, home } = start('everyday');
+  const { device, password, profile: first } = call('POST /devices', {
+    person: 'jun',
+    kind: 'iphone',
+  }) as DeviceSetup;
+  home.certificate = { state: 'waiting' };
+  const { failure } = assertThrows(
+    () => call(`POST /devices/${device.id}/profile`, { password }),
+    Refused,
+  );
+  assertEquals(failure.error, 'no_certificate');
+  assertEquals(typeof profile(first!.path.slice(3)), 'string');
+});
+
 Deno.test('only a device that never connected is set up again', () => {
   const { call, profile } = start('unconnected');
   const again = call('POST /devices/jun-new/setup') as DeviceSetup;

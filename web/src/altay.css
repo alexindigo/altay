@@ -255,10 +255,13 @@ a.inline {
   display: inline;
   min-height: 0;
 }
-a:hover,
-summary:hover {
-  text-decoration: underline;
-  text-underline-offset: .25em;
+/* Only where something can point without touching: after a tap, a phone keeps `:hover` until the next one. */
+@media (hover: hover) {
+  a:hover,
+  summary:hover {
+    text-decoration: underline;
+    text-underline-offset: .25em;
+  }
 }
 button,
 .secondary,
@@ -284,12 +287,14 @@ button,
 .remove {
   color: var(--danger);
 }
-button:hover:not(:disabled),
-.primary:hover,
-.danger:hover,
-.secondary:hover {
-  box-shadow: inset 0 0 0 2px currentColor;
-  text-decoration: none;
+@media (hover: hover) {
+  button:hover:not(:disabled),
+  .primary:hover,
+  .danger:hover,
+  .secondary:hover {
+    box-shadow: inset 0 0 0 2px currentColor;
+    text-decoration: none;
+  }
 }
 button:disabled {
   cursor: not-allowed;
@@ -619,6 +624,25 @@ input {
   padding: 0 var(--xs) 0 0;
   line-height: 1.35;
   resize: vertical;
+}
+/* As high as the text in it: the same text lies behind the control and makes the room. */
+.grows::after {
+  content: attr(data-typed) " ";
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.grows::after,
+.grows > textarea {
+  grid-area: 1/1;
+  border: var(--field) solid transparent;
+  padding: 0;
+  line-height: 1.2;
+}
+.grows > textarea {
+  height: 100%;
+  resize: none;
+  overflow: hidden;
 }
 @media (forced-colors:active) {
   .frame > textarea {
@@ -1045,10 +1069,12 @@ button[aria-disabled=true] {
   padding: 0;
   justify-content: start;
 }
-button.plain:hover:not(:disabled) {
-  box-shadow: none;
-  text-decoration: underline;
-  text-underline-offset: .25em;
+@media (hover: hover) {
+  button.plain:hover:not(:disabled) {
+    box-shadow: none;
+    text-decoration: underline;
+    text-underline-offset: .25em;
+  }
 }
 .menu .field {
   padding-block: var(--xs);

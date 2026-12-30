@@ -331,6 +331,50 @@ Deno.test('handover', async (t) => {
       },
     );
 
+    await step(
+      'a name that is not saved yet is still asked about after a failed setup',
+      {
+        scenario: 'unconnected-local',
+        hash: '#/devices/jun-new',
+      },
+      async (page) => {
+        await page.fill('Name', 'Green phone');
+        await page.answerNext(500, { error: 'internal', message: 'Not now.' });
+        await page.click('Set up again');
+        await page.sees('Not now.');
+        await page.click('People');
+        await page.sees('Discard your changes?');
+        await page.click('Stay here');
+        assertEquals(
+          await page.evaluate(`document.querySelector('[name=name]').value`),
+          'Green phone',
+        );
+        // And when it works, the password is asked about, although the form is gone.
+        await page.click('Set up again');
+        await page.title('Connect iPhone');
+        await page.click('People');
+        await page.sees('Close this setup?');
+      },
+    );
+
+    await step(
+      'a page that the browser brings back has no password and no device that is gone',
+      {
+        scenario: 'unconnected-local',
+        hash: '#/devices/jun-new',
+      },
+      async (page) => {
+        await page.click('Set up again');
+        await page.title('Connect iPhone');
+        await page.evaluate(
+          `dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))`,
+        );
+        await page.title('Devices');
+        await page.click("Jun's new iPhone");
+        await page.sees('Not connected yet');
+      },
+    );
+
     await step('a member sets up their own iPhone on the iPhone', {
       scenario: 'unconnected-local',
       hash: '#/my/devices/jun-new',

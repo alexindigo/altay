@@ -31,35 +31,44 @@ const routes = {
 } as const;
 export type Asker = keyof typeof routes;
 
-/** Holds what Home has handed out, and asks before it is lost. */
-export function useSetup() {
+/**
+ * Holds what Home has handed out, and asks before it is lost. `onReturn`: the browser has brought the page back, and the
+ * password is gone from it.
+ */
+export function useSetup(onReturn = () => {}) {
   const app = useApplication();
   const task = useTask();
   const [setup, setSetup] = createSignal<DeviceSetup | null>(null);
   let left = false;
+  let endGuard = () => {};
 
   async function begin(
     make: () => Promise<DeviceSetup>,
     said: (name: string) => string,
   ): Promise<void> {
     // From now on: the answer has the only copy of the password.
-    app.navigation.protect(() => text.leave);
+    const endBefore = endGuard;
+    endGuard = app.navigation.protect(() => text.leave);
+    endBefore();
     const worked = await task.run(async () => {
       const made = await make();
       if (!left) setSetup(made);
       app.announce(said(made.device.name));
     });
-    if (!worked && !left) app.navigation.release();
+    if (!worked) endGuard();
   }
 
   /** The browser can bring back a page as it was: not with a password on it. */
   function returned(event: PageTransitionEvent): void {
-    if (event.persisted) setSetup(null);
+    if (!event.persisted || setup() === null) return;
+    setSetup(null);
+    endGuard();
+    onReturn();
   }
   addEventListener('pageshow', returned);
   onCleanup(() => {
     left = true;
-    app.navigation.release();
+    endGuard();
     removeEventListener('pageshow', returned);
   });
   return { setup, task: task.state, begin };

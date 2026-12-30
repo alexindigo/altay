@@ -146,6 +146,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
   }
 
   function renewProfile(one: StoredDevice, password: string): Profile {
+    requireCertificate();
     if (password !== DEVICE_PASSWORD) {
       throw new Refused('invalid', 'This value cannot be used.', {
         field: 'password',

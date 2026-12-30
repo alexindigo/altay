@@ -278,6 +278,45 @@ export function LongField(
   );
 }
 
+/** Like `Field`, for a text that can be wider than a phone: it goes on in the next line, so that all of it is seen. */
+export function WideField(props: Labelled) {
+  const [typed, setTyped] = createSignal('');
+  return (
+    <Labels
+      {...props}
+      control={(ids) => (
+        <div class='frame grows' data-typed={typed()}>
+          <textarea
+            id={ids.id}
+            name={props.name}
+            rows='1'
+            required
+            maxlength={MAX_NAME}
+            autocomplete='off'
+            autocapitalize='none'
+            spellcheck='false'
+            onInput={(event) => {
+              const { currentTarget: field } = event;
+              // One comes along when a whole line is copied.
+              if (/[\r\n]/.test(field.value)) {
+                field.value = field.value.replace(/[\r\n]+/g, '');
+              }
+              setTyped(field.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.isComposing) return;
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }}
+            aria-invalid={ids.invalid}
+            aria-describedby={ids.described}
+          />
+        </div>
+      )}
+    />
+  );
+}
+
 export function Select(
   props: Labelled & {
     options: Choice[];

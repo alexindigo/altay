@@ -27,7 +27,8 @@ export function createNavigation(browser: Browser) {
   const question = createStore<Guard | null>(null);
   /** The order of the entry that the page belongs to. Only for telling Back from Forward. */
   let order = orderOf(history.state) ?? 0;
-  let guard: (() => Guard | null) | null = null;
+  /** One for each part of the page that has something to lose. The latest is asked about first. */
+  const guards = new Set<{ check: () => Guard | null }>();
   /** What to do after "leave". `null`: go where the browser is. */
   let wanted: (() => void) | null = null;
 
@@ -37,9 +38,17 @@ export function createNavigation(browser: Browser) {
     return typeof at === 'number' ? at : null;
   }
 
+  function wouldLose(): Guard | null {
+    for (const { check } of [...guards].reverse()) {
+      const lost = check();
+      if (lost) return lost;
+    }
+    return null;
+  }
+
   function arrive(at: number): void {
     order = at;
-    guard = null;
+    guards.clear();
     wanted = null;
     question.set(null);
     place.set(location.hash);
@@ -74,14 +83,14 @@ export function createNavigation(browser: Browser) {
       question.set(null);
       return;
     }
-    const lost = guard?.() ?? null;
+    const lost = wouldLose();
     if (lost) question.set(lost);
     else follow();
   }
 
   /** Does something that ends the page, after asking when that would lose something. */
   function ask(action: () => void): void {
-    const lost = guard?.() ?? null;
+    const lost = wouldLose();
     if (!lost) return action();
     restore();
     wanted = action;
@@ -115,17 +124,31 @@ export function createNavigation(browser: Browser) {
     restore();
   }
 
-  /** Asks before the present page is left, while `check` returns something. */
-  function protect(check: () => Guard | null): void {
-    guard = check;
+  /**
+   * Asks before the present page is left, while `check` returns something. Returns how to end this, and only this: other
+   * parts of the page can still have something to lose.
+   */
+  function protect(check: () => Guard | null): () => void {
+    const guard = { check };
+    guards.add(guard);
+    return () => {
+      if (guards.delete(guard)) askLess();
+    };
   }
 
-  /** There is nothing to lose any more, so there is nothing to ask either. */
+  /** Nothing on the whole page can be lost any more. */
   function release(): void {
-    guard = null;
+    guards.clear();
+    askLess();
+  }
+
+  /** An open question is about what is left, or there is nothing to ask any more. */
+  function askLess(): void {
     if (question.get() === null) return;
+    const lost = wouldLose();
+    question.set(lost);
+    if (lost) return;
     wanted = null;
-    question.set(null);
     if (location.hash !== place.get()) follow();
   }
 
@@ -143,7 +166,7 @@ export function createNavigation(browser: Browser) {
     protect,
     release,
     /** Whether closing the window would lose something. */
-    guarded: () => (guard?.() ?? null) !== null,
+    guarded: () => wouldLose() !== null,
   };
 }
 
