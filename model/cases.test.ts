@@ -2031,3 +2031,33 @@ Deno.test('77 a conflict cleared in a backup from before an old deletion', () =>
   keeps(w, 'x', x);
   settled(w);
 });
+
+Deno.test('78 an unverified edit hides another event, below a newer version', () => {
+  const { w, h, f } = apartClearing();
+  const other = at(w, 2, 'home');
+  w.setLink(true);
+  put(w, h, 'a');
+  syncAll(w);
+  w.setLink(false);
+  w.forge(f, P, 0); // of `a`, over `x`
+  w.edit(f, P, 'a');
+  w.sync(f, P, { read: false, invalid: true }); // so it replaces both
+  w.replaceFacade(); // neither of them is left, only their marks in the ETag
+  w.setLink(true);
+  w.calm();
+  w.setLink(false);
+  w.edit(f, P, 'a');
+  w.sync(f, P, { read: false, invalid: true });
+  put(w, other, 'a');
+  at(w, 2, 'facade');
+  const last = put(w, other, 'a'); // on a version that is unknown there
+  check(shown(w, 'facade', 'a')?.rev === last, 'another version', w);
+  w.sync(other, P);
+  check(!other.paths.get(P)!.items.has('x'), 'x is not hidden', w);
+  w.setLink(true);
+  w.calm();
+  w.clear(0);
+  w.calm();
+  bothShow(w, 'a', last);
+  settled(w);
+});

@@ -85,7 +85,7 @@ export function judgeListing(
         w.count('phone had seen: lost, came back with a later backup');
         continue;
       }
-      if (!r && hiddenByInvalid(w, node, id, name, s)) {
+      if (!r && hiddenByInvalid(node, id, name, s)) {
         w.count('phone had seen: hidden by an edit that failed verification');
         continue;
       }
@@ -111,16 +111,14 @@ export function judgeListing(
 
 /** An unverified edit under another name replaces it here, until `rejected`. */
 function hiddenByInvalid(
-  w: World,
   node: Node,
   id: string,
   name: string,
   s: Position,
 ): boolean {
-  return [...node.view(id).visible.values()].some((r) => {
-    const t = w.truth.get(r.rev)!;
-    return t.invalid && t.name !== name && t.knew.has(s);
-  });
+  // Also when something newer is shown instead of that edit.
+  return [...node.s.held.get(id)?.values() ?? []].flat()
+    .some((r) => r.invalid && r.name !== name && r.replaces.includes(s));
 }
 
 function absenceExplained(

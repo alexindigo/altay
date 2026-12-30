@@ -113,10 +113,13 @@ function hiddenByInvalid(
   name: string,
   s: Position,
 ): boolean {
-  return [...node.view(id).visible.values()].some(({ rev }) => {
-    const t = w.truth.get(rev)!;
-    return t.invalid && t.name !== name && t.knew.has(s);
-  });
+  const { mark } = w.truth.get(s)!;
+  // Also when something newer is shown instead of that edit.
+  return [...node.picture.held.get(id)?.values() ?? []].flat()
+    .some((one) =>
+      w.truth.get(one.rev)!.invalid && one.name !== name &&
+      one.replaces.includes(mark)
+    );
 }
 
 function absenceExplained(

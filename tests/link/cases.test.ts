@@ -1898,3 +1898,38 @@ test('69 a deleted conflict, and a later edit that went with a removed calendar'
   keeps(w, 'x', x);
   await settled(w);
 });
+
+test('70 an unverified edit hides another event, below a newer version', async (open) => {
+  const { w, h, f } = await apart(open);
+  const other = at(w, 2, 'home');
+  await w.setLink(true);
+  await put(w, h, 'a');
+  await syncAll(w);
+  await w.setLink(false);
+  await w.forge(f, P, 0); // of `a`, over `x`
+  w.edit(f, P, 'a');
+  await w.sync(f, P, { read: false, invalid: true }); // so it replaces both
+  await w.replaceFacade(); // neither of them is left, only their marks in the ETag
+  await w.setLink(true);
+  await w.calm();
+  await w.setLink(false);
+  w.edit(f, P, 'a');
+  await w.sync(f, P, { read: false, invalid: true });
+  await put(w, other, 'a');
+  at(w, 2, 'facade');
+  const last = await put(w, other, 'a'); // on a version that is unknown there
+  check(shown(w, 'facade', 'a')?.rev === last, 'another version', w);
+  // The Facade notices it by the silence after its last long poll.
+  for (const ms of [30_000, 35_000]) {
+    w.time.advance(ms);
+    await w.after();
+  }
+  await w.sync(other, P);
+  check(copyOf(other, 'x') === undefined, 'x is not hidden', w);
+  await w.setLink(true);
+  await w.calm();
+  await w.clear(0);
+  await w.calm();
+  bothShow(w, 'a', last);
+  await settled(w);
+});
