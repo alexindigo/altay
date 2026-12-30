@@ -145,8 +145,9 @@ is gone when there is an admin.
    and the name of the first calendar. An address book is made with it.
 3. Under **People**, add the others in your family.
 4. Under **Devices**, add each phone and computer. Every device gets its own
-   password, which is shown only this once. If it is lost, add the device again.
-   An iPhone or a Mac can load a profile instead of typing.
+   password, which is shown only this once. If it is lost, open the device and
+   choose **Set up again**. An iPhone loads a profile with a QR code instead of
+   typing, and a Mac with a button.
 
 A device can only be added when Altay has a public name and a certificate that
 is valid.

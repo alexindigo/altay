@@ -107,7 +107,7 @@ Connecting an iPhone:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/iphone-dark.webp">
-  <img alt="The profile for an iPhone, and the device password that is shown only once" src="docs/screenshots/iphone-light.webp">
+  <img alt="The steps for connecting an iPhone, with a QR code that leads it to its profile" src="docs/screenshots/iphone-light.webp">
 </picture>
 
 ## Guides
