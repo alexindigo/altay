@@ -6,6 +6,7 @@
 !layers
 !defaults
 !deploy/build-binary.sh
+!dist/altay
 !web
 web/dist
 web/node_modules
