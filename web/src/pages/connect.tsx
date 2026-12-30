@@ -10,7 +10,7 @@ const text = {
   leave: {
     title: 'Close this setup?',
     text:
-      'The device password is shown only now. If the device is not connected yet, you can set it up again later.',
+      'If the device is not connected yet, you can set it up again later, with a new password.',
     leave: 'Close setup',
   },
   renewed: 'There is a new address.',
@@ -133,7 +133,6 @@ export function SetupPage(props: {
       path: one.path,
       until: app.formats.time(one.until),
       ended: one.until <= now(),
-      encrypted: location.protocol === 'https:',
       renewal: renewal.state(),
       onRenew: () => void renew(),
       onTaken: taken,

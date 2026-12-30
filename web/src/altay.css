@@ -1103,6 +1103,7 @@ input[aria-invalid=true],
 .split:has(.qr) > .handover {
   justify-items: center;
   text-align: center;
+  text-wrap: balance;
 }
 .address {
   font-size: 1.16rem;

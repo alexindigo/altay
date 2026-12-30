@@ -60,8 +60,7 @@ const text = {
       : `${name} has none and cannot sign in here. Devices do not need one.`,
   newPassword: 'New web password',
   setPassword: 'Set web password',
-  passwordSet: (name: string) =>
-    `Saved. Tell ${name} the new password in person.`,
+  passwordSet: (name: string) => `Saved. Now tell ${name} the new password.`,
   removeTitle: (name: string) => `Remove ${name}?`,
   removeText: (name: string, own: string) =>
     `${name} will lose web access, and their devices will stop syncing.${

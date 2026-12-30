@@ -36,15 +36,14 @@ const text = {
   carries:
     'It carries all calendars and address books. People and sharing stay under your control at home.',
   trust:
-    'Data is encrypted on disk. The running server can read it while a phone syncs. Use a machine you trust.',
+    'Choose a server that only you use, because it sees the data of a phone while the phone syncs.',
   pair: 'Pair a public server',
   connect: 'Connect from home',
   step1: 'Start Altay on the public server.',
   step2: 'Copy the whole pairing code from its startup log and paste it below.',
   code: 'Pairing code',
   paste: 'Paste the full code here',
-  codeHint:
-    'Keep this code private. It expires after 15 minutes or 10 wrong tries.',
+  codeHint: 'The code works for 15 minutes.',
   codeFrom: (name: string) => `This code is from ${name}.`,
   where: 'Address of the public server',
   whereHint:
@@ -68,10 +67,9 @@ const text = {
   valid: (date: string) => `Valid until ${date}`,
   noCertificate: 'There is no certificate yet',
   noCertificateText:
-    'Phones need it to check that they connect to the right server. Wait for it before adding a phone.',
+    'Phones need it to connect. Wait for it before adding a phone.',
   waiting: 'Waiting for the certificate',
-  waitingText:
-    'The certificate lets phones check they are connecting to the right server. Wait for it before adding a phone.',
+  waitingText: 'Phones need it to connect. Wait for it before adding a phone.',
   failed: 'The certificate could not be renewed',
   failedNew: 'There is no valid certificate',
   works: (date: string) => `The current one still works until ${date}.`,
@@ -85,7 +83,7 @@ const text = {
   unreached:
     'The public server could not reach the certificate service. Check that it can connect to the internet and look up names. Altay tries again by itself.',
   untrusted:
-    'The public server sent a certificate from an authority that Home does not know. Home keeps the one it has. Somebody else may control the public server, or this Altay is old: update it first.',
+    'Home does not know who issued the certificate of the public server, and keeps the one it has. Update Altay first. If that does not help, somebody else may be using the public server.',
   unusable:
     'The public server sent a certificate that does not fit. Home does not use it. Check the public name and the clocks of both machines.',
   again: 'Check again',
@@ -97,7 +95,7 @@ const text = {
   changeAddress: 'Change address',
   enterAddress: 'Enter address',
   addressText:
-    'Home connects to this address. Apps do not use it: they go on with the public name. The pairing stays, and Home recognizes the public server by its key.',
+    'Home connects to this address. Apps go on with the public name, and the pairing stays.',
   saveAddress: 'Save address',
   connecting: 'Connecting...',
   addressSaved: 'The address was changed.',
@@ -112,7 +110,7 @@ const text = {
   removed: 'The public server was removed.',
   exposed: 'Somebody may have had access to it.',
   exposedText:
-    'Altay then replaces its keys and has its certificate revoked at once. Phones at home may not connect until you pair a new public server. Afterwards, remove each device and add it again, because its password may be known.',
+    'Phones at home may not connect until you pair a new public server. Afterwards, remove each device and add it again, so that it gets a new password.',
   removedExposed:
     'The public server was removed. Now remove each device and add it again.',
 };

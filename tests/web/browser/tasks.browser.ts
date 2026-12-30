@@ -793,8 +793,8 @@ Deno.test('tasks', async (t) => {
     await task('see that a removed server still knows keys', {
       scenario: 'keys-left',
     }, async (page) => {
-      await page.sees('Some keys are not replaced yet');
-      await page.sees('2 calendars or address books still have');
+      await page.sees('The public server is not fully removed yet');
+      await page.sees('2 calendars or address books are not done.');
     });
 
     await task('what a restore says of deletions, also with an old backup', {
@@ -848,7 +848,7 @@ Deno.test('tasks', async (t) => {
       await page.sees('Nina has none and cannot sign in here.');
       await page.fill('New web password', 'first');
       await page.click('Set web password');
-      await page.sees('Tell Nina the new password in person.');
+      await page.sees('Now tell Nina the new password.');
       assertEquals(
         await page.evaluate(`document.querySelector('[name=password]').value`),
         '',
@@ -912,7 +912,9 @@ Deno.test('tasks', async (t) => {
       await page.click('No');
       await page.title('Remove the public server?');
       // Already chosen, so it says what that means.
-      await page.sees('Altay then replaces its keys');
+      await page.sees(
+        'Phones at home may not connect until you pair a new public server.',
+      );
     });
 
     await task('review after a restore', {

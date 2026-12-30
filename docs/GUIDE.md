@@ -17,10 +17,11 @@ there "Away".
 5. [Conflicts and edits that were not applied](#conflicts-and-edits-that-were-not-applied)
 6. [History](#history)
 7. [The public server](#the-public-server)
-8. [When something goes wrong](#when-something-goes-wrong)
-9. [Backup and restore](#backup-and-restore)
-10. [What you may notice, and why](#what-you-may-notice-and-why)
-11. [What has been tried](#what-has-been-tried)
+8. [What is encrypted, and what is not](#what-is-encrypted-and-what-is-not)
+9. [When something goes wrong](#when-something-goes-wrong)
+10. [Backup and restore](#backup-and-restore)
+11. [What you may notice, and why](#what-you-may-notice-and-why)
+12. [What has been tried](#what-has-been-tried)
 
 ## The web pages
 
@@ -262,6 +263,11 @@ somebody else; the pages show the real owner.
 The name and the color are the same for everybody. Whoever may change a calendar
 may also change these.
 
+**Replace the encryption key** on the page of a calendar stores changes from
+then on with a new key. What was stored before can still be read with the old
+one. You seldom need it: when a public server is removed because somebody may
+have had access to it, Altay replaces the keys of all calendars by itself.
+
 ### Somebody deletes a shared calendar
 
 | # | Who deletes it in an app   | What happens                                                                                                                                                       |
@@ -388,6 +394,21 @@ anything.
 
 If you do not know why the connection is down, the same page helps. When nobody
 answers, it says which address Home tries and what to look at.
+
+## What is encrypted, and what is not
+
+| # | Where                       | What protects the data                                                                                                                                                                                                                      |
+| - | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | Between apps and Altay      | HTTPS. Without it, calendars and contacts are refused                                                                                                                                                                                       |
+| 2 | Between Home and the Facade | TLS, and each accepts only the other one that it was paired with                                                                                                                                                                            |
+| 3 | On the disk of the Facade   | Events, contacts and names of calendars are encrypted. A copy of the disk still shows how many devices and entries there are, about how large they are and when they changed. It also has your public name and the key of the certificate   |
+| 4 | In a Facade that is running | **Not protected from someone who controls the server.** The Facade can open the data of a person while one of their devices is syncing. Someone who breaks in can read it then, and learn the passwords of these devices. Phones sync often |
+| 5 | At Home, and in backups     | **Not protected.** The keys are stored with the data. Whoever has the machine or a backup can read everything                                                                                                                               |
+
+So choose a public server that you trust, or run only Home. After a break-in,
+Altay replaces the keys and has the certificate revoked, and you add the devices
+again. [The steps](#the-public-server-was-broken-into) are below. What somebody
+has read by then stays read.
 
 ## When something goes wrong
 

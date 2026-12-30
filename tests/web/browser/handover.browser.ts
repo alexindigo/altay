@@ -68,7 +68,6 @@ Deno.test('handover', async (t) => {
         assertMatch(codes[0], ADDRESS);
         assertEquals(await addressOn(page), codes[0]);
         await page.sees('until 10:57 AM');
-        await page.sees('without encryption');
         // The button is for the phone itself, and this is none.
         assertEquals(await page.has('Get iPhone profile'), false);
         assertEquals(await get(codes[0]), { status: 200, type: PROFILE });
@@ -256,7 +255,7 @@ Deno.test('handover', async (t) => {
       await page.title('Connect iPhone');
       await page.click('Done');
       await page.title('Devices');
-      await page.sees("Jun's new iPhone / Old password not ended yet");
+      await page.sees("Jun's new iPhone / New password not everywhere yet");
     });
 
     const davx5 = `davx5://jun:${DEVICE_PASSWORD}@sync.vale.example/`;

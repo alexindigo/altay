@@ -68,10 +68,9 @@ const text = {
   stopped: (name: string) => `${name} has no access any more.`,
   key: 'Replace the encryption key',
   keyText:
-    'Protect future changes with a new key. Older copies can still be read with the old key. Everyone keeps their current access.',
+    'Changes from now on are stored with a new key. Everyone keeps their current access.',
   keyAction: 'Replace key',
-  keyDone:
-    'The key was replaced. Every device gets it before anything new is protected with it.',
+  keyDone: 'The key was replaced. Devices get the new one by themselves.',
   remove: (noun: string) => `Remove ${noun}`,
   removeTitle: (name: string) => `Remove ${name}?`,
   removeText: (noun: string, people: string) =>

@@ -92,7 +92,7 @@ const text = {
   backText:
     'Run this on the machine at home, with a new name each time. Altay can keep running while it saves. Then keep a copy on another machine.',
   backNote:
-    'The copy includes private calendars, contacts and device access. Store it securely. Back up Home only.',
+    'The copy has everything in it, so keep it where only you can open it. The public server needs no backup.',
   restore: 'Restore Home',
   restoreText:
     'Restoring replaces Home with the saved copy. Keep a backup of the current data first. Run the restore on the home machine. On a new machine, first bring the file to it: section 8 of the installation guide.',

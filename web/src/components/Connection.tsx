@@ -100,7 +100,6 @@ export type ProfileOffer = {
   /** Such as `10:57 AM`. */
   until: string;
   ended: boolean;
-  encrypted: boolean;
   renewal: TaskState;
   onRenew(): void;
   /** Somebody took the profile on this machine. */
@@ -366,12 +365,6 @@ function Lasting(props: {
       <small>
         {props.what} until{' '}
         {props.profile.until}, or until 5 minutes after the profile was loaded.
-        The password is in it, so keep it private.
-        <Show when={!props.profile.encrypted}>
-          {' '}
-          It is sent without encryption (http): use it only in a home network
-          that you trust.
-        </Show>
       </small>
       {renew('secondary')}
     </Show>
@@ -441,7 +434,7 @@ function Login(props: { setup: DeviceSetup }) {
   return (
     <div class='stack'>
       <h3>Device password</h3>
-      <p>Shown only now. Use this instead of your web password.</p>
+      <p>Use this instead of your web password.</p>
       <Secret password={props.setup.password} />
       <p>
         Username: <strong>{props.setup.device.person.username}</strong>

@@ -36,25 +36,24 @@ const text = {
   connected: 'Connected devices',
   seenAtHome: 'Last seen at home',
   neverSeen: 'Not yet',
-  own: 'Each device has its own password',
+  own: 'Lost a device?',
   ownText:
-    'Remove a lost device to stop future syncs. This does not erase copies on it.',
+    'Remove it here, and it stops syncing. This does not erase copies on it.',
   none: 'No devices yet',
   noneText:
     'Connect a phone or computer to use family calendars and contacts in the apps you already have.',
   pending: (name: string) => `${name} / Removal pending`,
   pendingText: (name: string, when: string) =>
     `Removed at home at ${when}. The public server, which keeps phones in sync away from home, has not confirmed the removal. ${name} may still connect there.`,
-  replaced: (name: string) => `${name} / Old password not ended yet`,
+  replaced: (name: string) => `${name} / New password not everywhere yet`,
   replacedText: (when: string) =>
-    `Set up again at ${when}. The public server, which keeps phones in sync away from home, has not heard of it yet. Until then the old password still works there, and the new one only at home.`,
+    `Set up again at ${when}. The public server, which keeps phones in sync away from home, has not heard of it yet. Until then the new password works only at home, and the old one still works away.`,
   pendingLink: 'See link status',
   undo: 'Can I undo a removal?',
   undoText:
     'No. Altay will finish the removal when the link returns. Add the device as a new one if you need it again.',
   wait: 'Wait for the certificate',
-  waitText:
-    'Phones cannot check yet that they connect to the right server. A new device can be added as soon as Home has a valid certificate.',
+  waitText: 'A new device can be added as soon as Home has a certificate.',
   waitLink: 'See certificate',
   who: 'Who will use it?',
   person: 'Family member',

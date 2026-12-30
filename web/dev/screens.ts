@@ -10,6 +10,7 @@ export type Screen = {
   steps?:
     | 'sign-in'
     | 'code'
+    | 'typed-code'
     | 'person'
     | 'expired'
     | 'unreachable'
@@ -235,6 +236,9 @@ export const screens: Screen[] = [
     'local-no-certificate',
   ),
   extra('x-wait-device', 'Devices must wait', '#/devices/add', 'waiting'),
+  extra('x-setup-code', 'The longest setup code', '#/', 'setup', {
+    steps: 'typed-code',
+  }),
   extra('x-no-devices', 'No devices', '#/devices', 'first'),
   extra(
     'x-iphone-itself',
@@ -308,7 +312,12 @@ export const screens: Screen[] = [
     '#/devices/jun-new',
     'unconnected',
   ),
-  extra('x-replaced', 'Old password not ended yet', '#/devices', 'replaced'),
+  extra(
+    'x-replaced',
+    'New password not everywhere yet',
+    '#/devices',
+    'replaced',
+  ),
   extra('x-replaced-home', 'The same on the overview', '#/', 'replaced'),
   extra(
     'x-davx-too-long',

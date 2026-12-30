@@ -55,8 +55,9 @@ async function follow(page: Page, steps: Screen['steps']): Promise<void> {
     await page.click('Set up iPhone');
     return await page.sees('The time is over.');
   }
-  if (steps === 'code' || steps === 'person') {
+  if (steps === 'code' || steps === 'person' || steps === 'typed-code') {
     await page.fill('One-time code', SETUP_CODE);
+    if (steps === 'typed-code') return;
     await page.click('Continue');
     await page.title('Your account');
     if (steps === 'code') return;
