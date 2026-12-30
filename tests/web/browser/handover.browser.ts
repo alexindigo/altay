@@ -444,11 +444,105 @@ Deno.test('handover', async (t) => {
         await page.evaluate(
           `dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))`,
         );
-        await page.title('Devices');
-        await page.click("Jun's new iPhone");
+        await page.title("Jun's new iPhone");
         await page.sees('Not connected yet');
+        assertEquals(await page.has(LINES[0]), false);
+        // Nothing is on the page any more that could be lost.
+        await page.click('People');
+        await page.title('People');
       },
     );
+
+    // Safari loads all its pages again after it has installed a profile.
+    for (
+      const { who, start, device } of [
+        {
+          who: 'a member on the iPhone',
+          start: { as: 'jun', hash: '#/my/devices/jun-new' },
+          device: "Jun's new iPhone",
+        },
+        {
+          who: 'the admin on the iPhone',
+          start: { hash: '#/devices/mara-new' },
+          device: "Mara's new iPhone",
+        },
+      ]
+    ) {
+      await step(`${who} sets it up again, and the page loads again`, {
+        scenario: 'unconnected-local',
+        agent: 'iphone',
+        ...start,
+      }, async (page) => {
+        const place = () => page.evaluate<string>('location.hash');
+        await page.title(device);
+        await page.click('Set up again');
+        await page.title('Connect iPhone');
+        assert(await place() !== start.hash, 'the address names the old one');
+        await page.reload();
+        await page.title(device);
+        await page.sees('Not connected yet');
+        const fresh = await place();
+        // An address from before: in another tab, or in the bookmarks.
+        await page.evaluate(`location.hash = '#/nothing'`);
+        await page.title('Page not found');
+        await page.evaluate(`location.hash = ${JSON.stringify(start.hash)}`);
+        await page.title(device);
+        await page.click('Set up again');
+        await page.title('Connect iPhone');
+        assert(await place() !== fresh);
+        // Back leads to the page before, not to the device that is gone.
+        await page.back();
+        await page.sees('Close this setup?');
+        await page.click('Close setup');
+        await page.title('Page not found');
+      });
+    }
+
+    await step(
+      'a device is added, and the page loads again',
+      {},
+      async (page) => {
+        await page.click('Set up iPhone');
+        await page.title('Connect iPhone');
+        await page.reload();
+        // Not the page for adding: nobody should add it a second time.
+        await page.title("Jun's iPhone");
+        await page.sees('Set up again');
+      },
+    );
+
+    await step('after signing out nobody finds the password', {
+      scenario: 'local',
+    }, async (page) => {
+      await page.click('Set up DAVx5');
+      await page.title('Connect DAVx5');
+      await page.sees(LINES[0]);
+      await page.evaluate(`document.querySelector('.account summary').click()`);
+      await page.click('Sign out');
+      await page.sees('Close this setup?');
+      await page.click('Close setup');
+      await page.title('Sign in at home');
+      await page.fill('Username', 'mara');
+      await page.fill('Web password', 'example');
+      await page.click('Sign in');
+      await page.title("Jun's Android phone");
+      assertEquals(await page.has(LINES[0]), false);
+    });
+
+    await step('somebody else has set it up again on another page', {
+      scenario: 'unconnected-local',
+      hash: '#/devices/jun-new',
+    }, async (page) => {
+      await page.sees('Not connected yet');
+      await page.evaluate(
+        `fetch('/api/v1/devices/jun-new/setup', { method: 'POST' })`,
+      );
+      await page.click('Set up again');
+      await page.sees('This has changed meanwhile.');
+      await page.title("Jun's new iPhone");
+      await page.click('Set up again');
+      await page.title('Connect iPhone');
+    });
 
     await step('a member sets up their own iPhone on the iPhone', {
       scenario: 'unconnected-local',

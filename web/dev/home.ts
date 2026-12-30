@@ -81,6 +81,14 @@ export function createHome(home: Household, now: () => number = () => NOW) {
   /** Until when each can be fetched, by its code. */
   const profiles = new Map<string, { device: string; until: number }>();
 
+  /** What a device was called before it was set up again. */
+  const earlier = new Map<string, string>();
+  function currentDevice(id: string): string {
+    while (earlier.has(id)) id = earlier.get(id)!;
+    return id;
+  }
+  const deviceNamed = (id: string) => find(home.devices, currentDevice(id));
+
   function find<T extends { id: string }>(list: T[], id: string): T {
     const found = list.find((one) => one.id === id);
     if (!found) throw new Refused('not_found', 'This does not exist any more.');
@@ -126,7 +134,10 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     hasAway: home.link.state !== 'none',
   });
   const myDevice = (id: string) =>
-    find(home.devices.filter(({ person }) => person === me()), id);
+    find(
+      home.devices.filter(({ person }) => person === me()),
+      currentDevice(id),
+    );
 
   function endProfile(device: string): null {
     for (const [code, one] of profiles) {
@@ -192,14 +203,21 @@ export function createHome(home: Household, now: () => number = () => NOW) {
   });
 
   /** To people it is the same device, but it has another ID. */
-  function setUpAgain(old: StoredDevice): DeviceSetup {
+  function setUpAgain(asked: string, old: StoredDevice): DeviceSetup {
     requireCertificate();
+    if (old.id !== asked) {
+      throw new Refused(
+        'changed',
+        'This has changed meanwhile. Look at it again before you decide.',
+      );
+    }
     if (old.lastSeen !== null) {
       throw new Refused('in_use', 'This device has connected already.');
     }
     endProfile(old.id);
     noteRemoval(old);
     const again = { ...old, id: newId('device') };
+    earlier.set(old.id, again.id);
     home.devices = home.devices.map((one) => one === old ? again : one);
     return handOut(again);
   }
@@ -518,7 +536,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       const { person, ...rest } = myDevice(id);
       return withSurroundings({ ...rest, collections: rows(person) });
     },
-    'POST /my/devices/:device/setup': (_, id) => setUpAgain(myDevice(id)),
+    'POST /my/devices/:device/setup': (_, id) => setUpAgain(id, myDevice(id)),
     'POST /my/devices/:device/profile': ({ password }, id) =>
       renewProfile(myDevice(id), password),
     'DELETE /my/devices/:device/profile': (_, id) =>
@@ -620,22 +638,21 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       return handOut(added);
     },
     'GET /devices/:device': (_, id) =>
-      withSurroundings(deviceView(find(home.devices, id))),
-    'POST /devices/:device/setup': (_, id) =>
-      setUpAgain(find(home.devices, id)),
+      withSurroundings(deviceView(deviceNamed(id))),
+    'POST /devices/:device/setup': (_, id) => setUpAgain(id, deviceNamed(id)),
     'POST /devices/:device/profile': ({ password }, id) =>
       renewProfile(find(home.devices, id), password),
     'DELETE /devices/:device/profile': (_, id) =>
       endProfile(find(home.devices, id).id),
     'PATCH /devices/:device': ({ name }, id) => {
-      const one = find(home.devices, id);
+      const one = deviceNamed(id);
       one.name = need(name, 'name');
       return withSurroundings(deviceView(one));
     },
     'DELETE /devices/:device': (_, id) => {
-      const one = find(home.devices, id);
+      const one = deviceNamed(id);
       home.devices = home.devices.filter((other) => other !== one);
-      endProfile(id);
+      endProfile(one.id);
       noteRemoval(one);
       return deviceList();
     },

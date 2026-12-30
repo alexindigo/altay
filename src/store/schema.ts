@@ -335,4 +335,17 @@ ALTER TABLE node ADD COLUMN salt BLOB;
 -- A Facade gets it at the end of a full exchange, together with 'filled'.
 UPDATE node SET filled = 0 WHERE role = 'facade';
 `,
+}, {
+  id: 9,
+  name: 'devices that were set up again',
+  sql: `
+-- Home only. What a device was called in the addresses of the pages before it was set up again. A page that was open
+-- somewhere, or a bookmark, still leads to it. Checked at the end, because the new row comes after the old one is gone.
+CREATE TABLE earlier_devices (
+  id TEXT PRIMARY KEY,
+  device TEXT NOT NULL REFERENCES device_details (device) ON DELETE CASCADE
+    DEFERRABLE INITIALLY DEFERRED
+) STRICT, WITHOUT ROWID;
+CREATE INDEX earlier_devices_device ON earlier_devices (device);
+`,
 }];

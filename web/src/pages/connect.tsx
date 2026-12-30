@@ -1,18 +1,27 @@
-// A device that is being set up: just added, or set up again. The password exists only here, in memory, and is gone with
-// the page.
-import { createSignal, onCleanup } from 'solid-js';
+// A device that is being set up: just added, or set up again. Its password is gone with the page.
+import type { JSX } from '@solidjs/web';
+import { createSignal, onCleanup, Show } from 'solid-js';
 import type { DeviceSetup, Profile } from '../../../src/admin/types.ts';
 import { isOnlyHere, whereAmI } from '../client/handover.ts';
+import { address } from '../client/routes.ts';
 import { Connection } from '../components/Connection.tsx';
-import { keepFocus, useApplication, useTask } from './support.tsx';
+import {
+  keepFocus,
+  track,
+  useApplication,
+  useGo,
+  useTask,
+} from './support.tsx';
+
+/** What is asked before a page with a password on it is left. */
+export const leaving = {
+  title: 'Close this setup?',
+  text:
+    'If the device is not connected yet, you can set it up again later, with a new password.',
+  leave: 'Close setup',
+};
 
 const text = {
-  leave: {
-    title: 'Close this setup?',
-    text:
-      'If the device is not connected yet, you can set it up again later, with a new password.',
-    leave: 'Close setup',
-  },
   renewed: 'There is a new address.',
 };
 
@@ -30,51 +39,55 @@ const routes = {
   },
 } as const;
 export type Asker = keyof typeof routes;
+const pages = { admin: 'device', person: 'myDevice' } as const;
 
-/**
- * Holds what Home has handed out, and asks before it is lost. `onReturn`: the browser has brought the page back, and the
- * password is gone from it.
- */
-export function useSetup(onReturn = () => {}) {
-  const app = useApplication();
+/** Asks Home for a setup. The page of the device then shows it. */
+export function useHandOut(asker: Asker) {
+  const { handedOut, announce } = useApplication();
   const task = useTask();
-  const [setup, setSetup] = createSignal<DeviceSetup | null>(null);
-  let left = false;
-  let endGuard = () => {};
-
-  async function begin(
+  const begin = (
     make: () => Promise<DeviceSetup>,
     said: (name: string) => string,
-  ): Promise<void> {
-    // From now on: the answer has the only copy of the password.
-    const endBefore = endGuard;
-    endGuard = app.navigation.protect(() => text.leave);
-    endBefore();
-    const worked = await task.run(async () => {
-      const made = await make();
-      if (!left) setSetup(made);
-      app.announce(said(made.device.name));
+  ): Promise<boolean> =>
+    task.run(async () => {
+      const { device } = await handedOut.begin(
+        make,
+        (id) => address(pages[asker], id),
+      );
+      announce(said(device.name));
     });
-    if (!worked) endGuard();
-  }
-
-  /** The browser can bring back a page as it was: not with a password on it. */
-  function returned(event: PageTransitionEvent): void {
-    if (!event.persisted || setup() === null) return;
-    setSetup(null);
-    endGuard();
-    onReturn();
-  }
-  addEventListener('pageshow', returned);
-  onCleanup(() => {
-    left = true;
-    endGuard();
-    removeEventListener('pageshow', returned);
-  });
-  return { setup, task: task.state, begin };
+  return { task: task.state, begin };
 }
 
-export function SetupPage(props: {
+/** The page of one device: its setup as long as its password is here, and otherwise what is known about it. */
+export function DeviceOrSetup(props: {
+  id: string;
+  asker: Asker;
+  back: { to: string; label: string };
+  children: JSX.Element;
+}) {
+  const { handedOut } = useApplication();
+  const go = useGo();
+  const handed = track(handedOut.store);
+  const setup = () => {
+    const one = handed();
+    return one?.device.id === props.id ? one : null;
+  };
+  return (
+    <Show when={setup()} fallback={props.children}>
+      {(made) => (
+        <SetupPage
+          setup={made()}
+          asker={props.asker}
+          back={props.back}
+          onDone={() => go(props.back.to)}
+        />
+      )}
+    </Show>
+  );
+}
+
+function SetupPage(props: {
   setup: DeviceSetup;
   asker: Asker;
   back: { to: string; label: string };

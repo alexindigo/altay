@@ -1,4 +1,3 @@
-import type { JSX } from '@solidjs/web';
 import { createSignal, For, Show } from 'solid-js';
 import type {
   Device,
@@ -7,7 +6,6 @@ import type {
   MyDevicePage,
   Removal,
 } from '../../../src/admin/types.ts';
-import type { Problem } from '../client/api.ts';
 import { deviceApp } from '../client/format.ts';
 import { address } from '../client/routes.ts';
 import { Confirmation, ConfirmDialog } from '../components/Confirmation.tsx';
@@ -20,7 +18,7 @@ import { Disclosure, Panel } from '../components/Panel.tsx';
 import { Roster, type RosterDevice } from '../components/Roster.tsx';
 import { Row } from '../components/Row.tsx';
 import { AccessRows } from '../components/Sharing.tsx';
-import { type Asker, SetupPage, useSetup } from './connect.tsx';
+import { DeviceOrSetup, useHandOut } from './connect.tsx';
 import {
   type Application,
   Ready,
@@ -168,10 +166,9 @@ function PendingRemovals(props: { removals: Removal[] }) {
 
 export function AddDevice(props: { person: string }) {
   const app = useApplication();
-  const go = useGo();
   const people = useResource((call) => call('GET /people'));
   const devices = useResource((call) => call('GET /devices'));
-  const { setup, task, begin } = useSetup();
+  const { task, begin } = useHandOut('admin');
   let picker!: HTMLDivElement;
 
   const value = (name: string) =>
@@ -183,68 +180,54 @@ export function AddDevice(props: { person: string }) {
   }
 
   return (
-    <Show
-      when={setup()}
-      fallback={
-        <Ready of={people}>
-          {(everyone) => (
-            <div id='connection-picker' ref={picker}>
-              <Heading
-                title={text.add}
-                back={{ to: address('devices'), label: text.title }}
+    <Ready of={people}>
+      {(everyone) => (
+        <div id='connection-picker' ref={picker}>
+          <Heading
+            title={text.add}
+            back={{ to: address('devices'), label: text.title }}
+          />
+          <Show when={devices.data()?.ready === false}>
+            <Notice
+              tone='warn'
+              title={text.wait}
+              text={text.waitText}
+              action={<Link to={address('server')}>{text.waitLink}</Link>}
+            />
+          </Show>
+          <Panel title={text.who}>
+            <Fields>
+              <Select
+                label={text.person}
+                name='person'
+                value={props.person}
+                options={everyone().map(({ id, name }) => ({
+                  value: id,
+                  text: name,
+                }))}
               />
-              <Show when={devices.data()?.ready === false}>
-                <Notice
-                  tone='warn'
-                  title={text.wait}
-                  text={text.waitText}
-                  action={<Link to={address('server')}>{text.waitLink}</Link>}
-                />
-              </Show>
-              <Panel title={text.who}>
-                <Fields>
-                  <Select
-                    label={text.person}
-                    name='person'
-                    value={props.person}
-                    options={everyone().map(({ id, name }) => ({
-                      value: id,
-                      text: name,
-                    }))}
-                  />
-                  <Field
-                    label={text.name}
-                    name='name'
-                    hint={text.nameHint}
-                    optional
-                  />
-                </Fields>
-              </Panel>
-              <Outcome
-                done={null}
-                problem={task().problem?.message ?? null}
+              <Field
+                label={text.name}
+                name='name'
+                hint={text.nameHint}
+                optional
               />
-              <Section title={text.choose}>
-                <ConnectionChoices
-                  disabled={devices.data()?.ready === false}
-                  busy={task().busy}
-                  onChoose={add}
-                />
-              </Section>
-            </div>
-          )}
-        </Ready>
-      }
-    >
-      {(made) => (
-        <SetupPage
-          setup={made()}
-          asker='admin'
-          back={{ to: address('devices'), label: text.title }}
-          onDone={() => go(address('devices'))}
-        />
+            </Fields>
+          </Panel>
+          <Outcome
+            done={null}
+            problem={task().problem?.message ?? null}
+          />
+          <Section title={text.choose}>
+            <ConnectionChoices
+              disabled={devices.data()?.ready === false}
+              busy={task().busy}
+              onChoose={add}
+            />
+          </Section>
+        </div>
       )}
-    </Show>
+    </Ready>
   );
 }
 
@@ -287,39 +270,6 @@ export function Unconnected(props: {
           onClose={() => setAsks(false)}
         />
       </Show>
-    </Show>
-  );
-}
-
-/** The page of one device, or its setup once that has begun again. */
-export function SetUpAgain(props: {
-  asker: Asker;
-  back: { to: string; label: string };
-  make(): Promise<DeviceSetup>;
-  children(
-    begin: () => void,
-    task: () => { busy: boolean; problem: Problem | null },
-  ): JSX.Element;
-}) {
-  const go = useGo();
-  // The page behind is about the device before, which does not exist any more.
-  const { setup, task, begin } = useSetup(() => go(props.back.to));
-  return (
-    <Show
-      when={setup()}
-      fallback={props.children(
-        () => void begin(props.make, text.againDone),
-        task,
-      )}
-    >
-      {(made) => (
-        <SetupPage
-          setup={made()}
-          asker={props.asker}
-          back={props.back}
-          onDone={() => go(props.back.to)}
-        />
-      )}
     </Show>
   );
 }
@@ -379,57 +329,84 @@ export function DeviceFacts(props: {
 }
 
 export function DevicePage(props: { id: string }) {
-  const app = useApplication();
-  const device = useResource((call) =>
-    call('GET /devices/:device', { path: [props.id] })
-  );
-  const rename = useTask();
   const back = { to: address('devices'), label: text.title };
   return (
-    <SetUpAgain
-      asker='admin'
-      back={back}
-      make={() => app.call('POST /devices/:device/setup', { path: [props.id] })}
-    >
-      {(again, task) => (
-        <Ready of={device}>
-          {(data) => (
-            <>
-              <Heading title={data().name} back={back}>
-                <Link to={address('removeDevice', props.id)} style='remove'>
-                  {text.remove}
-                </Link>
-              </Heading>
-              <Unconnected
-                device={data()}
-                busy={task().busy}
-                problem={task().problem?.message ?? null}
-                onAgain={again}
-              />
-              <DeviceFacts device={data()} person={data().person} />
-              <Panel title={text.deviceName}>
-                <Form
-                  task={rename.state()}
-                  submit={text.save}
-                  onSubmit={(value) =>
-                    rename.run(async () => {
-                      device.accept(
-                        await app.call('PATCH /devices/:device', {
-                          path: [props.id],
-                          body: { name: value('name') },
-                        }),
-                      );
-                      return text.saved;
-                    })}
-                >
-                  <Field label='Name' name='name' value={data().name} />
-                </Form>
-              </Panel>
-            </>
-          )}
-        </Ready>
+    <DeviceOrSetup id={props.id} asker='admin' back={back}>
+      <DeviceDetails id={props.id} back={back} />
+    </DeviceOrSetup>
+  );
+}
+
+/**
+ * `again`: to set the device up again. If somebody else has done that since the page was read, Home refuses, and the page
+ * shows how it is now.
+ */
+export function useSetUpAgain(
+  asker: 'admin' | 'person',
+  make: () => Promise<DeviceSetup>,
+  device: { load(): Promise<void> },
+) {
+  const { task, begin } = useHandOut(asker);
+  async function again(): Promise<void> {
+    const worked = await begin(make, text.againDone);
+    if (!worked && task().problem?.code === 'changed') void device.load();
+  }
+  return { task, again: () => void again() };
+}
+
+function DeviceDetails(
+  props: { id: string; back: { to: string; label: string } },
+) {
+  const app = useApplication();
+  const device = useResource(
+    (call) => call('GET /devices/:device', { path: [props.id] }),
+    { live: true },
+  );
+  /** The address may have the ID from before it was set up again. */
+  const path = () => [device.data()?.id ?? props.id];
+  const rename = useTask();
+  const { task, again } = useSetUpAgain(
+    'admin',
+    () => app.call('POST /devices/:device/setup', { path: path() }),
+    device,
+  );
+  return (
+    <Ready of={device}>
+      {(data) => (
+        <>
+          <Heading title={data().name} back={props.back}>
+            <Link to={address('removeDevice', data().id)} style='remove'>
+              {text.remove}
+            </Link>
+          </Heading>
+          <Unconnected
+            device={data()}
+            busy={task().busy}
+            problem={task().problem?.message ?? null}
+            onAgain={again}
+          />
+          <DeviceFacts device={data()} person={data().person} />
+          <Panel title={text.deviceName}>
+            <Form
+              task={rename.state()}
+              submit={text.save}
+              onSubmit={(value) =>
+                rename.run(async () => {
+                  device.accept(
+                    await app.call('PATCH /devices/:device', {
+                      path: path(),
+                      body: { name: value('name') },
+                    }),
+                  );
+                  return text.saved;
+                })}
+            >
+              <Field label='Name' name='name' value={data().name} />
+            </Form>
+          </Panel>
+        </>
       )}
-    </SetUpAgain>
+    </Ready>
   );
 }
 

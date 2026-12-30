@@ -524,6 +524,69 @@ Deno.test('a device that is removed while its password is checked gets no profil
   assertEquals(kept, []);
 });
 
+Deno.test('a page that still names a device from before it was set up again leads to the device', async () => {
+  const { web, mara, jun } = await household();
+  await using _ = web;
+  const { device: { id: first } } = await mara.browser.call('POST /devices', {
+    body: { person: jun.id, kind: 'iphone' },
+  });
+  const again = async (id: string) =>
+    await mara.browser.call('POST /devices/:device/setup', { path: [id] });
+  const second = await again(first);
+  const third = await again(second.device.id);
+  const { id } = third.device;
+  for (const old of [first, second.device.id, id]) {
+    const path = [old];
+    const page = await mara.browser.call('GET /devices/:device', { path });
+    assertEquals([page.id, page.name], [id, "Jun's iPhone"]);
+    const own = await jun.browser.call('GET /my/devices/:device', { path });
+    assertEquals(own.id, id);
+  }
+  // Whoever decides on an old page looks first: the new password may be on the phone already.
+  for (const old of [first, second.device.id]) {
+    const path = [old];
+    await mara.browser.refused('POST /devices/:device/setup', 'changed', {
+      path,
+    });
+    await jun.browser.refused('POST /my/devices/:device/setup', 'changed', {
+      path,
+    });
+    // An old page ends only its own address, and gets no new one.
+    await mara.browser.refused('DELETE /devices/:device/profile', 'not_found', {
+      path,
+    });
+    await mara.browser.refused('POST /devices/:device/profile', 'not_found', {
+      path,
+      body: { password: third.password },
+    });
+  }
+  assertEquals((await web.phone(third.profile!.path)).status, 200);
+  const renamed = await mara.browser.call('PATCH /devices/:device', {
+    path: [first],
+    body: { name: 'Blue phone' },
+  });
+  assertEquals([renamed.id, renamed.name], [id, 'Blue phone']);
+  // Nobody learns anything about the devices of others.
+  const { device: { id: hers } } = await mara.browser.call('POST /devices', {
+    body: { person: mara.id, kind: 'mac' },
+  });
+  await again(hers);
+  await jun.browser.refused('GET /my/devices/:device', 'not_found', {
+    path: [hers],
+  });
+  await jun.browser.refused('POST /my/devices/:device/setup', 'not_found', {
+    path: [hers],
+  });
+  // Removing it also ends what its last address leads to.
+  await mara.browser.call('DELETE /devices/:device', { path: [first] });
+  assertEquals((await web.phone(third.profile!.path)).status, 404);
+  for (const old of [first, second.device.id, id]) {
+    await mara.browser.refused('GET /devices/:device', 'not_found', {
+      path: [old],
+    });
+  }
+});
+
 Deno.test('a device that never connected gets a new password, and the old one ends', async () => {
   const { web, mara, jun } = await household();
   await using _ = web;
@@ -547,9 +610,6 @@ Deno.test('a device that never connected gets a new password, and the old one en
   assertEquals((await web.phone(first.profile!.path)).status, 404);
   assertEquals((await web.phone(second.profile!.path)).status, 200);
   assertEquals(await vault.unlock('jun', first.password), null);
-  await mara.browser.refused('GET /devices/:device', 'not_found', {
-    path: [first.device.id],
-  });
 
   // The person can do it too.
   const third = await jun.browser.call('POST /my/devices/:device/setup', {

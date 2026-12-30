@@ -192,13 +192,14 @@ Deno.test('tasks', async (t) => {
       await page.title('Devices');
       await page.sees('Blue phone');
       await page.back();
-      await page.title('Add a device');
+      await page.title('Blue phone');
       assertEquals(await page.has(SECRET), false);
+      await page.evaluate(`location.hash = '#/devices/add/jun'`);
       await page.click('Set up Mac');
       await page.click('Set it up by hand instead');
       await page.sees(SECRET);
       await page.reload();
-      await page.title('Add a device');
+      await page.title("Jun's Mac");
       assertEquals(await page.has(SECRET), false);
       const kept = await page.evaluate<string>(
         `JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state, location.href])`,

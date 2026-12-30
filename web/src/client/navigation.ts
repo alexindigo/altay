@@ -110,6 +110,17 @@ export function createNavigation(browser: Browser) {
     arrive(order);
   }
 
+  /**
+   * The page has another address from now on. It is no step for Back, and nothing on the page is lost by it: an open
+   * question stays open, also when the browser has moved already.
+   */
+  function rename(hash: string): void {
+    if (location.hash === place.get()) {
+      history.replaceState({ altay: order }, '', hash);
+    }
+    place.set(hash);
+  }
+
   function leave(): void {
     if (question.get() === null) return;
     const action = wanted ?? follow;
@@ -161,6 +172,7 @@ export function createNavigation(browser: Browser) {
     ask,
     open: (hash: string) => ask(() => push(hash)),
     replace,
+    rename,
     leave,
     stay,
     protect,

@@ -468,8 +468,7 @@ export class Administration {
   }
 
   async removeDevice(id: Id): Promise<void> {
-    await removeDevice(this.store, id);
-    this.profiles.dropDevice(id);
+    this.profiles.dropDevice(await removeDevice(this.store, id));
   }
 }
 

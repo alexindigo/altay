@@ -3,10 +3,12 @@ import { createSignal } from 'solid-js';
 import { App, type ThemeOwner } from './App.tsx';
 import { createApi } from './client/api.ts';
 import { browserFormats } from './client/format.ts';
+import { createHandedOut } from './client/handed-out.ts';
 import { createLeaving, opensApp } from './client/leaving.ts';
 import { createNavigation } from './client/navigation.ts';
 import { createSession } from './client/session.ts';
 import { createSetup } from './client/setup.ts';
+import { leaving as closingSetup } from './pages/connect.tsx';
 
 declare global {
   /** From `theme.js`, which runs before the stylesheet. */
@@ -25,6 +27,15 @@ function start(root: HTMLElement): void {
     location,
     history,
     listen: (changed) => addEventListener('popstate', changed),
+  });
+  const handedOut = createHandedOut(navigation, closingSetup);
+  // Whoever signs in next on this page can be somebody else.
+  session.store.subscribe(({ state }) => {
+    if (state !== 'signed-in') handedOut.end();
+  });
+  // The browser can bring back a page as it was: not with a password on it.
+  addEventListener('pageshow', (event) => {
+    if (event.persisted) handedOut.end();
   });
   const leaving = createLeaving({
     guarded: navigation.guarded,
@@ -55,6 +66,7 @@ function start(root: HTMLElement): void {
     navigation,
     session,
     setup: createSetup(),
+    handedOut,
     announce: (words: string) => void setSpoken(words),
   };
   render(

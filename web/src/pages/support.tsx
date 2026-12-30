@@ -9,6 +9,7 @@ import {
 } from 'solid-js';
 import type { Call, Problem } from '../client/api.ts';
 import type { Formats } from '../client/format.ts';
+import type { HandedOut } from '../client/handed-out.ts';
 import type { Navigation } from '../client/navigation.ts';
 import { createResource } from '../client/resource.ts';
 import { address } from '../client/routes.ts';
@@ -28,6 +29,7 @@ export type Application = {
   navigation: Navigation;
   session: ReturnType<typeof createSession>;
   setup: ReturnType<typeof createSetup>;
+  handedOut: HandedOut;
   /** For a screen reader, about something that has happened on another page or without a visible word. */
   announce(words: string): void;
 };

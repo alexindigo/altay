@@ -9,7 +9,7 @@
 // | 5  | POST   /setup                      | Anyone  | Setup            | SignedIn      | bad_code, paused, setup_done                |
 // | 6  | GET    /my/devices                 | Person  |                  | MyDevice[]    |                                             |
 // | 7  | GET    /my/devices/:device         | Person  |                  | MyDevicePage  | not_found                                   |
-// | 50 | POST   /my/devices/:device/setup   | Person  |                  | DeviceSetup   | not_found, in_use, no_certificate           |
+// | 50 | POST   /my/devices/:device/setup   | Person  |                  | DeviceSetup   | not_found, changed, in_use, no_certificate  |
 // | 51 | POST   /my/devices/:device/profile | Person  | RenewProfile     | Profile       | not_found, no_certificate                   |
 // | 52 | DELETE /my/devices/:device/profile | Person  |                  | null          | not_found                                   |
 // | 8  | GET    /my/collections             | Person  |                  | AccessRow[]   |                                             |
@@ -27,7 +27,7 @@
 // | 20 | GET    /devices/:device            | Admin   |                  | DevicePage    | not_found                                   |
 // | 21 | PATCH  /devices/:device            | Admin   | DeviceChange     | DevicePage    | not_found                                   |
 // | 22 | DELETE /devices/:device            | Admin   |                  | DeviceList    | not_found                                   |
-// | 53 | POST   /devices/:device/setup      | Admin   |                  | DeviceSetup   | not_found, in_use, no_certificate           |
+// | 53 | POST   /devices/:device/setup      | Admin   |                  | DeviceSetup   | not_found, changed, in_use, no_certificate  |
 // | 23 | POST   /devices/:device/profile    | Admin   | RenewProfile     | Profile       | not_found, no_certificate                   |
 // | 24 | DELETE /devices/:device/profile    | Admin   |                  | null          | not_found                                   |
 // | 25 | GET    /collections                | Admin   |                  | Collection[]  |                                             |
@@ -809,7 +809,8 @@ export type Routes = {
   'DELETE /devices/:device': { request: null; answer: DeviceList };
   /**
    * A new password for a device that Home has never seen. The old one ends: at Home at once, at the public server with
-   * the next exchange. The device keeps its name and has another ID afterwards.
+   * the next exchange. The device keeps its name and has another ID afterwards. The one from before still leads to it on
+   * routes 7, 20, 21 and 22. Here it is `changed`: whoever asks does not know of the password that came after it.
    */
   'POST /devices/:device/setup': { request: null; answer: DeviceSetup };
   'POST /devices/:device/profile': { request: RenewProfile; answer: Profile };
