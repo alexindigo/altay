@@ -29,6 +29,15 @@ export function Link(props: {
   );
 }
 
+/** A page of somebody else, in a window of its own: this one stays, and does not say where it came from. */
+export function Outside(props: { to: string; children: JSX.Element }) {
+  return (
+    <a class='inline' href={props.to} target='_blank' rel='noreferrer'>
+      {props.children}
+    </a>
+  );
+}
+
 export function Button(props: {
   onPress(button: HTMLButtonElement): void;
   style?: Style;

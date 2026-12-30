@@ -20,6 +20,14 @@ async function scan(page: Page): Promise<string[]> {
   }
 }
 
+/** DAVx5 that was never started cannot reach Altay. */
+const INSTALL =
+  /^Install DAVx5 .* Start it once and allow .* the local network\.$/;
+const firstStep = (page: Page) =>
+  page.evaluate<string>(
+    `document.querySelector('ol li').innerText.replace(/\\s+/g, ' ')`,
+  );
+
 const addressOn = (page: Page) =>
   page.evaluate<string>(`document.querySelector('.address').textContent`);
 
@@ -267,6 +275,7 @@ Deno.test('handover', async (t) => {
         await page.click('Set up DAVx5');
         await page.title('Connect DAVx5');
         assertEquals(await scan(page), []);
+        assertMatch(await firstStep(page), INSTALL);
         await page.sees(LINES[1]);
         await page.click('Fill it in with a QR code');
         assertEquals(await scan(page), [davx5]);
@@ -283,6 +292,21 @@ Deno.test('handover', async (t) => {
         davx5,
       );
       assertEquals(await page.has('Fill it in with a QR code'), false);
+      assertMatch(await firstStep(page), INSTALL);
+      // For somebody who has gone past that step.
+      assertEquals(
+        await page.evaluate(
+          `document.querySelector('a.primary').nextElementSibling.textContent`,
+        ),
+        'Nothing happens? DAVx5 is not installed yet.',
+      );
+      // In windows of their own, because the password is on this one.
+      assertEquals(
+        await page.evaluate(
+          `[...document.querySelectorAll('li a.inline')].map((one) => [one.hostname, one.target])`,
+        ),
+        [['f-droid.org', '_blank'], ['play.google.com', '_blank']],
+      );
     });
 
     await step('the browser asks before the page is left, but not for an app', {
