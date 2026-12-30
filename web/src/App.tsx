@@ -10,6 +10,7 @@ import {
 import type { Session } from './client/session.ts';
 import type { SetupStep } from './client/setup.ts';
 import { currentTabs } from './client/tabs.ts';
+import { createUnsaved } from './client/unsaved.ts';
 import { ConfirmDialog } from './components/Confirmation.tsx';
 import { Unsaved } from './components/Form.tsx';
 import { Header, type Theme, ThemeChoice } from './components/Header.tsx';
@@ -259,16 +260,8 @@ export function App(
   const now = track(session.store);
   const place = track(navigation.place);
   const question = track(navigation.question);
-  const unsaved = new Set<object>();
-  let endGuard = () => {};
+  const formChanged = createUnsaved(navigation, text.unsaved);
   let first = true;
-
-  function formChanged(form: object, has: boolean): void {
-    if (has) unsaved.add(form);
-    else if (!unsaved.delete(form)) return;
-    endGuard();
-    if (unsaved.size) endGuard = navigation.protect(() => text.unsaved);
-  }
 
   /** The window is named after the page, and the focus goes to it, except right after loading. */
   function opened(heading: HTMLHeadingElement): void {

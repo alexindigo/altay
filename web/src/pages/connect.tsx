@@ -47,8 +47,9 @@ export function useSetup(onReturn = () => {}) {
     said: (name: string) => string,
   ): Promise<void> {
     // From now on: the answer has the only copy of the password.
-    endGuard();
+    const endBefore = endGuard;
     endGuard = app.navigation.protect(() => text.leave);
+    endBefore();
     const worked = await task.run(async () => {
       const made = await make();
       if (!left) setSetup(made);

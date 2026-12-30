@@ -1,5 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { createNavigation } from '../../web/src/client/navigation.ts';
+import { createUnsaved } from '../../web/src/client/unsaved.ts';
 import {
   address,
   allowedRoute,
@@ -222,13 +223,35 @@ function dice(seed: number): (sides: number) => number {
   };
 }
 
+Deno.test('one form is saved while Back asks about another one', () => {
+  const browser = fakeBrowser('#/');
+  const navigation = createNavigation(browser);
+  const changed = createUnsaved(navigation, lost);
+  const [name, password] = [{}, {}];
+  navigation.open('#/people/a');
+  changed(name, true);
+  changed(password, true);
+  browser.go(-1);
+  browser.tell();
+  assertEquals(navigation.question.get(), lost);
+  changed(name, false);
+  assertEquals(navigation.question.get(), lost);
+  assertEquals(navigation.place.get(), '#/people/a');
+  // With the last one there is nothing to ask any more.
+  changed(password, false);
+  assertEquals(navigation.question.get(), null);
+  assertEquals(navigation.place.get(), '#/');
+});
+
 Deno.test('any sequence of moves and answers keeps the page and its work', () => {
   for (let seed = 1; seed <= 3000; seed++) {
     const roll = dice(seed);
     const browser = fakeBrowser('#/0');
     const navigation = createNavigation(browser);
     const { place, question } = navigation;
-    let typed = false;
+    const forms = [{}, {}];
+    const typed = new Set<object>();
+    let changed = createUnsaved(navigation, lost);
     const story: string[] = [];
     const hash = () => `#/${roll(6)}`;
     const check = (right: boolean, what: string) => {
@@ -242,7 +265,7 @@ Deno.test('any sequence of moves and answers keeps the page and its work', () =>
         `${name}: page ${place.get()}, browser ${browser.location.hash}, question ${!!question
           .get()}`,
       );
-      check(!typed || place.get() === before, 'typed work was lost');
+      check(!typed.size || place.get() === before, 'typed work was lost');
     };
     for (let step = 0; step < 40; step++) {
       const next = hash();
@@ -253,9 +276,10 @@ Deno.test('any sequence of moves and answers keeps the page and its work', () =>
         () => safely(`type ${next}`, () => browser.type(next)),
         () => safely('tell', browser.tell),
         () => {
-          story.push('typed');
-          typed = true;
-          navigation.protect(() => typed ? lost : null);
+          const form = roll(2);
+          story.push(`typed in ${form}`);
+          typed.add(forms[form]);
+          changed(forms[form], true);
         },
         () => {
           if (!question.get()) return;
@@ -267,16 +291,31 @@ Deno.test('any sequence of moves and answers keeps the page and its work', () =>
         },
         () => {
           if (!question.get()) return;
-          typed = false;
+          const before = place.get();
           navigation.leave();
           story.push(`leave: page ${place.get()}`);
           check(place.get() === browser.location.hash, 'leave went elsewhere');
-          check(!question.get() && !navigation.guarded(), 'still guarded');
+          check(!question.get(), 'the question stayed');
+          // Somebody can open the page that is there already. Then it stays, with what is typed in it.
+          if (navigation.guarded()) {
+            return check(place.get() === before, 'still guarded');
+          }
+          // Another page, with forms of its own.
+          typed.clear();
+          changed = createUnsaved(navigation, lost);
         },
         () => {
-          typed = false;
+          // The last one can let the page go to where the browser is.
+          const form = roll(2);
+          typed.delete(forms[form]);
+          safely(`saved ${form}`, () => changed(forms[form], false));
+          check(navigation.guarded() === typed.size > 0, 'guarded wrongly');
+        },
+        () => {
+          typed.clear();
           navigation.release();
-          story.push('saved');
+          changed = createUnsaved(navigation, lost);
+          story.push('nothing to lose');
         },
       ];
       steps[roll(steps.length)]();
@@ -286,10 +325,10 @@ Deno.test('any sequence of moves and answers keeps the page and its work', () =>
         !!question.get() || place.get() === browser.location.hash,
         'page and address differ, and nobody asks',
       );
-      check(!question.get() || typed, 'a question about nothing');
+      check(!question.get() || typed.size > 0, 'a question about nothing');
     }
     // Whatever has happened: it still goes where it is told to.
-    typed = false;
+    typed.clear();
     navigation.release();
     browser.tell();
     navigation.open('#/end');
