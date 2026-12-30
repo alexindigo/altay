@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { downSince } from '#altay/program/link-trouble.ts';
+import { Asked, downSince } from '#altay/program/link-trouble.ts';
 
 const MINUTE = 60_000;
 const cause = { call: 'connect', waited: 0, end: '' } as const;
@@ -23,4 +23,38 @@ Deno.test('a public server is out of reach after 10 minutes, or when something w
   // Whoever asked for it gets an answer.
   assertEquals(downSince(failing, 1000, true), 1000);
   assertEquals(downSince({ ...failing, cause: null }, 1000, true), null);
+});
+
+Deno.test('a good visit from before the question does not answer it', async () => {
+  const asked = new Asked();
+  assertEquals(asked.isOpen, false);
+  const mine = Promise.withResolvers<void>();
+  let isUp = true;
+  const answer = asked.until(() => mine.promise, () => isUp);
+  // The visit that was going on ends, and all is well.
+  asked.noteGood();
+  assertEquals(asked.isOpen, true);
+  // The one that was asked for fails, which is worth a word until the next good one.
+  isUp = false;
+  mine.resolve();
+  await answer;
+  assertEquals(asked.isOpen, true);
+  asked.noteGood();
+  assertEquals(asked.isOpen, false);
+
+  isUp = true;
+  const [one, two] = [
+    Promise.withResolvers<void>(),
+    Promise.withResolvers<void>(),
+  ];
+  const first = asked.until(() => one.promise, () => isUp);
+  const second = asked.until(() => two.promise, () => isUp);
+  one.resolve();
+  await first;
+  assertEquals(asked.isOpen, true);
+  two.resolve();
+  await second;
+  assertEquals(asked.isOpen, false);
+  // Somebody has entered another address, and the first visit there is the answer.
+  assertEquals(new Asked(true).isOpen, true);
 });

@@ -42,7 +42,7 @@ import type { Store } from '#altay/store/store.ts';
 import type { CertificateAtHome } from './certificate-at-home.ts';
 import { atPairing, atUnpairing } from './key-change.ts';
 import { LinkLog } from './link-log.ts';
-import { downSince } from './link-trouble.ts';
+import { Asked, downSince } from './link-trouble.ts';
 import { kindOf, type Log } from './log.ts';
 
 /** How long somebody who has asked for a visit waits for its end. It goes on without them. */
@@ -270,8 +270,7 @@ class Running {
   readonly #history: LinkHistory;
   readonly #where: Where;
   #lastProblem: LinkProblem | null = null;
-  /** Somebody has asked since the last good visit, so a failure is worth a word at once. */
-  #isAsked: boolean;
+  readonly #asked: Asked;
 
   constructor(
     store: LinkStore,
@@ -282,7 +281,7 @@ class Running {
     past?: Past,
   ) {
     this.#history = past?.history ?? new LinkHistory();
-    this.#isAsked = past !== undefined; // Another address, which somebody has entered.
+    this.#asked = new Asked(past !== undefined); // Another address, which somebody has entered.
     this.#where = where;
     this.#log = log;
     this.#linkLog = new LinkLog(log, past?.link.since);
@@ -321,8 +320,10 @@ class Running {
   }
 
   checkNow(): Promise<void> {
-    this.#isAsked = true;
-    return this.#link.checkNow();
+    return this.#asked.until(
+      () => this.#link.checkNow(),
+      () => this.status.up,
+    );
   }
 
   /** Resolves when Home has been there, or when it is known why not, or at the end. */
@@ -362,7 +363,7 @@ class Running {
     this.#noteDown(status);
     if (up && !checking) {
       this.#history.note('up', Date.now());
-      this.#isAsked = false;
+      this.#asked.noteGood();
     }
     if (problem !== null && problem !== this.#lastProblem) {
       this.#log.warning('link-problem', { problem });
@@ -372,7 +373,7 @@ class Running {
 
   /** Returns since when, if it is worth a word. */
   #noteDown(status: LinkStatus): number | null {
-    const since = downSince(status, Date.now(), this.#isAsked);
+    const since = downSince(status, Date.now(), this.#asked.isOpen);
     if (since !== null) this.#history.note('down', since);
     return since;
   }

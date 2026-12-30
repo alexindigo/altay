@@ -11,7 +11,13 @@ import {
 } from '../client/link.ts';
 import { address } from '../client/routes.ts';
 import { Confirmation } from '../components/Confirmation.tsx';
-import { CheckBox, Field, Form, LongField } from '../components/Form.tsx';
+import {
+  CheckBox,
+  Field,
+  Form,
+  LongField,
+  Outcome,
+} from '../components/Form.tsx';
 import { Heading, Section } from '../components/Heading.tsx';
 import { Button, Link } from '../components/Link.tsx';
 import { Notice } from '../components/Notice.tsx';
@@ -144,9 +150,12 @@ export function CheckNow(props: { onChecked: (server: Server) => void }) {
       props.onChecked(await app.call('POST /server/check'));
     });
   return (
-    <Button busy={task.state().busy} onPress={check}>
-      {task.state().busy ? text.checking : text.checkNow}
-    </Button>
+    <>
+      <Button busy={task.state().busy} onPress={check}>
+        {task.state().busy ? text.checking : text.checkNow}
+      </Button>
+      <Outcome done={null} problem={task.state().problem?.message ?? null} />
+    </>
   );
 }
 
