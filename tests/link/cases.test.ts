@@ -1768,3 +1768,109 @@ test('64 a forged version over good ones does not shorten the history', async (o
     await settled(w);
   }
 });
+
+test('65 a deleted conflict, and later edits of it that only the lost Facade had', async (open) => {
+  const { w, h, f, x } = await apart(open);
+  await w.setLink(true);
+  const a = await put(w, h, 'a');
+  await syncAll(w);
+  await w.forge(f, P, 0); // of `a`, over `x`
+  await syncAll(w);
+  w.backup();
+  await put(w, f, 'a');
+  await put(w, f, 'a');
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  const [forged] = conflicts(w, 'home', 'a');
+  await w.clear(0);
+  await w.cleanUp('facade', true); // the first of the two edits goes
+  await w.replaceFacade(); // and the second one with the whole Facade
+  await w.setLink(true);
+  await w.calm();
+  // As before the forged one was deleted: `x` is in the history.
+  bothShow(w, 'a', a);
+  bothShow(w, 'x', undefined);
+  isGone(w, 'a', forged);
+  keeps(w, 'x', x);
+  await settled(w);
+});
+
+test('67 of a deleted conflict only the mark is left, and it still counts', async (open) => {
+  const { w, h, f, x } = await apart(open);
+  await w.setLink(true);
+  const a = await put(w, h, 'a');
+  await syncAll(w);
+  w.backup();
+  await w.forge(f, P, 2, 0); // of `a`
+  await syncAll(w);
+  await w.clear(0);
+  await w.forge(f, P, 1, 1); // of `x`, over `a`: then `a` is in the history
+  await syncAll(w);
+  await w.clear(0);
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.setLink(true);
+  await w.calm(); // Home gets both marks again, but not what they name
+  await w.replaceFacade();
+  await w.calm();
+  bothShow(w, 'a', undefined);
+  bothShow(w, 'x', x);
+  keeps(w, 'a', a);
+  await settled(w);
+});
+
+test('68 a conflict deleted in a backup from before an old deletion', async (open) => {
+  const { w, h, f, x } = await apart(open);
+  await w.setLink(true);
+  const a = await put(w, h, 'a');
+  await syncAll(w);
+  await w.forge(f, P, 0); // of `a`, over `x`
+  await syncAll(w);
+  w.backup();
+  await erase(w, h, 'a'); // and all that it had replaced
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  // The first one may only ask Home whether there is anything new.
+  for (let i = 0; i < 2; i++) {
+    await w.cleanUp('facade');
+    await w.calm();
+  }
+  check(!w.facade.picture.held.get(idOf(w))!.has('a'), 'it is still there', w);
+  await w.setLink(false);
+  await w.restore();
+  await w.clear(0);
+  await w.setLink(true);
+  await w.calm();
+  // Nobody can know that `a` was deleted (10.2). But `x` was hidden in the backup too.
+  bothShow(w, 'a', a);
+  bothShow(w, 'x', undefined);
+  keeps(w, 'x', x);
+  await settled(w);
+});
+
+test('69 a deleted conflict, and a later edit that went with a removed calendar', async (open) => {
+  const { w, h, f, x } = await apart(open);
+  await w.setLink(true);
+  const a = await put(w, h, 'a');
+  await syncAll(w);
+  await w.forge(f, P, 0); // of `a`, over `x`
+  await syncAll(w);
+  w.backup();
+  await put(w, h, 'a');
+  await w.calm();
+  await w.removeCollection(P);
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.clear(0);
+  await w.replaceFacade(); // so nobody knows of the removal, or of the edit
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'a', a);
+  bothShow(w, 'x', undefined);
+  keeps(w, 'x', x);
+  await settled(w);
+});

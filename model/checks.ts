@@ -516,15 +516,27 @@ function beatenLater(node: Node, w: World, rev: Position): boolean {
   });
 }
 
-/** Not lost, or only after the clean-up had removed it because of its age. */
-function wasTrue(t: Truth): boolean {
-  return !gone(t) || t.expired && !t.invalid;
+/**
+ * Not lost, or only after the clean-up had removed it because of its age. A
+ * cleared one counts as long as Home has its mark, also if it was lost itself.
+ */
+function wasTrue(w: World, t: Truth): boolean {
+  const marked = w.home.s.cleared.get(t.id)?.has(t.rev) ?? false;
+  return !gone(t) || (t.expired || marked) && !t.invalid;
+}
+
+/**
+ * A backup without it was put back, and the Facade had removed it because of
+ * its age. So nobody knows of it.
+ */
+function forgotten(t: Truth): boolean {
+  return t.missing !== null && t.cleaned;
 }
 
 /** One of them was deleted by somebody more than 180 days ago. */
 function ended(w: World, revs: readonly Position[]): boolean {
   return [...w.truth.values()].some((t) =>
-    t.kind === 'deleted' && wasTrue(t) && w.clock - t.written >= KEEP &&
+    t.kind === 'deleted' && wasTrue(w, t) && w.clock - t.written >= KEEP &&
     revs.some((p) => t.knew.has(p))
   );
 }
@@ -532,7 +544,7 @@ function ended(w: World, revs: readonly Position[]): boolean {
 /** Something that did not know `rev` ended or replaced its winner. */
 function continued(w: World, winner: Position, rev: Position): boolean {
   for (const t of w.truth.values()) {
-    if (wasTrue(t) && t.knew.has(winner) && !t.knew.has(rev)) return true;
+    if (wasTrue(w, t) && t.knew.has(winner) && !t.knew.has(rev)) return true;
   }
   return false;
 }
@@ -563,7 +575,7 @@ function checkSameAsBefore(w: World, node: Node): void {
       const { cleared } = w.truth.get(rev)!;
       // A later edit that knew it would have replaced it.
       const known = [...w.truth.values()]
-        .some((t) => wasTrue(t) && t.knew.has(rev));
+        .some((t) => wasTrue(w, t) && !forgotten(t) && t.knew.has(rev));
       if (cleared && !known) back.push(cleared.revision);
     }
     const marks = new Set([...held, ...back].flatMap((r) => r.replaces));

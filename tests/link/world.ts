@@ -116,7 +116,10 @@ export type Truth = {
   wasLost: boolean;
   /** The present Facade removed it because of its age. */
   cleaned: boolean;
-  /** The clean-up of some Facade once removed it. */
+  /**
+   * The clean-up of some Facade once removed it, and nothing that knew it was left there. Otherwise it is only as true as
+   * what was left: when that is lost, nobody follows this one any more.
+   */
   expired: boolean;
   mark: Mark;
   uid: string | null;
@@ -483,9 +486,11 @@ export class World implements Names {
       for (const rev of old) {
         const t = this.truth.get(rev);
         if (t === undefined || now.has(rev)) continue;
-        // A deleted conflict is not gone because of its age.
-        if (node.picture.cleared.get(t.id)?.has(rev)) continue;
-        t.expired = true;
+        // Neither a deleted conflict nor a removed calendar is gone because of its age.
+        const { cleared, removedCollections } = node.picture;
+        if (cleared.get(t.id)?.has(rev)) continue;
+        if (removedCollections.has(t.id)) continue;
+        t.expired ||= !this.#isFollowed(rev, now);
         // Each node has a clock of its own.
         t.cleaned = this.clock - t.written >= KEEP - 2 * DAY;
       }
@@ -505,6 +510,11 @@ export class World implements Names {
         for (const g of this.#records.get(sealed) ?? []) g.reached = true;
       }
     }
+  }
+
+  /** One of these was built on it. */
+  #isFollowed(rev: Position, by: ReadonlySet<Position>): boolean {
+    return [...by].some((one) => this.truth.get(one)?.knew.has(rev));
   }
 
   #created(

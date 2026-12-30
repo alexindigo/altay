@@ -145,13 +145,23 @@ function hasOrFollows(w: World, node: SimNode, rev: Position): boolean {
     .some((one) => one.rev === rev || one.replaces.includes(mark));
 }
 
-/** Not lost, or only after the clean-up had removed it because of its age. */
-const wasTrue = (t: Truth) => !t.invalid && (t.lost === null || t.expired);
+/**
+ * Not lost, or only after the clean-up had removed it because of its age. A deleted conflict counts as long as Home has
+ * its mark, also if the version itself was lost.
+ */
+function wasTrue(w: World, t: Truth): boolean {
+  if (t.invalid) return false;
+  const isMarked = w.home.picture.cleared.get(t.id)?.has(t.rev) ?? false;
+  return t.lost === null || t.expired || isMarked;
+}
+
+/** A backup without it was put back, and the Facade had removed it because of its age. So nobody knows of it. */
+const isForgotten = (t: Truth) => t.missing !== null && t.cleaned;
 
 /** One of them was deleted by somebody more than 180 days ago. */
 function ended(w: World, revs: readonly Position[]): boolean {
   return [...w.truth.values()].some((t) =>
-    t.kind === 'deleted' && wasTrue(t) && w.clock - t.written >= KEEP &&
+    t.kind === 'deleted' && wasTrue(w, t) && w.clock - t.written >= KEEP &&
     revs.some((rev) => t.knew.has(rev))
   );
 }
@@ -159,7 +169,7 @@ function ended(w: World, revs: readonly Position[]): boolean {
 /** Something that did not know `rev` ended or replaced its winner. */
 function continued(w: World, winner: Position, rev: Position): boolean {
   return [...w.truth.values()].some((t) =>
-    wasTrue(t) && t.knew.has(winner) && !t.knew.has(rev)
+    wasTrue(w, t) && t.knew.has(winner) && !t.knew.has(rev)
   );
 }
 
@@ -214,7 +224,7 @@ function checkSameAsBefore(w: World, node: SimNode): void {
       const { cleared } = w.truth.get(rev)!;
       // A later edit that knew it would have replaced it.
       const isKnown = [...w.truth.values()]
-        .some((t) => wasTrue(t) && t.knew.has(rev));
+        .some((t) => wasTrue(w, t) && !isForgotten(t) && t.knew.has(rev));
       if (cleared !== null && !isKnown) back.push(cleared.revision);
     }
     const held = heldIn(node, id);
