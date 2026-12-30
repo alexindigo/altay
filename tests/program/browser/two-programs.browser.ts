@@ -371,8 +371,9 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
           // It names something that only the server before had. Home says at its next visit that nobody has it.
           await afterCheckIn(api, async () => {
             phone.items.clear();
-            await phone.refresh(world.away).catch(() => {});
-            return format(phone.titles()) === format(all);
+            const isRead = await phone.refresh(world.away)
+              .then(() => true, () => false);
+            return isRead && format(phone.titles()) === format(all);
           }, 'the same on a phone that knows the server before');
         }
         await two.save(world.away, 'd.ics', at('d', 'From the new one', 17));
