@@ -16,6 +16,8 @@ export class Remembered {
   /** The longest unused is first in both. Wrong ones must not push out right ones. */
   readonly #right = new Map<string, Entry>();
   readonly #wrong = new Map<string, Entry>();
+  /** What the clock said last. */
+  #last = -Infinity;
 
   constructor(clock: () => number) {
     this.#clock = clock;
@@ -40,7 +42,7 @@ export class Remembered {
     this.#put(this.#wrong, MAX_WRONG, name, {
       nonce,
       sealed: new Uint8Array(sealed),
-      used: this.#clock(),
+      used: this.#now(),
     });
   }
 
@@ -50,7 +52,7 @@ export class Remembered {
     if (entry === undefined) return;
     this.#right.delete(name);
     this.#wrong.delete(name);
-    entry.used = this.#clock();
+    entry.used = this.#now();
     if (isRight) this.#put(this.#right, MAX_RIGHT, name, entry);
     else this.#put(this.#wrong, MAX_WRONG, name, entry);
   }
@@ -65,12 +67,23 @@ export class Remembered {
     if (all.size > most) all.delete(all.keys().next().value!);
   }
 
-  #dropUnused(): void {
+  /** A clock that was set back must not keep anything for longer, and the first in both must stay the oldest. */
+  #now(): number {
     const now = this.#clock();
+    if (now < this.#last) {
+      for (const all of [this.#right, this.#wrong]) {
+        for (const entry of all.values()) {
+          entry.used = Math.min(entry.used, now);
+        }
+      }
+    }
+    return this.#last = now;
+  }
+
+  #dropUnused(): void {
+    const now = this.#now();
     for (const all of [this.#right, this.#wrong]) {
       for (const [name, entry] of all) {
-        // A clock that was set back must not keep anything for longer.
-        entry.used = Math.min(entry.used, now);
         if (now - entry.used < UNUSED_MS) break;
         all.delete(name);
       }
