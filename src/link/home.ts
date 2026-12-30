@@ -34,6 +34,7 @@ export interface LinkTransport {
 }
 
 export type LinkStatus = {
+  /** Data passes. `hello` alone says nothing about that: on a bad line it can be the only call that gets through. */
   up: boolean;
   /** Since when it is up or down. */
   since: number;
@@ -178,6 +179,13 @@ export class HomeLink {
     return this.#transport.call(name, request, this.#stop.signal);
   }
 
+  /** The Facade has answered something that needs a working line. */
+  #passed(): void {
+    if (this.#status.up) return;
+    this.#set({ up: true });
+    this.#tried.resolve();
+  }
+
   #set(change: Partial<LinkStatus>): void {
     const old = this.#status;
     const now = { ...old, ...change };
@@ -268,7 +276,7 @@ export class HomeLink {
     }
   }
 
-  /** `hello`, and a full exchange if one is needed. Returns up to where the Facade has this log. */
+  /** `hello`, and a full exchange if one is needed. Returns up to where the Facade has this log. The link is not up yet. */
   async #begin({ signal, guard }: Session): Promise<Cut> {
     this.#askSeen = 0;
     const before = this.#timing.now();
@@ -281,8 +289,6 @@ export class HomeLink {
       ? await this.#exchangeAll({ signal, guard }, answer, greeting)
       : answer.processed;
     this.#pulled = this.#pushed = false;
-    this.#set({ up: true });
-    this.#tried.resolve();
     return peerHas;
   }
 
@@ -338,6 +344,7 @@ export class HomeLink {
       const wait = more || this.#needs.isWaiting ? 0 : MAX_WAIT_SECONDS;
       const page = await this.#ask({ after, wait, rejected }, signal);
       if (page === null) continue;
+      this.#passed();
       await this.#store.reported(rejected, guard);
       await this.#store.apply(page, after, guard);
       if (page.ask > this.#askSeen) {
@@ -400,6 +407,7 @@ export class HomeLink {
         );
         peerHas = processed;
         refused = 0;
+        this.#passed();
       } catch (error) {
         if (!(error instanceof LinkError) || error.code !== 'wrong_cut') {
           throw error;

@@ -432,3 +432,37 @@ Deno.test('false marks of a Facade are a problem until a full exchange without t
     assertEquals(state(), { ...works, problem: null });
   });
 });
+
+Deno.test('hello alone does not make the link up again after a failure', async () => {
+  const seen: { up: boolean; at: number }[] = [];
+  let now = () => 0;
+  await withHome(async ({ link, time, arrive, calls, failWith }) => {
+    now = () => time.now;
+    link.start();
+    await rest();
+    failWith('changes', new LinkFailure('unreachable'));
+    time.advance(30_000); // The end of the long poll.
+    await rest();
+    await arrive();
+    await rest();
+    const from = time.now;
+    calls();
+    for (let i = 0; i < 7; i++) {
+      time.advance(60_000);
+      await rest();
+    }
+    assertEquals(calls().filter((name) => name === 'hello').length, 7);
+    assertEquals([link.status.up, link.status.since], [false, from]);
+    failWith('changes', null);
+    time.advance(60_000);
+    await rest();
+    assertEquals(link.status.up, true);
+    const changes = seen.filter((one, i) => one.up !== seen[i - 1]?.up);
+    assertEquals(changes, [
+      { up: false, at: 0 },
+      { up: true, at: 0 },
+      { up: false, at: from },
+      { up: true, at: time.now },
+    ]);
+  }, ({ up }) => seen.push({ up, at: now() }));
+});
