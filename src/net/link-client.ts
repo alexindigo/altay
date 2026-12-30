@@ -33,7 +33,7 @@ import { isPin, linkOrigin, type LinkPeer } from './pairing-code.ts';
 import { nullable, object } from './shape.ts';
 
 const CONNECT_MS = 15_000;
-/** For small calls, and for the first sign of an answer beyond `wait` in `changes`. */
+/** For small calls, and for the first sign of an answer to `changes`. */
 const SHORT_MS = 30_000;
 /** For calls that carry a whole page, on a slow line. */
 const LONG_MS = 5 * 60_000;
@@ -61,7 +61,7 @@ const unreachable = (ending: LinkEnding) =>
   new LinkFailure('unreachable', ending);
 
 /** The time was over, and nobody gave the call up. */
-const isLate = ({ reason }: AbortSignal) =>
+const isOver = ({ reason }: AbortSignal) =>
   reason instanceof DOMException && reason.name === 'TimeoutError';
 
 /** Why there is no secure connection. `isOpen`: the other side has accepted one. */
@@ -70,7 +70,7 @@ export function connectEnding(
   signal: AbortSignal,
   error?: unknown,
 ): LinkEnding {
-  if (signal.aborted && !isLate(signal)) return 'given_up';
+  if (signal.aborted && !isOver(signal)) return 'given_up';
   if (isOpen) return signal.aborted ? 'silent' : 'broken';
   const { code } = (error ?? {}) as { code?: unknown };
   if (code === 'ECONNREFUSED') return 'refused';
@@ -232,9 +232,8 @@ export class Connection {
   }
 
   #failure(isLate: boolean): LinkFailure {
-    return unreachable(
-      isLate ? 'no_answer' : this.#signal.aborted ? 'given_up' : 'broken',
-    );
+    if (isLate || isOver(this.#signal)) return unreachable('no_answer');
+    return unreachable(this.#signal.aborted ? 'given_up' : 'broken');
   }
 
   #send(

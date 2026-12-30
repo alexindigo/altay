@@ -983,6 +983,13 @@ Deno.test('a failure says how far the call came', async (t) => {
         const work = ask(port, { ...call, ...limit });
         assertEquals(await endOf(work), says('no_answer'));
       }
+      // As `enroll` does it: one limit for the connection and the call.
+      const late = ask(
+        port,
+        { ...call, deadline: 10_000 },
+        AbortSignal.timeout(1_000),
+      );
+      assertEquals(await endOf(late), says('no_answer'));
       const stop = new AbortController();
       setTimeout(() => stop.abort(), 300);
       const work = ask(port, { ...call, deadline: 10_000 }, stop.signal);
