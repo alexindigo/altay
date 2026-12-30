@@ -4,6 +4,8 @@ import type { Id } from '#altay/contract/ids.ts';
 import { fromBase64 } from '#altay/crypto/bytes.ts';
 import type { LinkCall, LinkHandlers } from '#altay/net/link-server.ts';
 import { LinkError } from '#altay/net/link-error.ts';
+import type { Listen } from '#altay/net/wake-stream.ts';
+import { CATCH_UP_MS } from '#altay/store/catch-up.ts';
 import { WrongCutError } from '#altay/store/link/link-store.ts';
 import type { Guard, LinkStore } from '#altay/store/link/link-store.ts';
 import { StorageFullError } from '#altay/store/store.ts';
@@ -17,17 +19,25 @@ export class FacadeLink {
   readonly #needs = new Needs();
   /** One for all who ask before Home hears of it. They can be many while Home is away. */
   #question: Promise<boolean> | null = null;
+  readonly #steady: () => number;
+  readonly #stopWatching: () => void;
+  /** Sends the wake signal, while Home listens. */
+  #ring: (() => void) | null = null;
+  /** When Home was told to come, by the steady clock. `null` once it has. One signal is enough until then. */
+  #toldAt: number | null = null;
   /** The run of this node when the session began. */
   #run: Id;
 
-  constructor(store: LinkStore) {
+  constructor(store: LinkStore, steady = () => performance.now()) {
     this.#store = store;
     this.#run = store.run;
-    // Nobody can reach Home from here. It sends at once what it has, so a read does not wait; but the next visit answers.
+    this.#steady = steady;
+    // The next visit answers. Only with the wake signal can that be so soon that a read waits for it.
     store.catchUp(() => {
       this.#question ??= this.#needs.add().done;
-      return { done: this.#question, isSoon: false };
+      return { done: this.#question, isSoon: this.#tell() };
     });
+    this.#stopWatching = store.onGrowth(() => this.#tell());
     this.handlers = {
       hello: this.#call(async (state, _call, guard) => {
         this.#run = store.run;
@@ -40,6 +50,7 @@ export class FacadeLink {
         const page = store.outgoing(after);
         if (page === 'full-needed') throw new LinkError('full_needed');
         this.#question = null;
+        this.#toldAt = null;
         return { ...page, ask: this.#needs.isWaiting ? this.#needs.last : 0 };
       }),
       push: this.#call(async ({ after, answers, ...page }, _call, guard) => {
@@ -62,8 +73,32 @@ export class FacadeLink {
     };
   }
 
+  /**
+   * Home listens: `ring` makes it come. Returns how to stop that. What happened before needs no signal, because Home
+   * comes by itself when it has begun to listen.
+   */
+  readonly listen: Listen = (ring) => {
+    this.#ring = ring;
+    this.#toldAt = null;
+    return () => {
+      if (this.#ring === ring) this.#ring = null;
+    };
+  };
+
+  /** Home should come. Is it likely to be here soon? Not when it was told and has not come. */
+  #tell(): boolean {
+    if (this.#ring === null) return false;
+    if (this.#toldAt !== null) {
+      return this.#steady() - this.#toldAt < CATCH_UP_MS;
+    }
+    this.#toldAt = this.#steady();
+    this.#ring();
+    return true;
+  }
+
   /** The program ends, or the Facade was unpaired. */
   close(): void {
+    this.#stopWatching();
     this.#store.catchUp(null);
     this.#needs.giveUp();
   }

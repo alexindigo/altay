@@ -128,6 +128,7 @@ export async function startFacade(
             return {};
           },
         }),
+        listen: exchange.listen,
         report: (call, error) =>
           log.error('link-failed', { call, ...kindOf(error) }),
       })),

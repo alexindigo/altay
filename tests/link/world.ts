@@ -58,7 +58,7 @@ import {
   checkNotTooEarly,
   seenByApps,
 } from './cleared.ts';
-import { DISTANCE_MS } from '#altay/link/home.ts';
+import { DISTANCE_MS } from '#altay/link/timing.ts';
 import { describe, SimNetwork, SimTime } from './network.ts';
 import {
   type Held,
@@ -77,6 +77,8 @@ export type Config = {
   seed: number;
   /** For the fixed cases: no clock offsets, all phones careful, two entries per page. */
   plain?: boolean;
+  /** With the wake signal. Otherwise in half of the random runs. */
+  wakes?: boolean;
 };
 
 /** What a Facade answers that somebody has broken into. It is correctly paired. */
@@ -223,6 +225,7 @@ export function addAhead(page: ChangesResponse, revision: Revision): void {
 export class World implements Names {
   readonly time = new SimTime(START);
   readonly network: SimNetwork;
+  readonly hasWake: boolean;
   home!: SimNode;
   facade!: SimNode;
   readonly phones: Phone[] = [];
@@ -301,6 +304,8 @@ export class World implements Names {
     const offset = () => config.plain ? 0 : list[next() % list.length];
     this.#offsets = { home: offset(), facade: offset() };
     this.#pageSize = config.plain ? 2 : 1 + next() % 4;
+    this.hasWake = config.wakes ??
+      (!config.plain && random(config.seed ^ 0x3c6ef372)() % 2 === 0);
     this.network = new SimNetwork({
       isInvalid: (rev) =>
         (this.truth.get(rev) ?? this.refused.get(rev))?.invalid ?? false,
@@ -322,7 +327,7 @@ export class World implements Names {
         if (this.#takesFalsePosition()) addAhead(page, this.revisionAhead(1));
       },
       note: (text) => this.note(text),
-    });
+    }, this.hasWake);
   }
 
   static async create(config: Config): Promise<World> {
@@ -1424,7 +1429,12 @@ export class World implements Names {
     this.time.advance(DISTANCE_MS);
     await idle();
     // What asks during a visit gets another one after it.
-    if (this.home.home?.status.checking === false) this.checkNow();
+    if (this.home.home?.status.checking === false) {
+      this.checkNow();
+      await idle();
+      // The wake signal can have opened just now, and then a visit waits for a moment.
+      if (!this.home.home.status.checking) this.time.advance(DISTANCE_MS);
+    }
     await this.after();
   }
 

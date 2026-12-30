@@ -19,6 +19,7 @@ import {
   type PairingStore,
 } from '#altay/net/pairing.ts';
 import type { LinkPeer } from '#altay/net/pairing-code.ts';
+import type { Listen, WakeTimes } from '#altay/net/wake-stream.ts';
 
 export const HOME = 'h'.repeat(26);
 export const FACADE = 'f'.repeat(26);
@@ -85,6 +86,8 @@ export async function withLink(
     handlers?: Partial<LinkHandlers>;
     paired?: boolean;
     now?: () => number;
+    listen?: Listen;
+    wakeTimes?: WakeTimes;
   },
   run: (fixture: Fixture) => Promise<void>,
 ): Promise<void> {
@@ -103,6 +106,8 @@ export async function withLink(
     credential: facade,
     pairing,
     handlers: { ...defaults, ...options.handlers },
+    listen: options.listen ?? (() => () => {}),
+    wakeTimes: options.wakeTimes,
     report: (call, error) => reports.push([call, error]),
   });
   const peer = {

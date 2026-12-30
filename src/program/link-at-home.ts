@@ -41,9 +41,10 @@ import { readNode } from '#altay/store/log.ts';
 import type { Store } from '#altay/store/store.ts';
 import type { CertificateAtHome } from './certificate-at-home.ts';
 import { atPairing, atUnpairing } from './key-change.ts';
-import { LinkLog } from './link-log.ts';
+import { LinkLog, logWake } from './link-log.ts';
 import { Asked, downSince } from './link-trouble.ts';
 import { kindOf, type Log } from './log.ts';
+import type { Notify } from './settings.ts';
 
 /** How long somebody who has asked for a visit waits for its end. It goes on without them. */
 const PATIENCE_MS = 20_000;
@@ -70,6 +71,7 @@ export type LinkAtHomeOptions = {
   log: Log;
   /** Where apps go. In the home network it leads to Home, so it is never the address of the Facade. */
   publicName: string;
+  notify?: Notify;
   /** Does this address lead to Home itself? */
   isHere?: (address: string) => Promise<boolean>;
   lookup?: LookupFunction;
@@ -231,7 +233,7 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
 
   async #connect(peer: Peer, past?: Past): Promise<Running> {
     const credential = await linkCredential(this.#store);
-    const { publicName, lookup } = this.#options;
+    const { publicName, lookup, notify = 'stream' } = this.#options;
     // A pairing from before the link had an address of its own, or a name that has become the public one.
     const isUnknown = isPublicName(placeOf(peer.url).address, publicName);
     const url = isUnknown ? null : peer.url;
@@ -244,6 +246,7 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
       },
       this.#certificate,
       this.#log,
+      notify,
       past,
     );
   }
@@ -278,6 +281,7 @@ class Running {
     where: Where,
     certificate: CertificateAtHome,
     log: Log,
+    notify: Notify,
     past?: Past,
   ) {
     this.#history = past?.history ?? new LinkHistory();
@@ -288,6 +292,10 @@ class Running {
     this.#link = new HomeLink({
       store,
       transport: client,
+      ...notify === 'stream' && {
+        wake: client,
+        onWake: (news) => logWake(log, news),
+      },
       errand: (calls) => this.#askFor(certificate, calls),
       onStatus: (status) => this.#note(status),
       report: (error) => log.error('link-failed', kindOf(error)),

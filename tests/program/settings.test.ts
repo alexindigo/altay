@@ -29,7 +29,7 @@ Deno.test('the defaults are complete', () => {
     installation: '',
     https: { bind: '0.0.0.0', port: 443, certificate: '', key: '' },
     http: { bind: '0.0.0.0', port: 80 },
-    link: { bind: '0.0.0.0', port: 8443 },
+    link: { bind: '0.0.0.0', port: 8443, notify: 'stream' },
     log: { level: 'info' },
   });
 });
@@ -70,7 +70,7 @@ Deno.test('a missing default is a mistake, not a guess', () => {
     () => readSettings({ defaults: '', file: null, environment: {} }),
     SettingsError,
   );
-  assertEquals(problems.length, 13);
+  assertEquals(problems.length, 14);
   assertEquals(problems[0], 'role (ALTAY_ROLE) is missing');
 });
 
@@ -105,5 +105,13 @@ Deno.test('the installation is one that Altay knows, or not known', () => {
   assertEquals(installed('').installation, '');
   assertEquals(problemsOf(null, { ALTAY_INSTALLATION: 'snap' }), [
     'installation (ALTAY_INSTALLATION) must be one of: compose, docker, service',
+  ]);
+});
+
+Deno.test('Home is told of news over a stream, or only checks', () => {
+  const told = (value: string) => read(null, { ALTAY_LINK_NOTIFY: value });
+  assertEquals(told('poll').link.notify, 'poll');
+  assertEquals(problemsOf(null, { ALTAY_LINK_NOTIFY: 'push' }), [
+    'link.notify (ALTAY_LINK_NOTIFY) must be one of: stream, poll',
   ]);
 });

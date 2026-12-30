@@ -25,6 +25,13 @@ export const realTiming: Timing = {
     }),
 };
 
+/**
+ * From the end of a visit to the beginning of the next one, and between a visit and anything that passes on the wake
+ * signal. There are lines that lose a connection which begins within a second after something has passed on another one.
+ * The last packet leaves some milliseconds after Home has closed, so it is a little more than that second.
+ */
+export const DISTANCE_MS = 1200;
+
 /** Wakes whoever waits. The waiter looks for itself what has changed. */
 export class Bell {
   #waiting = new Set<() => void>();

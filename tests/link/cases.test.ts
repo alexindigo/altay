@@ -1,5 +1,6 @@
 // The fixed cases of section 13 of the Home-Facade API and of the model of the protocol, with two real stores. Each
 // states what the design promises. The numbers are those of the model.
+import { DISTANCE_MS } from '#altay/link/timing.ts';
 import type { Position } from '#altay/contract/ids.ts';
 import { run } from '#altay/store/database.ts';
 import type { Role } from '#altay/store/log.ts';
@@ -519,7 +520,7 @@ test('22 a read on an idle link', async (open) => {
   await w.calm();
   const { answers } = h;
   // Not directly after the visit before.
-  w.time.advance(1000);
+  w.time.advance(DISTANCE_MS);
   const { clock } = w;
   await w.sync(h, P);
   while (w.network.queue.length > 0) await w.deliver();
@@ -557,7 +558,7 @@ test('22c the same at Home', async (open) => {
   await w.setLink(true);
   await w.calm();
   h.paths.get(P)!.token = null; // so that its listing asks the Facade
-  w.time.advance(1000);
+  w.time.advance(DISTANCE_MS);
   await w.sync(h, P);
   check(h.wait !== null, 'the read does not wait', w);
   // The Facade answers, and the answer stays on the way.

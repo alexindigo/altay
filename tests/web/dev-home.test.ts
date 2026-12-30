@@ -13,6 +13,7 @@ import type {
   Overview,
   Profile,
   Recovery,
+  Server,
 } from '#altay/admin/types.ts';
 
 const MINUTE = 60_000;
@@ -219,4 +220,16 @@ Deno.test('the review shows access that was taken away since', () => {
     differences.find(({ person }) => person.id === 'jun')?.now,
     null,
   );
+});
+
+Deno.test('a check that worked says when the next one is, also the first after pairing', () => {
+  for (const scenario of ['everyday', 'first-check']) {
+    const { call } = start(scenario);
+    const { link } = call('POST /server/check') as Server;
+    if (link.state === 'none') throw new Error('no link');
+    assertEquals(
+      [link.checking, link.lastSync, link.nextCheck],
+      [false, NOW, NOW + 5 * MINUTE],
+    );
+  }
 });

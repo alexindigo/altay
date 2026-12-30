@@ -21,6 +21,7 @@ import {
   enroll,
   type Exchange,
   LinkClient,
+  timeToSend,
 } from '#altay/net/link-client.ts';
 import { placeOf, urlOf } from '#altay/net/link-address.ts';
 import {
@@ -510,6 +511,7 @@ Deno.test('the link works over IPv6', async () => {
     credential: facade,
     pairing,
     handlers: defaults,
+    listen: () => () => {},
   });
   try {
     const url = urlOf({ address: '::1', port: server.port });
@@ -880,12 +882,17 @@ Deno.test('queryInput reads the cursor of all, and nothing for other calls', () 
   assertEquals(queryInput('getTls', 'cursor=a'), {});
 });
 
-Deno.test('deadlines leave room for a page and for the wait', () => {
+Deno.test('deadlines leave room for a page and for the work of the Facade', () => {
   assertEquals(callDeadline('hello'), 30_000);
   assertEquals(callDeadline('enroll'), 30_000);
   assertEquals(callDeadline('merge'), 300_000);
-  assertEquals(answerDeadline('changes'), 30_000);
-  assertEquals(answerDeadline('merge'), 300_000);
+  for (const name of ['changes', 'push', 'merge'] as const) {
+    assertEquals(answerDeadline(name), 30_000);
+  }
+  assertEquals(answerDeadline('resume'), 300_000);
+  // The usual change is a few thousand bytes, and shows a dead line soon.
+  assertEquals([timeToSend(0), timeToSend(4000)], [0, 2000]);
+  assert(timeToSend(MAX_BODY_BYTES) > callDeadline('push'));
 });
 
 Deno.test('a failure says how far the call came', async (t) => {
@@ -996,6 +1003,78 @@ Deno.test('a failure says how far the call came', async (t) => {
       assertEquals(await endOf(work), says('given_up'));
     });
   });
+});
+
+Deno.test('a call lasts as long as something comes, and no longer', async () => {
+  const facade = await createLinkCredential();
+  const home = await createLinkCredential();
+  /** What the Facade does once it has the whole request. */
+  let work: (response: ServerResponse) => Promise<void>;
+  const server = createServer({ ...facade, minVersion: 'TLSv1.3' });
+  server.on('request', (request, response) => {
+    request.on('end', () => void work(response));
+    request.resume();
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve())
+  );
+  const { port } = server.address() as AddressInfo;
+  const pin = pinOfCertificate(facade.cert);
+  const ask = async (body: unknown) => {
+    const connection = await Connection.open(
+      { url: `https://127.0.0.1:${port}`, pin },
+      home,
+      new AbortController().signal,
+    );
+    try {
+      return await connection.request({
+        method: 'POST',
+        path: 'push',
+        body,
+        deadline: 60_000,
+        answerWithin: 1000,
+      });
+    } finally {
+      connection.close();
+    }
+  };
+  const wait = (ms: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, ms));
+  try {
+    // Slow, but it goes on.
+    work = async (response) => {
+      response.writeHead(200);
+      for (const piece of ['{"a"', ':', '[1', ',2', ',3', ']}']) {
+        response.write(piece);
+        await wait(400);
+      }
+      response.end();
+    };
+    assertEquals(await ask({}), { a: [1, 2, 3] });
+    // The line dies within the answer.
+    work = (response) => {
+      response.writeHead(200);
+      response.write('{"a":');
+      return Promise.resolve();
+    };
+    const dead = await happens(
+      'the end',
+      assertRejects(() => ask({}), LinkFailure),
+    );
+    const noAnswer = new LinkFailure('unreachable', 'no_answer').message;
+    assertEquals(dead.message, noAnswer);
+    // A slow line needs time for what Home sends.
+    work = async (response) => {
+      await wait(2000);
+      response.end('{}');
+    };
+    assertEquals(await ask({ text: 'x'.repeat(10_000) }), {});
+    const late = await assertRejects(() => ask({}), LinkFailure);
+    assertEquals(late.message, noAnswer);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
 });
 
 /** The same Facade, behind a cable that counts the connections. */

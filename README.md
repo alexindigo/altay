@@ -42,9 +42,9 @@ leads to Home, elsewhere to the Facade. Nothing connects from outside into your
 home, so your router needs no open port.
 
 Home checks in with the Facade every 5 minutes, and at once when something
-changes at home. When it cannot reach it, both go on working and accept changes.
-Afterwards they exchange them. If the same event was changed on both sides, the
-later change is shown, and the other one is kept for you to look at.
+changes on either side. When it cannot reach it, both go on working and accept
+changes. Afterwards they exchange them. If the same event was changed on both
+sides, the later change is shown, and the other one is kept for you to look at.
 
 ## What it does
 

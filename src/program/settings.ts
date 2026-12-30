@@ -2,6 +2,10 @@
 import { type Installation, INSTALLATIONS } from '#altay/admin/types.ts';
 import { parseToml, type Value } from './toml.ts';
 
+/** How Home hears of something new at the Facade: at once over a quiet connection, or only when it checks in. */
+export const NOTIFY = ['stream', 'poll'] as const;
+export type Notify = typeof NOTIFY[number];
+
 export type Address = { bind: string; port: number };
 
 export type Settings = {
@@ -11,7 +15,7 @@ export type Settings = {
   installation: Installation | '';
   https: Address & { certificate: string; key: string };
   http: Address;
-  link: Address;
+  link: Address & { notify: Notify };
   log: { level: LogLevel };
 };
 
@@ -68,6 +72,7 @@ const CHECKS: Record<string, Check> = {
   'http.port': port,
   'link.bind': filled,
   'link.port': port,
+  'link.notify': oneOf(NOTIFY),
   'log.level': oneOf(LOG_LEVELS),
 };
 

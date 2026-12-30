@@ -1,6 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { asking } from './setup.ts';
 import { CatchUps } from '#altay/store/catch-up.ts';
+import { happens } from '../net/wait.ts';
 
 function catchUps(paired = true, limit?: number) {
   const state = { paired, time: 100 };
@@ -131,13 +132,14 @@ Deno.test('only what is still behind is refused, and an older request does not s
 });
 
 Deno.test('nobody waits when the peer cannot be asked now, and its answer counts whenever it comes', async () => {
-  const { state, waits } = catchUps();
+  // Longer than any test, so a read that waits never ends.
+  const { state, waits } = catchUps(true, 2 ** 31 - 1);
   const later = Promise.withResolvers<boolean>();
   waits.set(() => ({ done: later.promise, isSoon: false }));
   const { asked } = waits;
-  assert(!await waits.now());
+  assert(!await happens('a read that does not wait', waits.now()));
   state.time = 200;
-  assert(!await waits.now());
+  assert(!await happens('nor the next one', waits.now()));
   assert(waits.refuse('d', 'work', asked, () => true, 'token'));
   assert(waits.refuse('d', 'other', asked, () => true));
   assert(!waits.isJudged('d', 'work', 'token'));
@@ -195,15 +197,21 @@ Deno.test('a device that was refused with several tokens is behind until all of 
   assert(waits.isJudged('d', 'later', 'a'));
 });
 
-Deno.test('a device that is refused with ever new tokens does not fill the memory, and stays behind', () => {
+Deno.test('a device that is refused with ever new tokens does not fill the memory, and stays behind', async () => {
   const { waits } = catchUps();
-  waits.set(() => ({ done: new Promise(() => {}), isSoon: false }));
-  for (let i = 0; i < 1000; i++) {
-    assert(waits.refuse('d', 'work', waits.asked, () => true, `${i}`));
+  const peer = Promise.withResolvers<boolean>();
+  waits.set(() => ({ done: peer.promise, isSoon: false }));
+  const { asked } = waits;
+  void waits.now();
+  const tokens = Array.from({ length: 1000 }, (_, i) => `${i}`);
+  for (const token of tokens) {
+    assert(waits.refuse('d', 'work', asked, () => true, token));
   }
-  let looked = 0;
-  const isCovered = () => ++looked > 0;
   // Some of them are no longer known, so only the peer can say that nothing is missing.
-  assert(waits.wasRefused('d', 'work', isCovered));
-  assert(looked < 100);
+  assert(waits.wasRefused('d', 'work', () => true));
+  peer.resolve(true);
+  await peer.promise;
+  await Promise.resolve();
+  const kept = tokens.filter((token) => waits.isJudged('d', 'work', token));
+  assertEquals(kept, tokens.slice(-16));
 });

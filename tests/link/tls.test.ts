@@ -22,6 +22,7 @@ import {
   Clock,
   event,
   listOf,
+  login,
   newEntry,
   newPhone,
   open,
@@ -30,6 +31,8 @@ import {
   TestNode,
 } from '../store/setup.ts';
 import { Cable } from '../program/cable.ts';
+import { until } from '../program/household.ts';
+import { rows } from '#altay/store/database.ts';
 
 const HOME = 'a'.repeat(26);
 const FACADE = 'e'.repeat(26);
@@ -43,6 +46,10 @@ class Ends implements AsyncDisposable {
   readonly home = new TestNode({ clock: this.clock });
   readonly facade = new TestNode({ clock: this.clock, role: 'facade' });
   readonly reports: unknown[] = [];
+  /** Of the wake signal. */
+  readonly news: string[] = [];
+  /** Why visits have failed, `null` for all others. */
+  readonly causes: LinkStatus['cause'][] = [];
   readonly pairing = new Pairing(new StoredPairing(this.facade.store), FACADE);
   readonly #facadeLink = new FacadeLink(new LinkStore(this.facade.store));
   #watching: ((status: LinkStatus) => void)[] = [];
@@ -60,6 +67,7 @@ class Ends implements AsyncDisposable {
         getTls: notHere,
         putTls: notHere,
       },
+      listen: this.#facadeLink.listen,
       report: (_call, error) => this.reports.push(error),
     });
   }
@@ -80,14 +88,18 @@ class Ends implements AsyncDisposable {
   }
 
   /** `port`: of a cable, if there is one between them. */
-  async connect(port?: number): Promise<void> {
+  async connect(port?: number, hasWake = false): Promise<void> {
     const { url: direct, pin } = pairedPeer(this.home.store)!;
     const url = port === undefined ? direct : `https://127.0.0.1:${port}`;
     const own = await linkCredential(this.home.store);
+    const client = new LinkClient({ url, pin }, own);
     this.link = new HomeLink({
       store: new LinkStore(this.home.store),
-      transport: new LinkClient({ url, pin }, own),
+      transport: client,
+      ...hasWake && { wake: client },
+      onWake: ({ state }) => this.news.push(state),
       onStatus: (status) => {
+        this.causes.push(status.cause);
         for (const look of this.#watching) look(status);
       },
       report: (error) => this.reports.push(error),
@@ -120,6 +132,7 @@ class Ends implements AsyncDisposable {
 
 async function started(
   cable?: Cable,
+  hasWake = false,
 ): Promise<{ ends: Ends; phone: Phone }> {
   await using parts = new AsyncDisposableStack();
   const ends = parts.use(new Ends());
@@ -129,7 +142,7 @@ async function started(
   const phone = await newPhone([entry]);
   await addToHome(ends.home, [entry], [phone]);
   if (cable) cable.target.port = ends.server!.port;
-  await ends.connect(cable?.port);
+  await ends.connect(cable?.port, hasWake);
   await ends.until(({ inSync }) => inSync);
   parts.move(); // now the test closes them
   return { ends, phone };
@@ -186,25 +199,64 @@ Deno.test('an unpaired Facade stops the link until somebody acts', async () => {
   assert(status.since >= 0);
 });
 
-Deno.test('a line that loses each connection beside another one or directly after it does not matter', async () => {
-  using cable = new Cable();
-  cable.losesWithin = 900;
-  const { ends, phone } = await started(cable);
+for (const hasWake of [false, true]) {
+  const how = hasWake ? 'with' : 'without';
+  Deno.test(`a line that loses each connection beside another one or directly after it does not matter, ${how} the wake signal`, async () => {
+    using cable = new Cable();
+    cable.losesWithin = 900;
+    const { ends, phone } = await started(cable, hasWake);
+    await using _ = ends;
+    const [here, there] = [
+      await open(ends.home, phone, 'work'),
+      await open(ends.facade, phone, 'work'),
+    ];
+    // Home comes once by itself after it has begun to listen. That visit is lost, and the signal gives way to the next.
+    if (hasWake) {
+      await until(
+        () => Promise.resolve(cable.lost > 0 && ends.news.at(-1) === 'closed'),
+        'the end of the signal',
+      );
+    }
+    // Changes one after the other, reads that ask the Facade, and somebody in the pages, all at once.
+    for (let i = 0; i < 4; i++) {
+      await there.put(`away${i}`, event(`v${i}`), {});
+      const asked = ends.link!.checkNow();
+      await here.put(`home${i}`, event(`u${i}`), {});
+      const [shown] = await Promise.all([shownIn(here), shownIn(here), asked]);
+      assert(`away${i}` in shown);
+    }
+    await ends.link!.checkNow();
+    assertEquals(await shownIn(here), await shownIn(there));
+    // Nobody hears of the one that was lost, and there is no second one.
+    assertEquals(cable.lost, hasWake ? 1 : 0);
+    assertEquals(ends.causes.filter((cause) => cause !== null), []);
+    assert(cable.made >= 5);
+  });
+}
+
+Deno.test('with the wake signal a change made away gets home by itself, and a read there waits for Home', async () => {
+  const { ends, phone } = await started(undefined, true);
   await using _ = ends;
-  const [here, there] = [
-    await open(ends.home, phone, 'work'),
-    await open(ends.facade, phone, 'work'),
-  ];
-  // Changes one after the other, reads that ask the Facade, and somebody in the pages, all at once.
-  for (let i = 0; i < 4; i++) {
-    await there.put(`away${i}`, event(`v${i}`), {});
-    const asked = ends.link!.checkNow();
-    await here.put(`home${i}`, event(`u${i}`), {});
-    const [shown] = await Promise.all([shownIn(here), shownIn(here), asked]);
-    assert(`away${i}` in shown);
-  }
-  await ends.link!.checkNow();
-  assertEquals(await shownIn(here), await shownIn(there));
-  assertEquals([cable.lost, ends.link!.status.cause], [0, null]);
-  assert(cable.made >= 5);
+  const { home, facade } = ends;
+  const there = await open(facade, phone, 'work');
+  await until(
+    () => Promise.resolve(ends.news.at(-1) === 'open'),
+    'the wake signal',
+  );
+  const { lastExchange } = ends.link!.status;
+  await ends.until((status) => status.lastExchange !== lastExchange);
+  await there.put('a', event('u'), {});
+  // Nobody at home asks for it.
+  const count = () =>
+    home.read((db) => rows(db, "SELECT 1 FROM revisions WHERE kind = 'item'"));
+  await until(async () => (await count()).length === 1, 'the event at Home');
+
+  // A change of Home is not sent for a moment. Whoever asks away in that moment gets it.
+  const here = await open(home, phone, 'work');
+  await here.put('b', event('v'), {});
+  assertEquals(Object.keys(await shownIn(there)), ['a', 'b']);
+  // Home is asked, so a path that nobody has is not 503 but 404.
+  const session = await login(facade, phone);
+  assertEquals(await session.collection('nowhere'), 'not-found');
+  assertEquals(ends.reports, []);
 });

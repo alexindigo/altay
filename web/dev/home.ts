@@ -789,7 +789,12 @@ export function createHome(home: Household, now: () => number = () => NOW) {
         throw new Refused('not_paired', 'There is no public server.');
       }
       if (home.link.state === 'up') {
-        home.link = { ...home.link, checking: false, lastSync: NOW };
+        home.link = {
+          ...home.link,
+          checking: false,
+          lastSync: NOW,
+          nextCheck: NOW + 5 * MINUTE,
+        };
       }
       return server();
     },

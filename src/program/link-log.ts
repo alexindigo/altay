@@ -1,6 +1,7 @@
 // What the log of either node says about the link: one line when an outage begins, with the reason, and one when it
 // ends, with its length. Nothing at the tries between.
-import type { Cause } from '#altay/link/failure.ts';
+import { type Cause, endOf } from '#altay/link/failure.ts';
+import type { WakeNews } from '#altay/link/wake-signal.ts';
 import type { LinkStatus } from '#altay/link/home.ts';
 import type { PresenceChange } from '#altay/net/link-presence.ts';
 import type { Details, Log } from './log.ts';
@@ -53,6 +54,24 @@ export class LinkLog {
 
 function causeDetails({ call, waited, end }: Cause): Details {
   return call === null ? { end } : { call, waited: lengthOf(waited), end };
+}
+
+/** On Home. Nothing depends on the wake signal, so only that it stays away is worth a word. */
+export function logWake(log: Log, news: WakeNews): void {
+  switch (news.state) {
+    case 'open':
+      return log.debug('wake-signal', { state: 'open' });
+    case 'closed':
+      return log.debug('wake-signal', {
+        state: 'closed',
+        end: endOf(news.error),
+      });
+    case 'away':
+      return log.info('wake-signal', {
+        state: 'away',
+        end: 'checks did not get through beside it',
+      });
+  }
 }
 
 /** On the Facade, which can only say what did not come. */

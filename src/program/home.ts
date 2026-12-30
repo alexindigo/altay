@@ -85,6 +85,7 @@ export async function startHome(
       certificate,
       log,
       publicName: name,
+      notify: settings.link.notify,
       isHere: (address) => itself.isAt(address),
       lookup,
       onUnpaired: () => keys.wake(),
