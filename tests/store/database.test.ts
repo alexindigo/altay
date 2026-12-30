@@ -2,6 +2,7 @@ import { assert, assertEquals, assertThrows } from '@std/assert';
 import {
   createFile,
   isFull,
+  isNewer,
   migrate,
   openReader,
   openWriter,
@@ -110,6 +111,7 @@ Deno.test('a full disk is told apart from other errors', async () => {
 Deno.test('a migration runs once, and commits only together with its receipt', async () => {
   await withPath((path) => {
     const db = openWriter(path);
+    assert(!isNewer(db, [GOOD]));
     migrate(db, [GOOD], 5);
     migrate(db, [GOOD], 6);
     assertEquals(rows(db, 'SELECT * FROM migrations'), [
@@ -119,6 +121,8 @@ Deno.test('a migration runs once, and commits only together with its receipt', a
     assertThrows(() => migrate(db, [GOOD, broken], 7));
     assertEquals(rows(db, "SELECT 1 FROM sqlite_schema WHERE name = 'u'"), []);
     assertThrows(() => migrate(db, [], 8), Error, 'newer');
+    assert(isNewer(db, []));
+    assert(!isNewer(db, [GOOD, broken]));
     db.close();
   });
 });

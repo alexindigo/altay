@@ -5,6 +5,7 @@ import {
   type Database,
   isDamaged,
   isFull,
+  isNewer,
   migrate,
   openReader,
   openWriter,
@@ -23,6 +24,7 @@ import {
   removeFile,
 } from './database-files.ts';
 import { databaseIn, DataFolder } from './data-folder.ts';
+import { refuseNewer } from './newer-data.ts';
 import { StartError } from './start-error.ts';
 
 /** The names in the data folder that Altay uses itself, and would write over or remove. */
@@ -123,6 +125,7 @@ const ALL = 2 ** 31 - 1;
  */
 async function copy(database: string, file: string): Promise<void> {
   using source = closing(openReader(database));
+  refuseNewer(source.db, 'home');
   requireHome(source.db);
   await backup(source.db, file, { rate: ALL });
 }
@@ -204,26 +207,23 @@ function checkCopy(file: string): void {
 
 /** Refuses what is not a whole backup of a Home that this Altay understands. */
 function check(file: string): void {
-  let known: boolean;
   try {
     using opened = closing(openWriter(file));
     requireWhole(opened.db);
+    // First, because a newer one may say in another way whose it is.
+    if (isNewer(opened.db, MIGRATIONS)) throw newerBackup();
     requireHome(opened.db);
-    known = row(
-      opened.db,
-      'SELECT 1 FROM migrations WHERE id > ?',
-      Math.max(...MIGRATIONS.map(({ id }) => id)),
-    ) === undefined;
   } catch (error) {
     if (error instanceof StartError || isNoSpace(error)) throw error;
     throw new StartError('no-backup', 'This file is not a backup of Altay.');
   }
-  if (!known) {
-    throw new StartError(
-      'newer-backup',
-      'This backup was made by a newer Altay. Update this one first.',
-    );
-  }
+}
+
+function newerBackup(): StartError {
+  return new StartError(
+    'newer-backup',
+    'This backup was made by a newer Altay, and this version cannot read it. Nothing was changed. Use the newer version, or a backup that was made with this version or an older one.',
+  );
 }
 
 function requireWhole(db: Database): void {

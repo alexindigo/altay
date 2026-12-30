@@ -114,12 +114,26 @@ export function openReader(path: string): Database {
   return db;
 }
 
+/** It has a migration that is not known here, so a newer Altay has used it. */
+export function isNewer(
+  db: Database,
+  migrations: readonly Migration[],
+): boolean {
+  const table = "SELECT 1 FROM sqlite_schema WHERE name = 'migrations'";
+  if (row(db, table) === undefined) return false; // It is new.
+  return rows<{ id: number }>(db, 'SELECT id FROM migrations')
+    .some(({ id }) => !migrations.some((known) => known.id === id));
+}
+
 /** Each migration commits together with its receipt. Refuses a database made by a newer Altay. */
 export function migrate(
   db: Database,
   migrations: readonly Migration[],
   now: number,
 ): void {
+  if (isNewer(db, migrations)) {
+    throw new Error('the database belongs to a newer version');
+  }
   run(
     db,
     `CREATE TABLE IF NOT EXISTS migrations (
@@ -128,9 +142,6 @@ export function migrate(
   );
   const done = rows<{ id: number }>(db, 'SELECT id FROM migrations')
     .map(({ id }) => id);
-  if (done.some((id) => !migrations.some((known) => known.id === id))) {
-    throw new Error('the database belongs to a newer version');
-  }
   for (const { id, name, sql } of migrations) {
     if (done.includes(id)) continue;
     transaction(db, () => {
