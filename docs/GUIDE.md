@@ -28,6 +28,10 @@ there "Away".
 Open `https://` and your name, such as `https://sync.example.com`, in your home
 network. The pages exist only at Home, never on the public server.
 
+On Android 17, the browser needs the permission for the local network to open
+them. Chrome asks for it. Firefox may only say "Unable to connect": then allow
+it in the settings of Android, on the page of that app.
+
 They are for managing. Events, tasks and contacts are made and changed in the
 apps.
 
@@ -136,26 +140,34 @@ address book of an account. An iPhone shows all of them.
 
 ### Android with DAVx5
 
-1. Start [DAVx5](https://www.davx5.com). **On Android 17, switch on "Local
-   network permission" when it asks.** Without it, DAVx5 cannot reach Altay at
-   home.
-2. Add an account with **Login with URL and user name**. Enter the address, the
-   username and the password from the page. If you have opened the page on the
-   phone itself, **Open DAVx5** fills them in. On a computer the page has a QR
-   code that does the same, for a scanner app that can open links of other apps,
-   such as Binary Eye. Both come from the source and the manual of DAVx5 and
-   were not tried on a phone yet.
+1. Install DAVx5 from
+   [F-Droid](https://f-droid.org/packages/at.bitfire.davdroid/) or
+   [Google Play](https://play.google.com/store/apps/details?id=at.bitfire.davdroid).
+   **Start it once and choose "All of the below"** on its page for permissions.
+   On Android 17 one of them is for the local network: without it, DAVx5 cannot
+   reach Altay at home.
+2. If you have opened the page of the device on the phone itself, tap **Open
+   DAVx5**. It fills everything in. Firefox first asks whether to open the app.
+   If nothing happens, DAVx5 is not installed. By hand, add an account with
+   **Login with URL and user name**, and enter the address, the username and the
+   password from the page.
 3. DAVx5 proposes the username as the name of the account. Enter your email
    address instead, because this name becomes the organizer of your events with
    guests.
 4. **Switch on each calendar and address book.** At first none is on. If one is
    missing, use **Refresh list**.
 
+On a computer, the page has a QR code that fills everything in too. It needs a
+scanner app that can open links of other apps, such as Binary Eye, and DAVx5 has
+to be installed first. If the scanner offers to search the web for the code,
+look whether DAVx5 is there. Do not search: the code has the password in it.
+
 Tasks need an app of their own, such as OpenTasks.
 
 - **"Couldn't find CalDAV or CardDAV service"** sounds like a wrong address. On
-  Android 17, look at the permission for the local network first. If the
-  password is wrong, it says further down "The server rejected the login".
+  Android 17, look at the permission for the local network first, above all when
+  it has searched for two minutes. If the password is wrong, it says further
+  down "The server rejected the login".
 - **Changes by others arrive only every 4 hours.** Your own go out by
   themselves. Set a shorter interval in the settings of the account, or use
   **Synchronize now**.
@@ -216,6 +228,9 @@ and the device password in the app.
 Add the account in **Settings**, **Online Accounts**. The name of the server is
 enough.
 
+- If only contacts appear and no calendars, remove the account there and add it
+  again. The switch **Calendar** does not help. It can happen when very many
+  devices sign in at the same time, such as after a restart of Altay.
 - **GNOME saves and deletes without checking whether somebody else has changed
   the event or contact.** The last one who saves wins, and nobody is told. The
   version before is in the history, not under **Conflicts**.
@@ -228,6 +243,10 @@ Enter `https://` and the name, such as `https://sync.example.com`. Add the
 account twice: once as **CalDAV** for calendars, once as **CardDAV** for
 contacts.
 
+- "HTTP error (503)" when you add the account means that Altay is busy. Try
+  again in a moment.
+- After an error, KDE waits about 5 minutes before it looks for changes again.
+  Your own changes are kept.
 - If you typed a wrong password first, KDE goes on using it after you entered
   the right one, and no calendars appear. Signing out of the computer and in
   again should help. We only tried to start that part of KDE again, and that
@@ -604,17 +623,17 @@ deleted since then can come back.
 Nothing has been tried on a real phone or with a real family yet. The apps for
 Linux ran in a virtual machine, with an invented family.
 
-| # | What                            | How it was tried                                                                                                                                                                                                                                                                                                                                       |
-| - | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1 | iPhone                          | Calendar, Contacts and Reminders of iOS 27.2 in the simulator of Apple, with accounts that were entered by hand. The simulator leaves out the switch for calendars, so a script set it. Also changing between Home and the public server, and an interrupted connection                                                                                |
-| 2 | The profile for iPhone          | Safari in the simulator loads it, and it appears in Settings. The simulator makes no accounts from a profile, so **whether it sets up the accounts is not known**. The QR code was read by another program from pictures of the page, not by the camera of an iPhone                                                                                   |
-| 3 | Mac                             | Only with requests that were recorded from Apple apps and published by others, some of them years old. The profile was not tried on a Mac                                                                                                                                                                                                              |
-| 4 | DAVx5                           | Version 4.5.24 on Android 17 in the emulator, with Etar, OpenTasks and the contacts app of Android: setting up, events and contacts, the first download of tasks, sharing, conflicts, interruptions, a restart of Altay, and changing between Home and the public server. Not tried: battery saving, older versions of Android and other calendar apps |
-| 5 | Thunderbird                     | Version 153.9 on Debian 13: setting up, events, tasks and contacts, sharing, conflicts, interruptions, a restart of Altay                                                                                                                                                                                                                              |
-| 6 | GNOME                           | The same, with Calendar 48.1 and Evolution 3.56 on Debian 13. The Contacts app was not opened; the part of GNOME that syncs for it was tried                                                                                                                                                                                                           |
-| 7 | KDE                             | The same, with KDE PIM 26.12 on Arch Linux. The account was set up in the windows of KDE, and events were then changed by a small program, not in Merkuro or KOrganizer. It goes on after a restart of Altay, also after two in a row, and an event can be changed or deleted right after it was moved. The KDE of Debian 13 was not tried             |
-| 8 | Home and public server together | As two services, set up word by word from the install guide, on a network of its own with a firewall, two different DNS answers, long and short interruptions, lost packets, sudden power off, and a public server that was lost for good. Also with the container images. Not yet on a rented server and over the internet                            |
-| 9 | The certificate                 | Getting it over port 80, renewing it while apps were at work, and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                |
+| # | What                            | How it was tried                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| - | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | iPhone                          | Calendar, Contacts and Reminders of iOS 27.2 in the simulator of Apple, with accounts that were entered by hand. The simulator leaves out the switch for calendars, so a script set it. Also changing between Home and the public server, and an interrupted connection                                                                                                                                                                                             |
+| 2 | The profile for iPhone          | Safari in the simulator loads it, and it appears in Settings. The simulator makes no accounts from a profile, so **whether it sets up the accounts is not known**. The QR code was read by another program from pictures of the page, not by the camera of an iPhone                                                                                                                                                                                                |
+| 3 | Mac                             | Only with requests that were recorded from Apple apps and published by others, some of them years old. The profile was not tried on a Mac                                                                                                                                                                                                                                                                                                                           |
+| 4 | DAVx5                           | Version 4.5.24 on Android 17 in the emulator, with Etar, OpenTasks and the contacts app of Android: setting up, also with **Open DAVx5** in Chromium and Firefox and with the QR code, which Binary Eye read from a picture, events and contacts, the first download of tasks, sharing, conflicts, interruptions, a restart of Altay, and changing between Home and the public server. Not tried: battery saving, older versions of Android and other calendar apps |
+| 5 | Thunderbird                     | Version 153.9 on Debian 13: setting up, events, tasks and contacts, sharing, conflicts, interruptions, a restart of Altay                                                                                                                                                                                                                                                                                                                                           |
+| 6 | GNOME                           | The same, with Calendar 48.1 and Evolution 3.56 on Debian 13. The Contacts app was not opened; the part of GNOME that syncs for it was tried                                                                                                                                                                                                                                                                                                                        |
+| 7 | KDE                             | The same, with KDE PIM 26.12 on Arch Linux. The account was set up in the windows of KDE, and events were then changed by a small program, not in Merkuro or KOrganizer. It goes on after a restart of Altay, also after two in a row, and an event can be changed or deleted right after it was moved. The KDE of Debian 13 was not tried                                                                                                                          |
+| 8 | Home and public server together | As two services, set up word by word from the install guide, on a network of its own with a firewall, two different DNS answers, long and short interruptions, lost packets, sudden power off, and a public server that was lost for good. Also with the container images. Not yet on a rented server and over the internet                                                                                                                                         |
+| 9 | The certificate                 | Getting it over port 80, renewing it while apps were at work, and revoking it, with a stand-in for Let's Encrypt, not with the real one                                                                                                                                                                                                                                                                                                                             |
 
 If you try one of these, a report in the
 [issues](https://github.com/alexindigo/altay/issues) helps, also when it works.
