@@ -1,5 +1,11 @@
 import { assertEquals } from '@std/assert';
-import { lengthOf, LinkLog, logPresence } from '#altay/program/link-log.ts';
+import { LinkFailure } from '#altay/net/link-error.ts';
+import {
+  lengthOf,
+  LinkLog,
+  logPresence,
+  logWake,
+} from '#altay/program/link-log.ts';
 import { createLog } from '#altay/program/log.ts';
 
 const SILENT = 'a connection was made, but nothing came back on it';
@@ -104,5 +110,25 @@ Deno.test('the Facade says what did not come, and for how long', () => {
     'info link-down waited="1 min 30 s" end="Home said hello, but no other call came"',
     'info link-up after="3 min 52 s"',
     'info link-down waited="1 min 30 s" end="no call came from Home"',
+  ]);
+});
+
+Deno.test('of the wake signal only that it stays away is told, unless somebody looks closely', () => {
+  const told = (level: 'info' | 'debug') => {
+    const lines: string[] = [];
+    const log = createLog(level, (line) => lines.push(line));
+    logWake(log, { state: 'open' });
+    const error = new LinkFailure('unreachable', 'broken');
+    logWake(log, { state: 'closed', error });
+    logWake(log, { state: 'away' });
+    return lines.map((line) => line.split(' ').slice(1).join(' '));
+  };
+  const away =
+    'info wake-signal state=away end="checks did not get through beside it"';
+  assertEquals(told('info'), [away]);
+  assertEquals(told('debug'), [
+    'debug wake-signal state=open',
+    'debug wake-signal state=closed end="the connection broke"',
+    away,
   ]);
 });

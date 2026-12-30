@@ -25,6 +25,12 @@ export const realTiming: Timing = {
     }),
 };
 
+/**
+ * From the end of a visit to the beginning of the next one, and between a visit and anything that passes on the wake
+ * signal. There are lines that lose a connection which begins directly after something has passed on another one.
+ */
+export const DISTANCE_MS = 1000;
+
 /** Wakes whoever waits. The waiter looks for itself what has changed. */
 export class Bell {
   #waiting = new Set<() => void>();

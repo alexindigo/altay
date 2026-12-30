@@ -1,136 +1,13 @@
 // What Home does when the Facade refuses, disappears or answers nonsense, on a clock that the test moves.
 import { assert, assertEquals } from '@std/assert';
-import {
-  DISTANCE_MS,
-  EVERY_MS,
-  GATHER_MS,
-  HomeLink,
-  type HomeLinkOptions,
-  LINGER_MS,
-  type LinkStatus,
-  type LinkTransport,
-} from '#altay/link/home.ts';
+import { DISTANCE_MS } from '#altay/link/timing.ts';
+import { EVERY_MS, GATHER_MS, HomeLink, LINGER_MS } from '#altay/link/home.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
-import { StoredPairing } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
-import { FacadeLink } from '#altay/link/facade.ts';
 import { StorageFullError } from '#altay/store/store.ts';
-import { TestNode } from '../store/setup.ts';
 import { idle } from './idle.ts';
-import { SimNetwork, SimTime } from './network.ts';
-
-const PEER = { url: 'https://facade:1', pin: 'pin', node: 'a'.repeat(26) };
-
-type Parts = {
-  home: TestNode;
-  facade: TestNode;
-  link: HomeLink;
-  time: SimTime;
-  /** The names of the calls so far. Reading forgets them. */
-  calls: () => string[];
-  /** How many visits there were since this was read last. */
-  visits: () => number;
-  /** Makes the next calls of this name fail. */
-  failWith: (name: string, error: unknown) => void;
-  reports: unknown[];
-  /** Also what was sent long after it was asked for. */
-  arrive: () => Promise<void>;
-};
-
-async function withHome(
-  work: (parts: Parts) => Promise<void>,
-  onStatus?: (status: LinkStatus, link: HomeLink) => void,
-  errand?: HomeLinkOptions['errand'],
-): Promise<void> {
-  await using home = new TestNode({ catchUpLimit: 1e9 });
-  await using facade = new TestNode({ role: 'facade', catchUpLimit: 1e9 });
-  const time = new SimTime(0);
-  new StoredPairing(facade.store).write({
-    secret: null,
-    peer: { pin: 'pin', node: PEER.node },
-  });
-  const store = new LinkStore(home.store);
-  await store.pair(PEER);
-  const other = new FacadeLink(new LinkStore(facade.store));
-  const network = new SimNetwork({
-    isInvalid: () => false,
-    lieInHello: (answer) => answer,
-    lieInAll: () => {},
-    lieInChanges: () => {},
-    note: () => {},
-  });
-  network.connectFacade(other.handlers);
-  network.up = true;
-  const inner = network.transport();
-  const calls: string[] = [];
-  const failures = new Map<string, unknown>();
-  const arrive = async () => {
-    while (network.queue.length > 0) {
-      network.deliver(network.take(0)!);
-      await idle();
-    }
-  };
-  /** Everything arrives at once. */
-  const deliver = <T>(name: string, send: () => Promise<T>): Promise<T> => {
-    calls.push(name);
-    const error = failures.get(name);
-    if (error instanceof Promise) return error;
-    if (error) return Promise.reject(error);
-    const answer = send();
-    void arrive();
-    return answer;
-  };
-  const transport: LinkTransport = {
-    visit: (work, signal) =>
-      deliver(
-        'visit',
-        () =>
-          inner.visit((bare) =>
-            work({
-              hello: (state) => deliver('hello', () => bare.hello(state)),
-              call: (name, request) =>
-                deliver(name, () => bare.call(name, request)),
-            }), signal),
-      ),
-  };
-  const reports: unknown[] = [];
-  const link: HomeLink = new HomeLink({
-    onStatus: (status) => onStatus?.(status, link),
-    errand,
-    store,
-    transport,
-    timing: time.timing,
-    report: (error) => reports.push(error),
-  });
-  try {
-    await work({
-      home,
-      facade,
-      link,
-      time,
-      reports,
-      arrive,
-      calls: () => calls.splice(0).filter((name) => name !== 'visit'),
-      visits: () => {
-        const { length } = calls.filter((name) => name === 'visit');
-        calls.length = 0;
-        return length;
-      },
-      failWith: (name, error) =>
-        error === null ? failures.delete(name) : failures.set(name, error),
-    });
-  } finally {
-    network.abandon();
-    await link.close();
-    other.close();
-  }
-}
-
-/** Enough for a whole exchange. */
-async function rest(): Promise<void> {
-  for (let i = 0; i < 30; i++) await idle();
-}
+import { rest, withHome } from './with-home.ts';
 
 Deno.test('a read that asks the Facade does not wait for a write at Home', async () => {
   await withHome(async ({ home, link, time }) => {

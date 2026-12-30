@@ -206,8 +206,11 @@ export class SimNode {
     this.vault = new StoreVault(store, plainContent);
     this.#picture = null;
     if (role === 'facade') {
-      this.facade = new FacadeLink(this.link);
-      network.connectFacade(this.facade.handlers);
+      this.facade = new FacadeLink(
+        this.link,
+        this.#setup.time.timing.steady,
+      );
+      network.connectFacade(this.facade.handlers, this.facade.listen);
     } else if (this.link.isPaired()) this.startHome();
   }
 
@@ -215,7 +218,7 @@ export class SimNode {
     const { time, network } = this.#setup;
     this.home = new HomeLink({
       store: this.link,
-      transport: network.transport(),
+      ...network.transports(),
       timing: time.timing,
       report: (error) => {
         if (!(error instanceof Struck) && !this.struck) {

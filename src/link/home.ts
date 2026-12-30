@@ -21,13 +21,25 @@ import {
   type Cause,
   endOf,
   FIRST_PAUSE_MS,
+  isUnreached,
   type LinkProblem,
   reactTo,
   StartAgain,
   Unrecoverable,
 } from './failure.ts';
 import { Needs } from './needs.ts';
-import { Bell, realTiming, ringOrTime, type Timing } from './timing.ts';
+import {
+  Bell,
+  DISTANCE_MS,
+  realTiming,
+  ringOrTime,
+  type Timing,
+} from './timing.ts';
+import {
+  type WakeNews,
+  WakeSignal,
+  type WakeTransport,
+} from './wake-signal.ts';
 
 /** `LinkClient` of `src/net/`. */
 export interface LinkTransport {
@@ -68,6 +80,10 @@ export type LinkStatus = {
 export type HomeLinkOptions = {
   store: LinkStore;
   transport: LinkTransport;
+  /** For the wake signal. Without it Home comes only by itself. */
+  wake?: WakeTransport;
+  /** For the log. The status says nothing about the signal, because nothing depends on it. */
+  onWake?: (news: WakeNews) => void;
   timing?: Timing;
   onStatus?: (status: LinkStatus) => void;
   /**
@@ -81,6 +97,9 @@ export type HomeLinkOptions = {
   past?: Past;
 };
 
+/** `pause`: when the errand wants the next one. */
+type Visited = { pause: number | null } | { error: unknown };
+
 /** What stays true when the same Facade is reached in another way. */
 export type Past = Pick<LinkStatus, 'since' | 'lastExchange'> & {
   hadFalseMarks: boolean;
@@ -91,15 +110,12 @@ export const EVERY_MS = 5 * 60_000;
 /** Several changes within this time go in one visit. */
 export const GATHER_MS = 1000;
 /**
- * From the end of a visit to the beginning of the next one. There are lines that lose a connection which begins directly
- * after something has passed on another one.
- */
-export const DISTANCE_MS = 1000;
-/**
  * After a visit that a read has asked for, Home stays for a moment: an app reads one calendar after the other, and each
  * read has to ask again.
  */
 export const LINGER_MS = 1000;
+/** Whatever passes on the wake signal, it holds a visit up for no longer than this. */
+const LONGEST_HOLD_MS = 2 * DISTANCE_MS;
 /** Beyond this a Facade that keeps refusing the page it asked for makes no sense. */
 const MAX_WRONG_CUTS = 3;
 /** The Facade's clock is only read at `hello`. While it is wrong by more, Home looks again every hour. */
@@ -121,6 +137,13 @@ export class HomeLink {
   #due: number | null = null;
   /** When the last visit ended, by the steady clock. */
   #lastEnd = -Infinity;
+  readonly #signal: WakeSignal | null;
+  /** When something passed on the wake signal, by the steady clock. */
+  #lastPassed = -Infinity;
+  /** The Facade has something that no visit has asked for yet. Only during a visit. */
+  #isWoken = false;
+  /** This visit is because of a signal, or one came during it. */
+  #hasSignal = false;
   #running: Promise<void> | null = null;
   #failures = 0;
   /** Those who wait for the end of a visit that begins after they asked. */
@@ -172,6 +195,18 @@ export class HomeLink {
       unrecoverable: [],
       clockDifference: null,
     };
+    const { wake, onWake } = options;
+    this.#signal = wake === undefined ? null : new WakeSignal({
+      transport: wake,
+      timing: this.#timing,
+      onNews: onWake,
+      on: {
+        // What happened there while nobody listened. It also shows whether the line carries both.
+        opened: () => this.#comeSoon(),
+        passed: () => this.#lastPassed = this.#timing.steady(),
+        woken: () => this.#woken(),
+      },
+    });
   }
 
   get status(): LinkStatus {
@@ -195,7 +230,7 @@ export class HomeLink {
   /** Before unpairing, and when the program ends. Afterwards nothing changes any more. */
   async close(): Promise<void> {
     this.#stop.abort();
-    await this.#running;
+    await Promise.all([this.#running, this.#signal?.close()]);
   }
 
   /** Somebody asks for it, also after a problem that stopped the link. Resolves when that visit is over. */
@@ -253,6 +288,13 @@ export class HomeLink {
     this.#bell.ring();
   }
 
+  /** The next visit does not begin directly after something has passed on the wake signal. */
+  get #begins(): number | null {
+    if (this.#due === null) return null;
+    const free = this.#lastPassed + DISTANCE_MS;
+    return Math.max(this.#due, Math.min(free, this.#due + LONGEST_HOLD_MS));
+  }
+
   /** When the next visit begins, by the clock that people see. */
   get #next(): number | null {
     if (this.#due === null) return null;
@@ -274,9 +316,8 @@ export class HomeLink {
   async #untilDue(): Promise<void> {
     const { signal } = this.#stop;
     while (!signal.aborted) {
-      const left = this.#due === null
-        ? null
-        : this.#due - this.#timing.steady();
+      const begins = this.#begins;
+      const left = begins === null ? null : begins - this.#timing.steady();
       if (left !== null && left <= 0) return;
       await (left === null
         ? this.#bell.next(signal)
@@ -292,8 +333,9 @@ export class HomeLink {
       const asking = this.#asking.splice(0);
       this.#due = null;
       this.#set({ checking: true, next: null });
-      const result = await this.#visit();
+      const result = await this.#visitInAnyCase();
       this.#noteEnd();
+      this.#hasSignal = false;
       if (!signal.aborted) {
         if ('error' in result) this.#hasFailed(result.error);
         else this.#hasSucceeded(result.pause);
@@ -308,12 +350,15 @@ export class HomeLink {
 
   #hasSucceeded(pause: number | null): void {
     this.#failures = 0;
+    this.#signal?.allow();
     const { clockDifference } = this.#status;
     const age = this.#since(this.#lastHello);
     const isWrong = Math.abs(clockDifference ?? 0) > CLOCK_LIMIT_MS;
     if (isWrong && age >= CLOCK_AGAIN_MS) this.#sessionRun = null;
     // What came too late for this visit.
-    if (this.#asking.length > 0 || this.#needs.isWaiting) this.#dueIn(0);
+    const isAsked = this.#asking.length > 0 || this.#needs.isWaiting ||
+      this.#isWoken;
+    if (isAsked) this.#dueIn(0);
     else if (this.#isUnsent) this.#dueIn(GATHER_MS);
     else this.#dueIn(Math.min(pause ?? EVERY_MS, EVERY_MS));
     this.#set({
@@ -338,6 +383,7 @@ export class HomeLink {
     if (problem === 'failed') this.#report(error);
     // What waits for this visit has its answer. What asked since then gets the next one.
     this.#due = null;
+    this.#isWoken = false;
     if (this.#asking.length > 0) this.#dueIn(0);
     else if (pause !== null) this.#dueIn(pause);
     this.#needs.giveUp();
@@ -367,6 +413,22 @@ export class HomeLink {
     else if (!stopped) this.#dueIn(GATHER_MS);
   }
 
+  /** The Facade has something new, or somebody there asks. */
+  #woken(): void {
+    this.#hasSignal = true;
+    if (this.#status.checking) {
+      this.#isWoken = true;
+      this.#bell.ring();
+    } else this.#comeSoon();
+  }
+
+  /** Also when a visit goes on: another one follows it. */
+  #comeSoon(): void {
+    const { stopped, cause } = this.#status;
+    if (stopped || this.#stop.signal.aborted) return;
+    this.#dueIn(cause === null ? DISTANCE_MS : FIRST_PAUSE_MS);
+  }
+
   /** A read asks what the Facade has now. */
   #catchUp(): ReturnType<CatchUp> {
     const { stopped, cause } = this.#status;
@@ -386,8 +448,30 @@ export class HomeLink {
 
   // A visit
 
-  /** `pause`: when the errand wants the next one. */
-  async #visit(): Promise<{ pause: number | null } | { error: unknown }> {
+  /**
+   * A line can lose each connection that begins beside another one. So a visit that reaches nobody beside the wake signal
+   * is made again without it, and only that one counts. When it is good, the signal was the reason, and stays away.
+   */
+  async #visitInAnyCase(): Promise<Visited> {
+    const signal = this.#signal;
+    signal?.hold();
+    const result = await this.#visit();
+    if (signal === null) return result;
+    if (!('error' in result)) {
+      signal.noteGood();
+      return result;
+    }
+    if (!isUnreached(result.error) || !signal.isBeside) return result;
+    await signal.giveWay();
+    await this.#timing.wait(DISTANCE_MS, this.#stop.signal);
+    // As after any visit that failed.
+    this.#sessionRun = null;
+    const alone = await this.#visit();
+    if (!('error' in alone)) signal.stayAway();
+    return alone;
+  }
+
+  async #visit(): Promise<Visited> {
     const { signal } = this.#stop;
     this.#set({ stopped: false, unrecoverable: [] });
     const from = this.#timing.steady();
@@ -397,8 +481,7 @@ export class HomeLink {
         const calls = this.#watched(bare);
         await this.#exchange(calls);
         const pause = await this.#errand(calls);
-        const hasRead = this.#needs.last > asked;
-        while (await this.#hasMore(hasRead)) await this.#exchange(calls);
+        while (await this.#hasMore(asked)) await this.#exchange(calls);
         return pause;
       }, signal);
       return { pause };
@@ -408,10 +491,10 @@ export class HomeLink {
     }
   }
 
-  /** Has something come during this visit, or does it come in a moment? */
-  async #hasMore(lingers: boolean): Promise<boolean> {
-    const has = () => this.#needs.isWaiting || this.#isUnsent;
-    if (!has() && lingers) {
+  /** Has something come during this visit, or does it come in a moment? `asked`: the last need from before it. */
+  async #hasMore(asked: number): Promise<boolean> {
+    const has = () => this.#needs.isWaiting || this.#isUnsent || this.#isWoken;
+    if (!has() && (this.#hasSignal || this.#needs.last > asked)) {
       const { signal } = this.#stop;
       await ringOrTime(this.#bell, LINGER_MS, this.#timing, signal);
       signal.throwIfAborted();
@@ -544,6 +627,7 @@ export class HomeLink {
       const rejected = this.#store.unreported();
       // Every need that came before this call is answered by it.
       const needs = this.#needs.last;
+      this.#isWoken = false;
       const page = await calls.call('changes', { after, rejected });
       await this.#store.reported(rejected, guard);
       await this.#store.apply(page, after, guard);

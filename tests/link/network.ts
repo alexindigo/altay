@@ -4,6 +4,9 @@ import type { Position } from '#altay/contract/ids.ts';
 import type { Revision, State } from '#altay/contract/revision.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import type { LinkTransport } from '#altay/link/home.ts';
+import type { WakeTransport } from '#altay/link/wake-signal.ts';
+import type { WakeEvents } from '#altay/net/link-client.ts';
+import type { Listen } from '#altay/net/wake-stream.ts';
 import type { FacadeHandlers } from '#altay/link/facade.ts';
 import type { Timing } from '#altay/link/timing.ts';
 import type {
@@ -59,11 +62,14 @@ type Name = Exclude<CallName, 'getTls' | 'putTls'>;
 type Outcome = { value: unknown } | { error: unknown };
 
 export type Envelope =
-  & { id: number; name: Name }
+  & { id: number }
   & (
-    | { to: 'facade'; session: string | null; request: unknown }
-    | { to: 'home'; outcome: Outcome }
+    | { name: Name; to: 'facade'; session: string | null; request: unknown }
+    | { name: Name; to: 'home'; outcome: Outcome }
+    /** `id`: of the stream. */
+    | { name: 'wake'; to: 'home' }
   );
+type Call = Extract<Envelope, { to: 'facade' }>;
 
 type Pending = {
   name: Name;
@@ -94,18 +100,26 @@ export class SimNetwork {
   /** Calls that a handler of the Facade works on, or holds open. */
   readonly #atFacade = new Set<number>();
   #handlers: FacadeHandlers | null = null;
+  readonly #hasWake: boolean;
+  #listen: Listen | null = null;
+  /** The present one. */
+  #wake: { id: number; on: WakeEvents; end: () => void } | null = null;
   #session: { id: string; stop: AbortController } | null = null;
   #lastId = 0;
 
-  constructor(watch: Watch) {
+  /** `hasWake`: with the wake signal, which can come late, twice or never. */
+  constructor(watch: Watch, hasWake = false) {
     this.#watch = watch;
+    this.#hasWake = hasWake;
   }
 
   /** What the Facade answers with, after its process started. */
-  connectFacade(handlers: FacadeHandlers): void {
+  connectFacade(handlers: FacadeHandlers, listen: Listen): void {
     this.endSession();
+    this.#wake?.end();
     this.#atFacade.clear();
     this.#handlers = handlers;
+    this.#listen = listen;
   }
 
   endSession(): void {
@@ -114,6 +128,46 @@ export class SimNetwork {
   }
 
   /** For one process of Home. */
+  transports(): { transport: LinkTransport; wake?: WakeTransport } {
+    const transport = this.transport();
+    if (!this.#hasWake) return { transport };
+    return { transport, wake: { wake: (...parts) => this.#open(...parts) } };
+  }
+
+  get isListening(): boolean {
+    return this.#wake !== null;
+  }
+
+  /** A sign of life passes on the wake signal. */
+  sign(): void {
+    this.#wake?.on.passed();
+  }
+
+  #open(on: WakeEvents, signal: AbortSignal): Promise<never> {
+    const listen = this.#listen;
+    if (!this.up || listen === null || signal.aborted) {
+      return Promise.reject(new LinkFailure('unreachable'));
+    }
+    this.#wake?.end();
+    return new Promise((_, reject) => {
+      const id = ++this.#lastId;
+      const stop = listen(() => {
+        this.#watch.note('    the Facade tells Home to come');
+        this.queue.push({ id, name: 'wake', to: 'home' });
+      });
+      const end = () => {
+        stop();
+        if (this.#wake?.id === id) this.#wake = null;
+        reject(new LinkFailure('unreachable'));
+      };
+      this.#wake = { id, on, end };
+      signal.addEventListener('abort', end, { once: true });
+      this.#watch.note('    the wake signal is open');
+      on.passed();
+      on.opened();
+    });
+  }
+
   transport(): LinkTransport {
     let session: string | null = null;
     let isVisiting = false;
@@ -179,8 +233,9 @@ export class SimNetwork {
     });
   }
 
-  /** The connection is gone, or Home gives up waiting. */
+  /** The connection is gone, or Home gives up waiting. The wake signal goes with it. */
   abandon(): void {
+    this.#wake?.end();
     for (const [id, { reject }] of [...this.#pending]) {
       this.#pending.delete(id);
       reject(new LinkFailure('unreachable'));
@@ -209,10 +264,17 @@ export class SimNetwork {
 
   deliver(envelope: Envelope): void {
     if (envelope.to === 'facade') void this.#atHandler(envelope);
+    else if (envelope.name === 'wake') this.#wakeHome(envelope.id);
     else this.#atHome(envelope);
   }
 
-  #atHome({ id, outcome }: Envelope & { to: 'home' }): void {
+  #wakeHome(id: number): void {
+    if (this.#wake?.id !== id) return;
+    this.#wake.on.passed();
+    this.#wake.on.woken();
+  }
+
+  #atHome({ id, outcome }: { id: number; outcome: Outcome }): void {
     const call = this.#pending.get(id);
     if (call === undefined) return;
     this.#pending.delete(id);
@@ -220,7 +282,7 @@ export class SimNetwork {
     else call.resolve(outcome.value);
   }
 
-  async #atHandler(envelope: Envelope & { to: 'facade' }): Promise<void> {
+  async #atHandler(envelope: Call): Promise<void> {
     const { id, name } = envelope;
     const handlers = this.#handlers;
     if (handlers === null) return;
@@ -239,7 +301,7 @@ export class SimNetwork {
 
   async #run(
     handlers: FacadeHandlers,
-    { name, session, request }: Envelope & { to: 'facade' },
+    { name, session, request }: Call,
   ): Promise<unknown> {
     if (name === 'hello') {
       this.endSession();
@@ -287,7 +349,9 @@ export class SimNetwork {
   };
 }
 
-export function describe({ to, name, ...rest }: Envelope): string {
+export function describe(envelope: Envelope): string {
+  if (envelope.name === 'wake') return 'the wake signal';
+  const { to, name, ...rest } = envelope;
   const data = 'request' in rest
     ? rest.request
     : 'error' in rest.outcome

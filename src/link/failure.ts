@@ -142,3 +142,8 @@ export function beginsAgain(error: unknown): boolean {
   return error instanceof StartAgain || error instanceof LinkError &&
       (error.code === 'hello_needed' || error.code === 'full_needed');
 }
+
+/** Nobody has answered, or the connection broke. */
+export function isUnreached(error: unknown): boolean {
+  return error instanceof LinkFailure && error.reason === 'unreachable';
+}
