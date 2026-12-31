@@ -2143,3 +2143,23 @@ test('75 a backup from before an old deletion, and then one from after it', asyn
   await w.calm(); // and now it comes from the Facade
   await settled(w);
 });
+
+test('76 an event is hidden by a mark, and phones have seen it before', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await put(w, h, 'a');
+  await syncAll(w); // every phone has seen it
+  w.backup();
+  await w.forge(f, P, 1, 1); // of `x`, over `a`
+  await w.calm();
+  await w.clear(0);
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.setLink(true);
+  await w.calm(); // Home gets the mark again, but not the forged version
+  await w.replaceFacade();
+  await w.calm();
+  bothShow(w, 'a', undefined);
+  await settled(w);
+});

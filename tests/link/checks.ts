@@ -134,9 +134,13 @@ function absenceExplained(
   for (const { kind, rev } of node.choice(id, name).candidates) {
     if (kind === 'deleted' && !isOlder(w, rev, s)) return true;
   }
+  // A deleted conflict is not lost where its mark is.
+  const isMarked = (t: Truth) =>
+    node.picture.cleared.get(id)?.has(t.rev) ?? false;
   // Deleted, or continued under another name (7.1 rename, 7.3).
   return [...w.truth.values()].some((t) =>
-    (t.kind === 'deleted' || t.name !== name) && !gone(t) && t.knew.has(s)
+    (t.kind === 'deleted' || t.name !== name) && (!gone(t) || isMarked(t)) &&
+    t.knew.has(s)
   );
 }
 

@@ -2193,3 +2193,23 @@ Deno.test('82 a backup from before an old deletion, and then one from after it',
   w.calm(); // and now it comes from the Facade
   settled(w);
 });
+
+Deno.test('83 an event is hidden by a mark, and phones have seen it before', () => {
+  const { w, h, f } = apartClearing();
+  w.setLink(true);
+  put(w, h, 'a');
+  syncAll(w); // every phone has seen it
+  w.backup();
+  w.forge(f, P, 1, 1); // of `x`, over `a`
+  w.calm();
+  w.clear(0);
+  w.calm();
+  w.setLink(false);
+  w.restore();
+  w.setLink(true);
+  w.calm(); // Home gets the mark again, but not the forged version
+  w.replaceFacade();
+  w.calm();
+  bothShow(w, 'a', undefined);
+  settled(w);
+});
