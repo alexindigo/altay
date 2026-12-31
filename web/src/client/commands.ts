@@ -5,7 +5,7 @@ type Commands = { where: string; backup: string; restore: string };
 
 const COMMANDS: Record<Installation, Commands> = {
   compose: {
-    where: 'With Docker Compose, in the folder deploy/docker',
+    where: 'With Docker Compose, in the folder with the file .env',
     backup: `docker compose exec altay altay backup /data/backup-1.sqlite
 docker compose cp altay:/data/backup-1.sqlite .`,
     restore: `docker compose stop

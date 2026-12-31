@@ -2,8 +2,7 @@
 # With a certificate of your own, together with compose.certificate.yml: name both in COMPOSE_FILE in the file .env.
 services:
   altay:
-    build: ../..
-    image: altay
+    image: ghcr.io/alexindigo/altay:${ALTAY_VERSION:-latest}
     restart: unless-stopped
     environment:
       ALTAY_INSTALLATION: compose

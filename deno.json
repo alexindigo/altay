@@ -1,6 +1,6 @@
 {
   "name": "altay",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Self-hosted calendar and contacts server",
   "license": "AGPL-3.0-or-later",
   "exports": "./main.ts",
