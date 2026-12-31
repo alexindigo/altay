@@ -77,10 +77,32 @@ Deno.test('only while Home and the public server do not sync, a sign-in there is
         ),
         Array(4).fill(link === 'down'),
       );
-      const { title } = unseenWords({ kind, link, profile: null }, time);
-      assertEquals(title === 'Not connected yet', link !== 'down');
     }
   }
+});
+
+Deno.test('with a public server nobody says that a device has not connected', () => {
+  const say = (link: Link['state']) =>
+    unseenWords({ kind: 'iphone', link, profile: null }, time);
+  const again = 'set it up again to get a new password and a new profile.';
+  assertEquals(say('none'), {
+    title: 'Not connected yet',
+    text: `Nothing has signed in with the password of this device. S${
+      again.slice(1)
+    }`,
+  });
+  const title = 'Home has not seen this device yet';
+  // Home hears of a sign-in there at its next check, which can be some minutes away.
+  assertEquals(say('up'), {
+    title,
+    text:
+      `If it has just signed in away from home, that can take a few minutes to show here. If it has not, ${again}`,
+  });
+  assertEquals(say('down'), {
+    title,
+    text:
+      `Home does not sync with the public server now, so the device may already be in use away from home. If it is not, ${again}`,
+  });
 });
 
 Deno.test('a device that was never seen: only who had a profile gets a new one', () => {

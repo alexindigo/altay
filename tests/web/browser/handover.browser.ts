@@ -451,7 +451,7 @@ Deno.test('handover', async (t) => {
         hash: '#/devices/jun-new',
       },
       async (page) => {
-        await page.sees('Not connected yet');
+        await page.sees('Home has not seen this device yet');
         await page.click('Set up again');
         await page.sees('The old one stops working at home immediately');
         assertEquals(await page.has('already in use'), false);
