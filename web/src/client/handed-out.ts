@@ -8,13 +8,12 @@ import { createStore } from './state.ts';
 export function createHandedOut(navigation: Navigation, lost: Guard) {
   const store = createStore<DeviceSetup | null>(null);
   let endGuard = () => {};
-  /** Which stay on a page this is. */
+  /** Which stay on a page this is. After `end` it is another one, also at the same address. */
   let visit = 0;
   /** The page that shows it. */
   let home = '';
 
   navigation.place.subscribe((place) => {
-    visit++;
     if (place !== home) end();
   });
 
@@ -51,8 +50,9 @@ export function createHandedOut(navigation: Navigation, lost: Guard) {
     endGuard = () => {};
   }
 
-  /** The password is gone from here. */
+  /** The password is gone from here. One that is still on its way is not taken any more. */
   function end(): void {
+    visit++;
     home = '';
     store.set(null);
     letGo();

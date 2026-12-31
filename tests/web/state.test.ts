@@ -1,6 +1,6 @@
 import { assertEquals, assertStrictEquals } from '@std/assert';
 import { ApiError } from '../../web/src/client/api.ts';
-import { createResource } from '../../web/src/client/resource.ts';
+import { createResource, PATIENCE } from '../../web/src/client/resource.ts';
 import { createSession } from '../../web/src/client/session.ts';
 import { createSetup, stepOfProblem } from '../../web/src/client/setup.ts';
 import { createStore, keepSame } from '../../web/src/client/state.ts';
@@ -168,4 +168,53 @@ Deno.test('a mistake leads to its step', () => {
   assertEquals(stepOfProblem(problem('invalid', 'username')), 'person');
   assertEquals(stepOfProblem(problem('invalid', 'color')), 'calendar');
   assertEquals(stepOfProblem(problem('offline')), 'calendar');
+});
+
+Deno.test('an answer that takes longer than the next question still counts', async () => {
+  const answers: PromiseWithResolvers<string>[] = [];
+  const resource = createResource(() => {
+    const answer = Promise.withResolvers<string>();
+    answers.push(answer);
+    return answer.promise;
+  });
+  const { store } = resource;
+  const loads = [resource.load(), resource.load(), resource.load()];
+  answers[0].resolve('first');
+  await loads[0];
+  assertEquals(store.get().data, 'first');
+  answers[2].resolve('third');
+  await loads[2];
+  answers[1].reject(new Error('late'));
+  await loads[1];
+  assertEquals(store.get(), { data: 'third', problem: null });
+  // After a change, what was asked before it is about the time before.
+  const before = resource.load();
+  resource.expire();
+  answers[3].resolve('before');
+  await before;
+  assertEquals(store.get().data, 'third');
+});
+
+Deno.test('a poll does not pile up behind a slow answer, and does not wait for a dead one', async () => {
+  let now = 0;
+  const answers: PromiseWithResolvers<string>[] = [];
+  const resource = createResource(() => {
+    const answer = Promise.withResolvers<string>();
+    answers.push(answer);
+    return answer.promise;
+  }, () => now);
+  const first = resource.load();
+  now = PATIENCE - 1;
+  void resource.poll();
+  assertEquals(answers.length, 1);
+  now = PATIENCE;
+  const second = resource.poll();
+  assertEquals(answers.length, 2);
+  answers[1].resolve('second');
+  await second;
+  answers[0].resolve('first');
+  await first;
+  assertEquals(resource.store.get().data, 'second');
+  void resource.poll();
+  assertEquals(answers.length, 3);
 });

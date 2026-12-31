@@ -130,6 +130,8 @@ export function Connection(props: {
   profile: ProfileOffer | null;
   /** How far it is, in words too. */
   progress: Progress & ProgressWords;
+  /** The password for typing was looked at. */
+  onByHand(): void;
   onDone(): void;
 }) {
   const kind = () => props.setup.device.kind;
@@ -192,7 +194,10 @@ export function Connection(props: {
           </Show>
         </Panel>
         <Show when={props.profile}>
-          <Disclosure title='Set it up by hand instead'>
+          <Disclosure
+            title='Set it up by hand instead'
+            onOpen={props.onByHand}
+          >
             <div class='stack'>
               <p>
                 Add a CalDAV account for calendars and a CardDAV account for

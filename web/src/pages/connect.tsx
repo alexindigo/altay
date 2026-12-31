@@ -122,8 +122,9 @@ function SetupPage(props: {
     (call) => call(routes[props.asker].read, { path: path() }),
     { live: true, pause: () => FOLLOW },
   );
+  const [isByHand, setIsByHand] = createSignal(false);
   const progress = createMemo<Progress>((before) =>
-    progressOf(device.data(), before)
+    progressOf(device.data(), before, isByHand())
   );
   const words = () =>
     progressWords(progress(), {
@@ -179,10 +180,11 @@ function SetupPage(props: {
       if (left) return;
       setNow(app.now());
       setProfile(next);
+      // An answer that is on its way is about the address before.
+      device.expire();
       const known = device.data();
       const { until } = next;
       if (known) device.accept({ ...known, profile: { loaded: null, until } });
-      // An answer that was on its way is about the address before.
       void device.load();
     });
     renewed = Promise.all([renewed, work]);
@@ -230,6 +232,7 @@ function SetupPage(props: {
         here={whereAmI(navigator)}
         profile={offer()}
         progress={{ ...progress(), ...words() }}
+        onByHand={() => setIsByHand(true)}
         onDone={done}
       />
     </>

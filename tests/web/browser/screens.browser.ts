@@ -80,7 +80,8 @@ async function follow(page: Page, steps: Screen['steps']): Promise<void> {
       if (address) await fetch(address.textContent);
       return address !== null;
     })()`);
-    if (isLoaded) await page.sees('Profile loaded');
+    // Whoever types the password has none.
+    if (isLoaded || steps.then === 'loaded') await page.sees('Profile loaded');
   }
   if (steps.then === 'connected') {
     await page.evaluate(
