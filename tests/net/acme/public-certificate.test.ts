@@ -47,6 +47,7 @@ offlineTest('from the key of Home to a certificate', async () => {
       keyPin: null,
       notAfter: null,
       error: null,
+      nextTry: null,
     });
     const next = await certificate.step();
     const status = certificate.status();
@@ -101,9 +102,11 @@ offlineTest(
       assertEquals(certificate.status().state, 'failed');
       assertEquals(certificate.credential(), old);
       ca.settings.failCheck = undefined;
-      clock.now = next!;
+      clock.now = next! + 1;
+      assertEquals(certificate.status().nextTry, 0);
       await certificate.step();
       assertEquals(certificate.status().state, 'ready');
+      assertEquals(certificate.status().nextTry, null);
       assertEquals(certificate.status().keyPin, pinOfPrivateKey(key));
     });
   },
@@ -121,6 +124,8 @@ offlineTest(
         const next = await certificate.step();
         delays.push(next! - clock.now);
         assertEquals(certificate.status().error, 'dns');
+        // Home hears when it is worth asking again.
+        assertEquals(certificate.status().nextTry, delays[i]);
         clock.now = next!;
       }
       assertEquals(delays, [

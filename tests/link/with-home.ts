@@ -9,6 +9,7 @@ import { LinkFailure } from '#altay/net/link-error.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { FacadeLink } from '#altay/link/facade.ts';
+import { PAGE_LIMITS, type PageLimits } from '#altay/store/link/limits.ts';
 import type { Reserve } from '#altay/store/reserve.ts';
 import { TestNode } from '../store/setup.ts';
 import { idle } from './idle.ts';
@@ -35,6 +36,8 @@ export type Parts = {
   news: string[];
   /** Is each connection lost that begins beside the wake signal? And how many were. */
   isLost: { beside: boolean; count: number };
+  /** What apps do just before each call of Home, also in the middle of a visit. */
+  meanwhile: { run: ((name: string) => Promise<void>) | null };
 };
 
 export async function withHome(
@@ -43,6 +46,7 @@ export async function withHome(
   errand?: HomeLinkOptions['errand'],
   hasWake = false,
   reserve: Reserve | null = null,
+  limits: PageLimits = PAGE_LIMITS,
 ): Promise<void> {
   await using home = new TestNode({ catchUpLimit: 1e9, reserve });
   await using facade = new TestNode({ role: 'facade', catchUpLimit: 1e9 });
@@ -51,10 +55,10 @@ export async function withHome(
     secret: null,
     peer: { pin: 'pin', node: PEER.node },
   });
-  const store = new LinkStore(home.store);
+  const store = new LinkStore(home.store, limits);
   await store.pair(PEER);
   const other = new FacadeLink(
-    new LinkStore(facade.store),
+    new LinkStore(facade.store, limits),
     time.timing.steady,
   );
   const network = new SimNetwork({
@@ -88,6 +92,7 @@ export async function withHome(
     return answer;
   };
   const isLost = { beside: false, count: 0 };
+  const meanwhile: Parts['meanwhile'] = { run: null };
   const transport: LinkTransport = {
     visit: (work, signal) =>
       deliver(
@@ -101,8 +106,10 @@ export async function withHome(
           return inner.visit((bare) =>
             work({
               hello: (state) => deliver('hello', () => bare.hello(state)),
-              call: (name, request) =>
-                deliver(name, () => bare.call(name, request)),
+              call: async (name, request) => {
+                await meanwhile.run?.(name);
+                return await deliver(name, () => bare.call(name, request));
+              },
             }), signal);
         },
       ),
@@ -130,6 +137,7 @@ export async function withHome(
       network,
       news,
       isLost,
+      meanwhile,
       calls: () => calls.splice(0),
       visits: () => {
         const count = visits;

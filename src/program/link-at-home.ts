@@ -56,7 +56,7 @@ import {
 import { kindOf, type Log } from './log.ts';
 import type { Notify } from './settings.ts';
 
-/** How long somebody who has asked for a visit waits for its end. It goes on without them. */
+/** How long somebody waits for the end of a visit that is made for them. It goes on without them. */
 const PATIENCE_MS = 20_000;
 
 const SHOWN: Record<LinkProblem, Shown | null> = {
@@ -154,7 +154,10 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
     });
   }
 
-  /** Returns when Home has tried the new address once, so that whoever changed it sees what came of it. */
+  /**
+   * Returns when Home has tried the new address once, so that whoever changed it sees what came of it. If that takes
+   * long, because much has to cross, it goes on without them.
+   */
   async changeAddress(typed: string): Promise<boolean> {
     const running = await this.#next(async () => {
       if (this.#running === null) return null;
@@ -173,7 +176,7 @@ export class LinkAtHome implements PublicServer, Exchange, AsyncDisposable {
         old.past,
       );
     });
-    await running?.tried();
+    if (running !== null) await within(running.tried(), PATIENCE_MS);
     return running !== null;
   }
 

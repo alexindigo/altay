@@ -15,9 +15,20 @@ import { type CertificateFiles, validUntil } from './certificate-files.ts';
 import { withChain } from './key-change.ts';
 
 /** While the Facade is getting one, somebody may be waiting for it. */
-const SOON_MS = 5_000;
-const isComing = ({ state }: TlsStatus) =>
-  state === 'none' || state === 'pending';
+export const SOON_MS = 5_000;
+
+/**
+ * In how many milliseconds Home should ask again, or `null` when the next usual visit is soon enough. After a failure it
+ * comes when the Facade has tried again, unless it has one already and this is only a renewal.
+ */
+export function askAgain(
+  { state, nextTry }: Pick<TlsStatus, 'state' | 'nextTry'>,
+  hasOne: boolean,
+): number | null {
+  if (state === 'none' || state === 'pending') return SOON_MS;
+  if (state !== 'failed' || hasOne || nextTry === null) return null;
+  return nextTry + SOON_MS;
+}
 
 export type CertificateAtHomeOptions = {
   stored: Pick<StoredHomeCertificate, 'read' | 'change'>;
@@ -96,7 +107,8 @@ export class CertificateAtHome {
 
   /**
    * Part of each visit: tells the Facade what is wanted, and takes what it has. Returns in how many milliseconds to ask
-   * again, or `null` when the next visit is soon enough: also for the news that a renewal has failed.
+   * again, or `null` when the next visit is soon enough: also for the news that a renewal has failed, because the
+   * certificate from before still works.
    */
   async ask(link: Pick<LinkCalls, 'call'>): Promise<number | null> {
     if (this.#options.name === '') return null;
@@ -106,7 +118,14 @@ export class CertificateAtHome {
     const status = await link.call('getTls', {});
     this.#status = status;
     this.#take(status, wanted);
-    return isComing(status) ? SOON_MS : null;
+    return askAgain(status, this.#hasOne(wanted));
+  }
+
+  /** Does Home serve what it asks for, and does it work? One from the pairing before only fills the gap. */
+  #hasOne({ key }: PutTlsRequest): boolean {
+    const { usable } = this;
+    return usable !== null &&
+      (this.#options.files !== null || usable.key === key);
   }
 
   /** The Facade is gone, and what it said too. Its last chain works until it ends. */

@@ -9,7 +9,7 @@ import {
   StartAgain,
 } from '#altay/link/failure.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
-import { parseCursor } from '#altay/store/link/aside.ts';
+import { parseCursor, splitCursor, withEnd } from '#altay/store/link/aside.ts';
 import {
   processedUpTo,
   rolledBack,
@@ -81,6 +81,20 @@ Deno.test('a page takes what fits, and always one thing', () => {
   const exact = new Budget({ bytes: 1024 + 6, items: 9 });
   assert(exact.take('abc'), 'five characters and a comma');
   assert(!exact.take(''));
+});
+
+Deno.test('a cursor carries where the pages of a full exchange end', () => {
+  const end = { id: 40, count: 38, seq: 77 };
+  for (const place of ['d.0', 'r.12', 'e.3']) {
+    assertEquals(splitCursor(withEnd(place, end)), { place, end });
+    assertEquals(splitCursor(withEnd(place, null)), { place, end: null });
+  }
+  assertEquals(splitCursor(null), { place: null, end: null });
+  for (
+    const wrong of ['r.1~', 'r.1~2.3', 'r.1~2.3.x', 'r.1~2.3.4.5', '~1.2.3~4']
+  ) {
+    assertThrows(() => splitCursor(wrong), TypeError);
+  }
 });
 
 Deno.test('a cursor names a device, a revision, a refused edit or a mark', () => {
