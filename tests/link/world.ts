@@ -49,6 +49,7 @@ import {
   checkRemovedDevices,
   checkSameState,
   checkSettled,
+  checkUses,
   isKeyLost,
   judgeListing,
 } from './checks.ts';
@@ -246,6 +247,8 @@ export class World implements Names {
   };
   /** Devices this Facade has had. */
   readonly had = new Set<Id>();
+  /** Devices that got in somewhere at least once. */
+  readonly used = new Set<Id>();
   /** Collections the admin gave up, with the reason. */
   readonly given = new Map<Id, string>();
   readonly grants: Grant[] = [];
@@ -1011,7 +1014,9 @@ export class World implements Names {
   async #login(node: SimNode, phone: Phone): Promise<Session | null> {
     const { password } = this.#secrets.get(phone.device)!;
     try {
-      return await node.vault.unlock(USER, password);
+      const session = await node.vault.unlock(USER, password);
+      if (session !== null) this.used.add(phone.device);
+      return session;
     } catch (error) {
       if (error instanceof NotFilledError) return null;
       throw error;
@@ -1730,7 +1735,7 @@ export class World implements Names {
     const { device } = secret.record;
     this.#secrets.set(device, secret);
     this.label(device, `d${this.#secrets.size}`);
-    const logged = await admin.addDevice(this.home.store, secret);
+    const logged = await admin.addDevice(this.home, secret);
     for (const id of ids) this.#grant(device, id, true, logged.get(device)!);
     await this.home.readKeyrings();
     return device;
@@ -1855,6 +1860,7 @@ export class World implements Names {
       USER,
       this.#secrets.get(device)!.password,
     );
+    this.used.add(device);
     const found = await session!.collection(path);
     if (typeof found === 'string' || 'kind' in found) return;
     const base = this.#baseOf(this.home, id, at);
@@ -2265,6 +2271,7 @@ export class World implements Names {
     }
     checkSettled(this);
     checkConflictsCleared(this);
+    checkUses(this);
     // What waited for something else goes with the clean-up at the latest.
     for (const role of ['home', 'facade', 'home'] as const) {
       await this.cleanUp(role);

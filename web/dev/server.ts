@@ -6,7 +6,7 @@ import { type Screen, screens } from './screens.ts';
 
 const dist = new URL('../dist/', import.meta.url);
 
-/** Only here: `/dev/sign-in/<device>` is what the app on that device would do at Home. */
+/** Only here: `/dev/sign-in/<device>` is what the app on that device would do. */
 const SIGN_IN = '/dev/sign-in/';
 
 const types: Record<string, string> = {

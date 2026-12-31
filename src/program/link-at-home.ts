@@ -46,7 +46,13 @@ import type { Store } from '#altay/store/store.ts';
 import type { CertificateAtHome } from './certificate-at-home.ts';
 import { atPairing, atUnpairing } from './key-change.ts';
 import { LinkLog, logWake } from './link-log.ts';
-import { Asked, downSince, standsStill, Standstill } from './link-trouble.ts';
+import {
+  Asked,
+  downSince,
+  isUnanswered,
+  standsStill,
+  Standstill,
+} from './link-trouble.ts';
 import { kindOf, type Log } from './log.ts';
 import type { Notify } from './settings.ts';
 
@@ -324,12 +330,12 @@ class Running {
 
   view(): View {
     const { status } = this;
-    const { cause, problem, lastExchange, inSync, clockDifference } = status;
+    const { problem, lastExchange, inSync, clockDifference } = status;
     const since = this.#noteDown(status);
     return {
       state: since === null ? 'up' : 'down',
       ...this.#where,
-      unanswered: cause?.call === 'connect' && problem === null,
+      unanswered: isUnanswered(status),
       since: since ?? status.since,
       checking: status.checking,
       nextCheck: status.next,

@@ -11,7 +11,14 @@ import { LinkStore } from '#altay/store/link/link-store.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import type { Reserve } from '#altay/store/reserve.ts';
 import type { LinkCall } from '#altay/net/link-server.ts';
-import { newEntry, newPhone, TestNode } from '../store/setup.ts';
+import {
+  giveDevice,
+  login,
+  newEntry,
+  newPhone,
+  TestNode,
+  USER,
+} from '../store/setup.ts';
 import { idle } from './idle.ts';
 
 const RUN = newId();
@@ -74,7 +81,10 @@ Deno.test('the Facade tells Home once to come, until it has been there', async (
           return Promise.resolve();
         });
       const come = () =>
-        link.handlers.changes({ after: store.head(), rejected: [] }, call);
+        link.handlers.changes(
+          { after: store.head(), rejected: [], seenTo: 0 },
+          call,
+        );
       /** Would a read wait? */
       const waits = async () => {
         let isWaiting = true;
@@ -114,6 +124,60 @@ Deno.test('the Facade tells Home once to come, until it has been there', async (
       await come();
       await grow();
       assertEquals([rings, await waits()], [103, false]);
+    },
+    null,
+    () => now,
+  );
+});
+
+Deno.test('the first use of a device rings, and what Home has not confirmed is said again', async () => {
+  let now = 0;
+  await withFacade(
+    async ({ node, link, call, store }) => {
+      const phones = [await newPhone([]), await newPhone([])];
+      for (const phone of phones) await giveDevice(node, phone);
+      await node.pair();
+      const [one, two] = phones.map(({ record }) => record.device);
+      let rings = 0;
+      link.listen(() => rings++);
+      const ask = (seenTo: number) =>
+        link.handlers.changes(
+          { after: store.head(), rejected: [], seenTo },
+          call,
+        );
+      await link.handlers.hello(STATE, call);
+      const begin = node.clock.time;
+      assertEquals(await node.vault.unlock(USER, 'wrong'), null);
+      assertEquals([rings, (await ask(0)).seen], [0, []]);
+
+      await login(node, phones[0]);
+      assertEquals(rings, 1);
+      const first = await ask(0);
+      assertEquals([first.seen, first.seenTo], [
+        [{ device: one, time: begin }],
+        1,
+      ]);
+      // That answer was lost. After the next one Home has it.
+      assertEquals(await ask(0), first);
+      assertEquals((await ask(1)).seen, []);
+
+      // Later uses ring nothing.
+      node.clock.tick(5 * 60_000);
+      now += 5 * 60_000;
+      await login(node, phones[0]);
+      assertEquals(rings, 1);
+      const later = await ask(1);
+      assertEquals([later.seen, later.seenTo], [
+        [{ device: one, time: begin + 5 * 60_000 }],
+        2,
+      ]);
+      await login(node, phones[1]);
+      assertEquals(rings, 2);
+      // A new session begins with everything, because Home can be another one than before.
+      assertEquals((await ask(0)).seen.map(({ device }) => device), [one, two]);
+      // They are not in the log, and change nothing in it.
+      assertEquals([later.entries, later.through], [[], first.through]);
+      assertEquals(later.head, first.head);
     },
     null,
     () => now,
@@ -208,7 +272,7 @@ Deno.test('no read waits for Home, and its next visit answers all of them at onc
     const { catchUps } = node.store;
     await link.handlers.hello(STATE, call);
     const ask = async () => {
-      const request = { after: store.head(), rejected: [] };
+      const request = { after: store.head(), rejected: [], seenTo: 0 };
       return (await link.handlers.changes(request, call)).ask;
     };
     assertEquals(await ask(), 0, 'nobody has asked');

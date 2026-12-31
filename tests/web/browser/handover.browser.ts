@@ -420,15 +420,16 @@ Deno.test('handover', async (t) => {
     });
 
     await step(
-      'with a public server it asks first, because Home may not know',
+      'with a public server it asks first, because the old password works there for a while',
       {
         scenario: 'unconnected',
         hash: '#/devices/jun-new',
       },
       async (page) => {
-        await page.sees('Home has not seen this device yet');
+        await page.sees('Not connected yet');
         await page.click('Set up again');
-        await page.sees('If the device is already in use away from home');
+        await page.sees('The old one stops working at home immediately');
+        assertEquals(await page.has('already in use'), false);
         await page.press('Escape');
         await page.waitFor(`!document.querySelector('dialog')`);
         assertEquals(await page.focused(), 'Set up again');
@@ -437,6 +438,19 @@ Deno.test('handover', async (t) => {
         await page.waitFor(`document.querySelector('dialog')`);
         await page.click('Set up again');
         await page.title('Connect iPhone');
+      },
+    );
+
+    await step(
+      'while Home does not sync with the public server, it says that the device may be in use there',
+      {
+        scenario: 'unconnected-down',
+        hash: '#/devices/jun-new',
+      },
+      async (page) => {
+        await page.sees('Home has not seen this device yet');
+        await page.click('Set up again');
+        await page.sees('If the device is already in use away from home');
       },
     );
 
@@ -551,13 +565,27 @@ Deno.test('handover', async (t) => {
       await page.title('People');
     });
 
-    await step('with a public server the page says what it does not show', {
+    await step('with a public server the page follows the phone too', {
       agent: 'iphone',
     }, async (page) => {
       await page.click('Set up iPhone');
       await page.title('Connect iPhone');
+      await page.sees('This page shows when the iPhone has signed in.');
+      assertEquals(await page.has('public server'), false);
+      await signIn(page);
+      await page.sees('Connected');
+      await page.click('Done');
+      await page.title('Devices');
+      await page.sees('Last seen');
+    });
+
+    await step('while the link is down, a sign-in away is shown later', {
+      scenario: 'down',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
       await page.sees(
-        'This page shows when the iPhone has signed in at home, but not when it did so at the public server. Choose Done when the calendars have arrived.',
+        'This page shows when the iPhone has signed in. Home does not sync with the public server now, so it hears of a sign-in there later.',
       );
     });
 

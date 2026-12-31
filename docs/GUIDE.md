@@ -73,7 +73,7 @@ somebody else gets it. What you do not give away is removed for everybody.
 ## Devices
 
 Every phone and computer gets its own password. So you can remove one without
-touching the others, and you see when each was last at home.
+touching the others, and you see when each last synced, at home or away.
 
 Under **Devices**, choose **Add a device**, then the person and the app. The
 password is four words, such as `walnut-candle-oyster-velvet`. It is shown only
@@ -83,10 +83,8 @@ do not matter.
 **The page was closed too early, or the password is lost?** Open the device. As
 long as it never connected, its page says so and has **Set up again**: the
 device gets a new password, and the old one stops working, at the public server
-as soon as Home reaches it. Home does not hear of a phone that connects only to
-the public server. So the page asks first, because such a phone stops syncing
-until you have set it up again. A device that Home has seen has to be removed
-and added again.
+as soon as Home reaches it. A device that has connected, at home or away, has to
+be removed and added again.
 
 A device can be added only when Altay has a name and a valid certificate.
 
@@ -107,9 +105,7 @@ iPhone for it, so this is also the way for the phone of a child:
    says **Profile Installed**. iOS keeps a downloaded profile for 8 minutes
    only.
 4. The page on the computer shows when the profile was loaded, and when the
-   iPhone has signed in at home. Choose **Done**. If the iPhone signs in at the
-   public server, Home does not hear of it: choose **Done** when the calendars
-   are there.
+   iPhone has signed in, at home or at the public server. Choose **Done**.
 
 The address works for 15 minutes, and only for 5 after the profile was loaded.
 **New address** makes another one and ends the one before. If the iPhone says
@@ -419,6 +415,9 @@ fails is tried again soon. The pages only say that the public server cannot be
 reached when that goes on for 10 minutes, or when a change made at home has
 waited for more than a minute.
 
+The first sign-in of a device away is told at once too. After that, **Last
+seen** comes with these checks, so for a device away it can be 5 minutes behind.
+
 ### While the public server cannot be reached
 
 Both servers go on alone. Nothing is lost, and Home tries again by itself.
@@ -501,9 +500,8 @@ public server. Assume that everything which synced there has been read.
    lost.
 3. Set up a new server from nothing, and [pair it](INSTALL.md#6-add-a-facade).
 4. Remove every device that may have synced away from home, and add it again
-   with a new password. **Altay cannot do this for you.** The pages only show
-   when a device was last at home, so if you are not sure, do this for all of
-   them.
+   with a new password. **Altay cannot do this for you.** The pages do not show
+   where a device was, so if you are not sure, do this for all of them.
 5. Look through the conflicts and the history for changes that nobody of you
    made.
 

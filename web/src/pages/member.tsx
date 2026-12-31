@@ -23,7 +23,7 @@ import {
 const text = {
   devices: 'My devices',
   connected: 'Connected devices',
-  seenAtHome: 'Last seen at home',
+  seen: 'Last seen',
   noDevices: 'No devices yet. Ask the person who runs Altay to add one.',
   calendars: 'My calendars',
   list: 'Calendars',
@@ -41,7 +41,7 @@ export function MemberDevices(props: {
   return (
     <Section
       title={text.connected}
-      tool={props.devices.length ? <small>{text.seenAtHome}</small> : undefined}
+      tool={props.devices.length ? <small>{text.seen}</small> : undefined}
     >
       <Show when={props.devices.length} fallback={<p>{text.noDevices}</p>}>
         <Roster

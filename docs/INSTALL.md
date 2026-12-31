@@ -469,8 +469,9 @@ Home checks in with the Facade every 5 minutes, and at once when something
 changes at home. In between, one quiet connection stays open, on which the
 Facade only says that something is new. Then Home checks in about a second
 later, so a change made away gets home at once. With `ALTAY_LINK_NOTIFY=poll`
-there is no such connection, and that change waits for the next check. Nothing
-else depends on it: when it breaks, Home makes it again, and the checks go on.
+there is no such connection, and that change waits for the next check. So does
+the page that shows when a new phone has signed in away from home. Nothing else
+depends on it: when it breaks, Home makes it again, and the checks go on.
 
 Both logs say `link-up` when that works, and `link-down` when it no longer does:
 once for each outage, and not at every try. `link-up` then says with `after` how
@@ -519,9 +520,9 @@ normally within a day.
   changes.
 - After each restart of Altay, every app lists its calendars once in full. It
   does not download unchanged items.
-- When a device or a browser was last at home is written to the disk only with
-  the next change that somebody makes, or when Altay is stopped. After a power
-  cut the pages can show an earlier time, until the device comes again. Only the
+- When a device or a browser was last seen is written to the disk only with the
+  next change that somebody makes, or when Altay is stopped. After a power cut
+  the pages can show an earlier time, until the device comes again. Only the
   first connection of a device is written at once, so a device that is in use
   never looks as if it had never connected. If the disk of Home is full, a new
   device cannot connect until there is room.

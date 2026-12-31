@@ -6,8 +6,18 @@ import { newId } from '#altay/crypto/ids.ts';
 import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { StorageFullError } from '#altay/store/store.ts';
+import { USE_STEP_MS } from '#altay/store/last-use.ts';
+import type { Reserve } from '#altay/store/reserve.ts';
+import {
+  addToHome,
+  lastSeen,
+  login,
+  manage,
+  newPhone,
+  type Phone,
+} from '../store/setup.ts';
 import { idle } from './idle.ts';
-import { rest, withHome } from './with-home.ts';
+import { type Parts, rest, withHome } from './with-home.ts';
 
 /** After a visit that has just ended, a change goes as soon as it may. */
 const SOON_MS = Math.max(GATHER_MS, DISTANCE_MS);
@@ -678,4 +688,146 @@ Deno.test('a push that the Facade refuses again and again is the call that faile
     assertEquals([call, waited], ['push', 7000]);
     assertEquals(end, new LinkFailure('bad_answer').message);
   });
+});
+
+/** A phone that comes to the Facade with the first visit, and was never used. All clocks say the same from now on. */
+async function newDevice({ home, time }: Parts): Promise<Phone> {
+  time.now = home.clock.time;
+  const phone = await newPhone([]);
+  await addToHome(home, [], [phone]);
+  await manage(home, phone);
+  return phone;
+}
+
+Deno.test('Home hears with each visit who uses the Facade, and it changes nothing else', async () => {
+  await withHome(async (parts) => {
+    const { home, facade, link, time, calls, network, arrive } = parts;
+    const phone = await newDevice(parts);
+    const store = new LinkStore(home.store);
+    const known = () => lastSeen(home, phone)?.known;
+    const visit = async () => {
+      time.advance(EVERY_MS);
+      await rest();
+    };
+    link.start();
+    await rest();
+    const begin = facade.clock.time;
+    await login(facade, phone);
+    const [head, processed] = [store.head(), store.processed()];
+    await visit();
+    assertEquals(lastSeen(home, phone), { known: begin, onDisk: begin });
+
+    facade.clock.tick(EVERY_MS);
+    home.clock.tick(EVERY_MS);
+    await login(facade, phone);
+    assertEquals(known(), begin);
+    calls();
+    // The answer is lost. The next visit says it again.
+    void link.checkNow();
+    await idle();
+    while (network.queue.some(({ to }) => to === 'facade')) {
+      network.deliver(network.take(0)!);
+      await idle();
+    }
+    network.queue.length = 0;
+    network.abandon();
+    await rest();
+    await visit();
+    await arrive();
+    assertEquals(known(), begin + EVERY_MS);
+    // It is only in memory, and needs no call of its own.
+    assertEquals(lastSeen(home, phone)?.onDisk, begin);
+    calls();
+    facade.clock.tick(USE_STEP_MS);
+    home.clock.tick(USE_STEP_MS);
+    await login(facade, phone);
+    await visit();
+    assertEquals(known(), begin + EVERY_MS + USE_STEP_MS);
+    assertEquals(calls(), ['changes']);
+    assertEquals([store.head(), store.processed()], [head, processed]);
+    assertEquals(link.status.up, true);
+  });
+});
+
+Deno.test('a clock of the Facade that is wrong does not make the times wrong', async () => {
+  for (const wrong of [-3, 3, 50 * USE_STEP_MS, -50 * USE_STEP_MS]) {
+    // From the start, or long after the last hello, when Home does not know of it.
+    for (const isLater of [false, true]) {
+      await withHome(async (parts) => {
+        const { home, facade, link, time } = parts;
+        const phone = await newDevice(parts);
+        const begin = home.clock.time;
+        if (!isLater) facade.clock.time += wrong;
+        link.start();
+        await rest();
+        assertEquals(link.status.clockDifference, isLater ? 0 : wrong);
+        if (isLater) facade.clock.time += wrong;
+        await login(facade, phone);
+        time.advance(EVERY_MS);
+        for (const node of [home, facade]) node.clock.tick(EVERY_MS);
+        await rest();
+        const at = lastSeen(home, phone)!.known!;
+        assert(Math.abs(at - begin) <= USE_STEP_MS, `${wrong}`);
+        assertEquals(at % USE_STEP_MS, 0);
+      });
+    }
+  }
+});
+
+Deno.test('a Home that was restored, and one that has lost its memory, hear of all uses again', async () => {
+  await withHome(async (parts) => {
+    const { home, facade, link, time, failWith } = parts;
+    const phone = await newDevice(parts);
+    link.start();
+    await rest();
+    await login(facade, phone);
+    time.advance(EVERY_MS);
+    await rest();
+    const { known } = lastSeen(home, phone)!;
+    assert(known !== null);
+    // As in a backup from before the phone was used.
+    await home.sql('UPDATE device_details SET seen = NULL');
+    assertEquals(lastSeen(home, phone)?.known, null);
+    failWith('visit', new LinkFailure('unreachable'));
+    time.advance(EVERY_MS);
+    await rest();
+    failWith('visit', null);
+    time.advance(EVERY_MS);
+    await rest();
+    assertEquals(lastSeen(home, phone), { known, onDisk: known });
+  });
+});
+
+Deno.test('while the disk of Home is full, a first use at the Facade is no failure, and is noted later', async () => {
+  let isFull = false;
+  const reserve: Reserve = {
+    refill: () => !isFull,
+    release: () => false,
+    hasRoom: () => !isFull,
+  };
+  await withHome(
+    async (parts) => {
+      const { home, facade, link, time, reports } = parts;
+      const phone = await newDevice(parts);
+      link.start();
+      await rest();
+      await login(facade, phone);
+      isFull = true;
+      time.advance(EVERY_MS);
+      await rest();
+      assertEquals([link.status.up, lastSeen(home, phone)?.known], [
+        true,
+        null,
+      ]);
+      isFull = false;
+      time.advance(EVERY_MS);
+      await rest();
+      assert(lastSeen(home, phone)?.known != null);
+      assertEquals(reports, []);
+    },
+    undefined,
+    undefined,
+    false,
+    reserve,
+  );
 });

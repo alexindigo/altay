@@ -311,6 +311,51 @@ export async function addToHome(
   });
 }
 
+/** The pages know this phone, which Home has already. It was never used. */
+export async function manage(
+  node: Pick<TestNode, 'store'>,
+  { account, record: { device } }: Phone,
+): Promise<void> {
+  await writeAccess(node.store, {
+    accounts: [{ id: account, username: `zoe-${account}` }],
+  });
+  await node.store.write((db) =>
+    Promise.resolve(
+      node.store.commit(() => {
+        run(
+          db,
+          `INSERT INTO people SELECT ?, coalesce(max(ord), 0) + 1, 'Zoe', ?,
+             'member', NULL FROM people`,
+          account,
+          account,
+        );
+        run(
+          db,
+          `INSERT INTO device_details VALUES (?, ?, 'Phone', 'davx5', NULL)`,
+          device,
+          account,
+        );
+      }),
+    )
+  );
+}
+
+/** What the pages say about it. */
+export function lastSeen(
+  node: Pick<TestNode, 'store'>,
+  { record: { device } }: { record: Pick<HomeDevice['record'], 'device'> },
+): { known: number | null; onDisk: number | null } | undefined {
+  const found = node.store.look((db) =>
+    row<{ known: number | null; onDisk: number | null }>(
+      db,
+      `SELECT last_use(device, seen) AS known, seen AS onDisk
+       FROM device_details WHERE device = ?`,
+      device,
+    )
+  );
+  return found && { ...found };
+}
+
 /** What the link does with a device record of Home. */
 export async function giveDevice(
   node: TestNode,

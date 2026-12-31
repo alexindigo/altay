@@ -212,6 +212,12 @@ export const screens: Screen[] = [
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
   extra('x-false-marks', 'False information', '#/server', 'false-marks'),
   extra('x-home-full', 'Home full', '#/', 'home-full'),
+  extra(
+    'x-false-marks-down',
+    'False information, and now nobody answers',
+    '#/',
+    'false-marks-down',
+  ),
   extra('x-version-home', 'Different versions', '#/', 'version'),
   extra('x-version', 'Different versions: the server', '#/server', 'version'),
   extra('x-refused-home', 'Not accepted', '#/', 'refused'),
@@ -385,7 +391,20 @@ export const screens: Screen[] = [
     'x-unseen',
     'A device that Home has never seen',
     '#/devices/jun-new',
+    'unconnected-down',
+  ),
+  extra(
+    'x-unconnected-paired',
+    'A device that never connected, with a public server',
+    '#/devices/jun-new',
     'unconnected',
+  ),
+  extra(
+    'x-iphone-down',
+    'Add / iPhone, while the link is down',
+    '#/devices/add/jun',
+    'down',
+    { steps: { connect: 'iPhone' }, named: true },
   ),
   extra(
     'x-replaced',

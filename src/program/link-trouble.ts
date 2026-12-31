@@ -65,6 +65,14 @@ const ANSWERED: ReadonlySet<LinkProblem> = new Set<LinkProblem>([
   'unexpected-rollback',
 ]);
 
+/** Nobody was there at the last try. Another server, or no address to go to, are problems of their own. */
+export function isUnanswered(
+  { cause, problem }: Pick<LinkStatus, 'cause' | 'problem'>,
+): boolean {
+  return cause?.call === 'connect' &&
+    (problem === null || ANSWERED.has(problem));
+}
+
 export function standsStill(
   { cause, problem }: Pick<LinkStatus, 'cause' | 'problem'>,
 ): boolean {

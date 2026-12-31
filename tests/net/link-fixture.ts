@@ -54,7 +54,15 @@ export const emptyPage = (): AllPage => ({
 
 export const defaults: LinkHandlers = {
   hello: () => ({ filled: false, ...emptyState() }),
-  changes: () => ({ entries: [], through: null, head: null, ask: 0 }),
+  changes: () => ({
+    entries: [],
+    through: null,
+    head: null,
+    ask: 0,
+    time: 1,
+    seen: [],
+    seenTo: 0,
+  }),
   push: () => ({ processed: null }),
   all: emptyPage,
   merge: () => ({}),
