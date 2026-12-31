@@ -2167,3 +2167,15 @@ test('76 an event is hidden by a mark, and phones have seen it before', async (o
   bothShow(w, 'a', undefined);
   await settled(w);
 });
+
+test('77 a longer calendar is read in one go, also without a Facade', async (open) => {
+  const { w, h } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  await w.unpair();
+  for (let i = 0; i < 20; i++) await put(w, h, `n${i}`);
+  h.paths.clear(); // so it asks for everything
+  const { answers } = h;
+  await w.sync(h, P);
+  check(h.answers === answers + 1 && h.wait === null, 'still reading', w);
+});

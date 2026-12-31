@@ -1,9 +1,10 @@
 // What is replaced around the real code. `idle` runs everything until only the simulated network and clock can
-// go on: the only real waiting in the store and the link is for WebCrypto and for the turns of device passwords, so counting
-// these is enough. Import this file before anything opens a store.
+// go on: the only real waiting in the store and the link is for WebCrypto, for the turns of device passwords, and of reads
+// that let others go between two events. So counting these is enough. Import this file before anything opens a store.
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers';
 import { type Place, Turns } from '#altay/login/turns.ts';
+import { Store } from '#altay/store/store.ts';
 
 let pending = 0;
 
@@ -33,6 +34,14 @@ Turns.prototype.take = function <T>(place: Place, work: () => Promise<T>) {
   return take.call(this, place, work).finally(() => {
     pending--;
   }) as Promise<T>;
+};
+
+const read = Store.prototype.read;
+Store.prototype.read = function (work) {
+  pending++;
+  return read.call(this, work).finally(() => {
+    pending--;
+  }) as ReturnType<typeof work>;
 };
 
 const getRandomValues = crypto.getRandomValues.bind(crypto);
