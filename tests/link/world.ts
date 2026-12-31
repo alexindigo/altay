@@ -1,7 +1,7 @@
 // Home, Facade, phones, clocks and the network, moved to the real code from the model of the protocol. Outside
 // the nodes the world remembers what really happened, so that the checks can judge what apps are shown.
 import { idle, seedRandom } from './idle.ts';
-import type { Id, Mark, Position } from '#altay/contract/ids.ts';
+import type { Cut, Id, Mark, Position } from '#altay/contract/ids.ts';
 import type {
   ClearedMark,
   RefusedEntry,
@@ -60,7 +60,9 @@ import {
   checkNotTooEarly,
   seenByApps,
 } from './cleared.ts';
+import { EVERY_MS, LINGER_MS, MOST_TURNS_AFTER } from '#altay/link/home.ts';
 import { DISTANCE_MS } from '#altay/link/timing.ts';
+import { seqOf } from '#altay/store/link/cuts.ts';
 import { describe, SimNetwork, SimTime } from './network.ts';
 import {
   type Held,
@@ -2089,6 +2091,9 @@ export class World implements Names {
       case 'burst':
         await this.#burst(2 + b % 40, t % 3 ? 0 : 5);
         break;
+      case 'saving':
+        await this.#saving(a, b, c);
+        break;
       case 'repeat': {
         const { queue } = this.network;
         const envelope = queue[b % Math.max(1, queue.length)];
@@ -2190,6 +2195,89 @@ export class World implements Names {
       this.time.advance(ms);
       await this.deliver();
     }
+  }
+
+  /** How many things a full exchange has to carry from here. */
+  #sizeOf(node: SimNode): number {
+    const count = (table: string) =>
+      node.look((db) =>
+        rows<{ n: number }>(db, `SELECT count(*) AS n FROM ${table}`)[0].n
+      );
+    // More than one page of removals and devices, whatever the limit is.
+    return [
+      'revisions',
+      'refused',
+      'cleared',
+      'devices',
+      'removed',
+      'seal_roots',
+      'rejected',
+    ]
+      .reduce((sum, table) => sum + count(table), 10);
+  }
+
+  /**
+   * Phones save something before each message of a visit, on one side or on both. The visit has to end all the same, after
+   * a number of messages that depends only on what was there when it began.
+   */
+  async #saving(a: number, b: number, c: number): Promise<void> {
+    if (!this.paired || !this.network.up) return;
+    const seqs = (one: Cut, other: Cut) =>
+      Math.max(0, seqOf(one) - seqOf(other));
+    const { fullExchanges } = this.network;
+    // One may be going on since an earlier step.
+    const wasFull = ['hello', 'all', 'merge', 'resume'].includes(this.phase);
+    const left = Math.max(
+      seqs(this.home.head, this.facade.cuts.processed),
+      seqs(this.facade.head, this.home.cuts.processed),
+    );
+    // Somebody waits for its end, or nobody does.
+    if (c % 2) await this.visit();
+    else {
+      this.time.advance(EVERY_MS);
+      await this.after();
+    }
+    // Two calls in each turn, a request and an answer for each, and once it may begin again.
+    const most = 4 * (2 + left + 1 + MOST_TURNS_AFTER) + 8;
+    // At most one page for each thing that a full exchange carries, a request and an answer, and once from the beginning.
+    // Home also sends what it has saved while it was still taking.
+    const whole = 8 * (this.#sizeOf(this.home) + this.#sizeOf(this.facade));
+    const only = ([null, 'home', 'facade'] as const)[(c >> 1) % 3];
+    const savers = this.phones.filter(({ at }) => only === null || at === only);
+    const isGoingOn = () =>
+      this.home.home!.status.checking && !this.network.isStuck() &&
+      this.failures.length === 0;
+    if (!isGoingOn()) return;
+    let messages = 0;
+    for (let i = 0; isGoingOn(); i++) {
+      const phone = savers[(a + i) % Math.max(1, savers.length)];
+      const path = [...phone?.paths.keys() ?? []][b % 2];
+      if (path !== undefined && phone.wait === null) {
+        this.edit(phone, path, `s${(b + i) % 8}`);
+        await this.sync(phone, path, { read: false });
+        await this.after();
+      }
+      const [next] = this.network.queue;
+      const isOfCall = next !== undefined && next.name !== 'wake';
+      if (this.network.queue.length > 0) await this.deliver();
+      else {
+        // Home stays for a moment, and somebody always comes before that is over.
+        this.time.advance(LINGER_MS - 1);
+        await this.after();
+        if (savers.length === 0) this.time.advance(1);
+      }
+      const isFull = wasFull ||
+        this.network.fullExchanges > fullExchanges;
+      const limit = most + (isFull ? whole : 0);
+      if (isOfCall && ++messages > limit) {
+        this.fail(
+          '5-busy',
+          `after ${messages} messages, with ${left} at first`,
+        );
+      }
+      if (i > 20 * limit) return this.fail('5-busy', 'it only waits');
+    }
+    this.count(`visit while phones save${c % 2 ? ', and somebody waits' : ''}`);
   }
 
   /** The process ends just before one of its next commits, wherever that is. */
