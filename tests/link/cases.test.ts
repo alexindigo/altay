@@ -1973,3 +1973,31 @@ test('71 Home cleans up what named its next positions, the Facade not yet', asyn
   for (const [i, rev] of made.entries()) bothShow(w, `new${i}`, rev);
   await settled(w);
 });
+
+test('72 a backup without a deletion, and right after it one with it', async (open) => {
+  const { w, f, lost } = await conflict(open, 'facade');
+  await w.setLink(true);
+  await syncAll(w);
+  w.backup(); // 0: without the deletion
+  await w.setLink(false);
+  await erase(w, f, 'x'); // it knows both versions
+  await w.clear(0); // Home has deleted the conflict before it learns of that
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', undefined);
+  w.backup(); // 1: with the deletion
+  await w.setLink(false);
+  await w.restore(0);
+  await w.restore(1);
+  await w.setLink(true);
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  for (const role of ['home', 'facade', 'facade'] as Role[]) {
+    await w.cleanUp(role);
+    await w.calm();
+  }
+  isGone(w, 'x', lost.at(-1)!);
+  bothShow(w, 'x', undefined);
+  await settled(w);
+});

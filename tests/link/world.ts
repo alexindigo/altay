@@ -1638,7 +1638,7 @@ export class World implements Names {
         t.missing ??= b.clock;
         t.wasLost = true;
       }
-      if (t.atHome) t.lost = null;
+      if (t.atHome) t.lost = t.missing = null;
       if (!t.atHome && !t.atFacade) t.lost ??= 'restored Home';
     }
     this.#loseRefused('restored Home', otherPairing);

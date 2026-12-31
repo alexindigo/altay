@@ -1012,7 +1012,7 @@ export class World implements Hooks {
         t.wasLost = true;
       }
       t.atHome = b.had.has(t.rev);
-      if (t.atHome) t.lost = null;
+      if (t.atHome) t.lost = t.missing = null;
       if (!t.atHome && !t.atFacade) t.lost ??= 'restored Home';
     }
     this.known.home.clear();

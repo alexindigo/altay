@@ -2089,3 +2089,31 @@ Deno.test('79 a node cleans up what named its next positions, the other not yet'
     settled(w);
   }
 });
+
+Deno.test('80 a backup without a deletion, and right after it one with it', () => {
+  const { w, f, lost } = conflict('facade');
+  w.setLink(true);
+  syncAll(w);
+  w.backup(); // 0: without the deletion
+  w.setLink(false);
+  erase(w, f, 'x'); // it knows both versions
+  w.clear(0); // Home has deleted the conflict before it learns of that
+  w.setLink(true);
+  w.calm();
+  bothShow(w, 'x', undefined);
+  w.backup(); // 1: with the deletion
+  w.setLink(false);
+  w.restore(0);
+  w.restore(1);
+  w.setLink(true);
+  w.calm();
+  w.jump(181);
+  w.calm();
+  for (const role of ['home', 'facade', 'facade'] as Role[]) {
+    w.cleanUp(role);
+    w.calm();
+  }
+  isGone(w, 'x', lost.at(-1)!);
+  bothShow(w, 'x', undefined);
+  settled(w);
+});
