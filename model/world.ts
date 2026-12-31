@@ -1010,13 +1010,16 @@ export class World implements Hooks {
     if (otherPairing) this.loseFacade();
     this.losses.add('restore');
     this.home.restart(this.runName('home'), b.store.clone());
+    const held = new Set(this.home.heldNow().map(({ rev }) => rev));
     for (const t of this.truth.values()) {
       if (!b.had.has(t.rev)) {
         t.missing ??= b.clock;
         t.wasLost = true;
       }
       t.atHome = b.had.has(t.rev);
-      if (t.atHome) t.lost = t.missing = null;
+      if (t.atHome) t.lost = null;
+      // Not when it had only been there once, and had expired by then.
+      if (held.has(t.rev)) t.missing = null;
       if (!t.atHome && !t.atFacade) t.lost ??= 'restored Home';
     }
     this.known.home.clear();

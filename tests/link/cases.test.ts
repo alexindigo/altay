@@ -2122,3 +2122,24 @@ test('74 a forged event names the winning color, and is deleted as a conflict', 
   check(color() === atHome, 'it has changed once more', w);
   await settled(w);
 });
+
+test('75 a backup from before an old deletion, and then one from after it', async (open) => {
+  const { w, h } = await apart(open);
+  await w.setLink(true);
+  await syncAll(w);
+  w.backup(); // 0: before the deletion
+  await erase(w, h, 'x');
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  for (const role of ['home', 'facade', 'facade'] as Role[]) {
+    await w.cleanUp(role);
+    await w.calm();
+  }
+  w.backup(); // 1: long after it, so nothing is left of either
+  await w.restore(0);
+  await w.calm(); // `x` is back, which nobody can know (10.2)
+  await w.restore(1);
+  await w.calm(); // and now it comes from the Facade
+  await settled(w);
+});

@@ -2172,3 +2172,24 @@ Deno.test('81 nothing forged makes a calendar disappear', () => {
     settled(w);
   }
 });
+
+Deno.test('82 a backup from before an old deletion, and then one from after it', () => {
+  const { w, h } = apartClearing();
+  w.setLink(true);
+  syncAll(w);
+  w.backup(); // 0: before the deletion
+  erase(w, h, 'x');
+  w.calm();
+  w.jump(181);
+  w.calm();
+  for (const role of ['home', 'facade', 'facade'] as Role[]) {
+    w.cleanUp(role);
+    w.calm();
+  }
+  w.backup(); // 1: long after it, so nothing is left of either
+  w.restore(0);
+  w.calm(); // `x` is back, which nobody can know (10.2)
+  w.restore(1);
+  w.calm(); // and now it comes from the Facade
+  settled(w);
+});

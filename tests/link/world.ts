@@ -1652,7 +1652,9 @@ export class World implements Names {
         t.missing ??= b.clock;
         t.wasLost = true;
       }
-      if (t.atHome) t.lost = t.missing = null;
+      if (t.atHome) t.lost = null;
+      // Not when it had only been there once, and had expired by then.
+      if (this.#present.home.has(t.rev)) t.missing = null;
       if (!t.atHome && !t.atFacade) t.lost ??= 'restored Home';
     }
     this.#loseRefused('restored Home', otherPairing);
