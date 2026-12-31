@@ -413,6 +413,12 @@ export type Profile = {
    * that the profile is not signed, and it works all the same.
    */
   signed: boolean;
+  /**
+   * Until when iOS knows whose signature that is, as far as Home can tell: the end of its certificate. `null`: not signed,
+   * or no authority that the system knows has signed the certificate. iOS then says that the profile is not verified,
+   * unless the authority was installed on the phone.
+   */
+  verifiedUntil: Timestamp | null;
 };
 
 /** What became of the latest `Profile` of a device. Without its path, because that is only for whoever set it up. */

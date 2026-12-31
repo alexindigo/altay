@@ -92,8 +92,11 @@ export type Household = {
   profileMs?: number;
   /** How long it still works once it was loaded, when that is not 5 minutes. */
   againMs?: number;
-  /** Home has no certificate that phones accept, so it cannot sign a profile. */
-  unsigned?: boolean;
+  /**
+   * `none`: Home has no certificate that phones accept, so it cannot sign a profile. `unknown`: its authority is not a
+   * public one. `ends`: right after the profile was made.
+   */
+  signature?: 'none' | 'unknown' | 'ends';
   settings: Settings;
   recovery:
     | { state: 'none' }
@@ -690,7 +693,9 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     ...localOnly(),
     devices: [...devices(), ...unconnected()],
   }),
-  unsigned: () => ({ unsigned: true }),
+  unsigned: () => ({ signature: 'none' }),
+  unverified: () => ({ signature: 'unknown' }),
+  'certificate-ends': () => ({ signature: 'ends' }),
   /** The address ends right after the phone has loaded the profile. */
   'short-again': () => ({ againMs: 500 }),
   'short-address': () => ({ profileMs: 1500 }),

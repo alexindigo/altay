@@ -1,5 +1,5 @@
 // Profiles are signed with the certificate that apps get at home. iOS then says who made them, and does not warn.
-import type { Bytes } from '#altay/net/der.ts';
+import type { SignedProfile } from '#altay/admin/profile.ts';
 import { signData, UnknownKeyKind } from '#altay/net/signed-data.ts';
 import type { CertificateAtHome, Unusable } from './certificate-at-home.ts';
 import { type Details, kindOf } from './log.ts';
@@ -9,10 +9,13 @@ import { type Details, kindOf } from './log.ts';
  * hears why, once for each certificate and reason, until it works again.
  */
 export function profileSigner(
-  certificate: Pick<CertificateAtHome, 'credential' | 'unusable'>,
+  certificate: Pick<
+    CertificateAtHome,
+    'credential' | 'unusable' | 'verifiedUntil'
+  >,
   report: (why: Details) => void,
   now: () => number = Date.now,
-): (profile: string) => Bytes | null {
+): (profile: string) => SignedProfile | null {
   let reported = '';
   const fail = (why: Details, cert = '') => {
     const news = JSON.stringify([why, cert]);
@@ -28,9 +31,9 @@ export function profileSigner(
     }
     try {
       const bytes = new TextEncoder().encode(profile);
-      const signed = signData(bytes, credential, now());
+      const file = signData(bytes, credential, now());
       reported = '';
-      return signed;
+      return { file, verifiedUntil: certificate.verifiedUntil };
     } catch (error) {
       return fail(reasonOf(error), credential.cert);
     }

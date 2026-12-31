@@ -12,16 +12,16 @@ const good = await authority.server({ dns: NAME });
 /** What Home has can change while it runs. */
 function start(credential: Credential | null, unusable: Unusable | null) {
   const reports: Details[] = [];
-  const certificate = { credential, unusable };
+  const certificate = { credential, unusable, verifiedUntil: 7 };
   const sign = profileSigner(certificate, (why) => reports.push(why));
   return { reports, sign, certificate };
 }
 
 Deno.test('a profile is signed when Home has a certificate, and goes out all the same without one', () => {
   const { sign, reports } = start(good, null);
-  const signed = sign('<plist/>')!;
-  assertEquals(signed[0], 0x30);
-  assert(new TextDecoder('latin1').decode(signed).includes('<plist/>'));
+  const { file, verifiedUntil } = sign('<plist/>')!;
+  assertEquals([file[0], verifiedUntil], [0x30, 7]);
+  assert(new TextDecoder('latin1').decode(file).includes('<plist/>'));
   assertEquals(reports, []);
   const none = start(null, 'no-certificate');
   assertEquals(none.sign('<plist/>'), null);

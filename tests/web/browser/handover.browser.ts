@@ -90,22 +90,47 @@ Deno.test('handover', async (t) => {
       },
     );
 
-    await step('the steps say what iOS asks', {}, async (page) => {
-      await page.click('Set up iPhone');
-      await page.title('Connect iPhone');
-      await page.sees('Tap Install again until it says Profile Installed.');
-      assertEquals(await page.has('not signed'), false);
-    });
-
-    await step('a profile without a signature is mentioned calmly', {
-      scenario: 'unsigned',
-    }, async (page) => {
-      await page.click('Set up iPhone');
-      await page.title('Connect iPhone');
-      await page.sees(
-        'iOS mentions that the profile is not signed: just tap Install again until it says Profile Installed.',
-      );
-    });
+    const INSTALLED = 'until it says Profile Installed.';
+    const UNVERIFIED =
+      `iOS may mention that the profile is not verified: just tap Install again ${INSTALLED}`;
+    const UNSIGNED =
+      `iOS mentions that the profile is not signed: just tap Install again ${INSTALLED}`;
+    /** What the steps say, on a computer and on the iPhone itself. */
+    async function saysAboutSignature(
+      name: string,
+      scenario: string,
+      words: string | null,
+    ): Promise<void> {
+      for (const agent of [undefined, 'iphone'] as const) {
+        await step(`${name}, ${agent ?? 'computer'}`, {
+          scenario,
+          agent,
+        }, async (page) => {
+          await page.click('Set up iPhone');
+          await page.title('Connect iPhone');
+          await page.sees(words ?? `Tap Install again ${INSTALLED}`);
+          for (const other of [UNVERIFIED, UNSIGNED]) {
+            assertEquals(await page.has(other), other === words);
+          }
+        });
+      }
+    }
+    await saysAboutSignature('the steps say what iOS asks', 'everyday', null);
+    await saysAboutSignature(
+      'a profile without a signature is mentioned calmly',
+      'unsigned',
+      UNSIGNED,
+    );
+    await saysAboutSignature(
+      'so is a certificate by an authority that Home does not know',
+      'unverified',
+      UNVERIFIED,
+    );
+    await saysAboutSignature(
+      'and one that ends while the page is open',
+      'certificate-ends',
+      UNVERIFIED,
+    );
 
     await step(
       'a camera reads the code in both themes and sizes',

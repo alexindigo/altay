@@ -511,6 +511,31 @@ Deno.test('a certificate can sign only while apps would accept it too', async ()
   assertEquals([certificate.usable, certificate.unusable], [null, 'expired']);
 });
 
+Deno.test('Home knows until when others verify its signature', async () => {
+  const world = new World();
+  assertEquals(world.certificate().verifiedUntil, null);
+  const good = await authority.server({ dns: NAME });
+  world.state.served = good;
+  const certificate = world.certificate();
+  assertEquals(certificate.verifiedUntil, lifetime(good.cert).to);
+  world.now = lifetime(good.cert).to;
+  assertEquals(certificate.verifiedUntil, null);
+  // Somebody has made it for themselves, with or without an authority.
+  world.now = Date.now();
+  const own = await (await createAuthority()).server({ dns: NAME });
+  for (const served of [own, await forge(own, world.now)]) {
+    world.state.served = served;
+    const { usable, verifiedUntil } = world.certificate();
+    assertEquals([usable, verifiedUntil], [served, null]);
+  }
+  // Nobody can say which authorities there are, so nothing is wrong with this one as far as Home knows.
+  world.state.served = own;
+  world.roots = () => {
+    throw new Error('no list');
+  };
+  assertEquals(world.certificate().verifiedUntil, lifetime(own.cert).to);
+});
+
 Deno.test('certificate files with an RSA key are as good as any others', async () => {
   const world = new World();
   const { publicKey, privateKey } = generateKeyPairSync('rsa', {

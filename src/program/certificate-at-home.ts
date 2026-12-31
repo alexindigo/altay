@@ -86,6 +86,19 @@ export class CertificateAtHome {
     return chainProblem(cert, this.#options.name, key, this.#now());
   }
 
+  /**
+   * Until when others trust it, as far as Home can tell. `null`: nobody accepts it, or the system does not know its
+   * authority. If nobody can say which authorities there are, nothing is held against it.
+   */
+  get verifiedUntil(): number | null {
+    const { usable } = this;
+    if (usable === null) return null;
+    const { cert } = usable;
+    const isKnown = this.#roots.length === 0 ||
+      leadsTo(cert, this.#roots, this.#now());
+    return isKnown ? lifetime(cert).to : null;
+  }
+
   /** `serve` is told about every new one from now on. */
   onChange(serve: (credential: Credential) => void): void {
     this.#serve = serve;
