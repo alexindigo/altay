@@ -1,5 +1,6 @@
 // How far the setup of a device is, by what Home has seen: the profile was loaded, and the device has signed in. The
-// public server tells Home of a sign-in there. While the two do not sync, nobody says that a device has not connected.
+// public server tells Home of a sign-in there, sometimes only minutes later. So with one, nothing here says that a device
+// was never used.
 import type {
   DeviceKind,
   Link,
@@ -114,15 +115,18 @@ export function unseenWords(
   const fresh = place === undefined
     ? 'a new password'
     : 'a new password and a new profile';
-  return link === 'down'
-    ? {
-      title: 'Home has not seen this device yet',
-      text:
-        `Home does not sync with the public server now, so the device may already be in use away from home. If it is not, set it up again to get ${fresh}.`,
-    }
-    : {
+  if (link === 'none') {
+    return {
       title: 'Not connected yet',
       text:
         `Nothing has signed in with the password of this device. Set it up again to get ${fresh}.`,
     };
+  }
+  // The device can be in use away already, and then setting it up again would only throw it out.
+  return {
+    title: 'Home has not seen this device yet',
+    text: link === 'up'
+      ? `If it has just signed in away from home, that can take a few minutes to show here. If it has not, set it up again to get ${fresh}.`
+      : `Home does not sync with the public server now, so the device may already be in use away from home. If it is not, set it up again to get ${fresh}.`,
+  };
 }

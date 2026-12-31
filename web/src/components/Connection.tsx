@@ -3,7 +3,11 @@ import type { JSX } from '@solidjs/web';
 import { createSignal, For, Show } from 'solid-js';
 import type { DeviceKind, DeviceSetup } from '../../../src/admin/types.ts';
 import { passwordLines } from '../client/format.ts';
-import { davx5Address, type Here } from '../client/handover.ts';
+import {
+  davx5Address,
+  type Here,
+  type SignatureSeen,
+} from '../client/handover.ts';
 import type { Progress, ProgressWords } from '../client/progress.ts';
 import type { TaskState } from '../client/task.ts';
 import { Outcome } from './Form.tsx';
@@ -25,9 +29,16 @@ type Client = {
 
 const CHOOSE = 'Select the calendars and address books to sync.';
 const INSTALL =
-  'Tap Install at the top, and enter the passcode if iOS asks for it. Tap Install again until it says Profile Installed.';
-const INSTALL_UNSIGNED =
-  'Tap Install at the top, and enter the passcode if iOS asks for it. iOS mentions that the profile is not signed: just tap Install again until it says Profile Installed.';
+  'Tap Install at the top, and enter the passcode if iOS asks for it.';
+const AGAIN = 'Install again until it says Profile Installed.';
+/** By what iOS says about the signature. It only may say something where the iPhone can know more than Home. */
+const install: Record<SignatureSeen, string> = {
+  verified: `${INSTALL} Tap ${AGAIN}`,
+  'not-verified':
+    `${INSTALL} iOS may mention that the profile is not verified: just tap ${AGAIN}`,
+  'not-signed':
+    `${INSTALL} iOS mentions that the profile is not signed: just tap ${AGAIN}`,
+};
 
 export const clients: Record<DeviceKind, Client> = {
   iphone: {
@@ -36,7 +47,7 @@ export const clients: Record<DeviceKind, Client> = {
     steps: [
       'Safari asks about a configuration profile. Tap Allow, then Close.',
       'Open Settings and tap Profile Downloaded.',
-      INSTALL,
+      install.verified,
       'Open Calendar and Contacts. Your calendars and contacts appear there.',
     ],
   },
@@ -70,9 +81,9 @@ export const clients: Record<DeviceKind, Client> = {
 };
 
 /** What iOS asks on the way, in its order. */
-export function iphoneSteps(isSigned: boolean): string[] {
+export function iphoneSteps(signature: SignatureSeen): string[] {
   return clients.iphone.steps.map((step) =>
-    step === INSTALL && !isSigned ? INSTALL_UNSIGNED : step
+    step === install.verified ? install[signature] : step
   );
 }
 
@@ -115,8 +126,7 @@ export type ProfileOffer = {
   /** Such as `10:57 AM`. */
   until: string;
   ended: boolean;
-  /** iOS says so when it is not. */
-  signed: boolean;
+  signature: SignatureSeen;
   /** Home has seen that something has asked for it. */
   loaded: boolean;
   renewal: TaskState;
@@ -236,7 +246,7 @@ function ToIphone(props: { profile: ProfileOffer; setup: DeviceSetup }) {
                 'Connect it to the Wi-Fi at home.',
                 'Open Camera and point it at the code. Tap the link that appears.',
               ]}
-              then={iphoneSteps(props.profile.signed)}
+              then={iphoneSteps(props.profile.signature)}
             />
             <Disclosure title='If it does not work'>
               <ul>
@@ -282,7 +292,7 @@ function OnIphone(props: { profile: ProfileOffer }) {
           <GetProfile profile={props.profile} label='iPhone' />
           <Steps
             first={['Tap Get iPhone profile.']}
-            then={iphoneSteps(props.profile.signed)}
+            then={iphoneSteps(props.profile.signature)}
           />
         </Lasting>
       </div>

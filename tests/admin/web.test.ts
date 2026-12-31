@@ -377,10 +377,17 @@ Deno.test('an iPhone gets its profile, with a password that works', async () => 
 });
 
 Deno.test('a profile is handed out signed, and the page knows whether it is', async () => {
-  for (const isSigned of [true, false]) {
+  const cases = [
+    { signed: true, verifiedUntil: 5 },
+    { signed: true, verifiedUntil: null },
+    { signed: false, verifiedUntil: null },
+  ];
+  for (const { signed, verifiedUntil } of cases) {
     const { web, mara, jun } = await household({
-      sign: (profile) =>
-        isSigned ? new TextEncoder().encode(`signed ${profile}`) : null,
+      sign: (profile) => {
+        const file = new TextEncoder().encode(`signed ${profile}`);
+        return signed ? { file, verifiedUntil } : null;
+      },
     });
     await using _ = web;
     const { device, password, profile } = await mara.browser.call(
@@ -391,9 +398,11 @@ Deno.test('a profile is handed out signed, and the page knows whether it is', as
       path: [device.id],
       body: { password },
     });
-    assertEquals([profile!.signed, renewed.signed], [isSigned, isSigned]);
+    for (const one of [profile!, renewed]) {
+      assertEquals([one.signed, one.verifiedUntil], [signed, verifiedUntil]);
+    }
     const { text } = await web.phone(renewed.path);
-    assertEquals(text.startsWith('signed <?xml'), isSigned);
+    assertEquals(text.startsWith('signed <?xml'), signed);
     assert(text.includes(password));
   }
 });

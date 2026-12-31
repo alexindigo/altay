@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertThrows } from '@std/assert';
+import { generateKeyPairSync } from 'node:crypto';
 import type { Credential } from '#altay/net/certificate.ts';
-import { createAuthority, DAY } from '../net/acme/fake-ca.ts';
+import { createAuthority, DAY, issue } from '../net/acme/fake-ca.ts';
 import {
   CertificateFiles,
   type CertificatePaths,
@@ -8,7 +9,7 @@ import {
 } from '#altay/program/certificate-files.ts';
 import { createLog } from '#altay/program/log.ts';
 import { StartError } from '#altay/program/start-error.ts';
-import { authority, pair } from './setup.ts';
+import { authority, NAME, pair } from './setup.ts';
 
 function withFiles(
   work: (paths: CertificatePaths, lines: string[]) => void,
@@ -97,8 +98,42 @@ Deno.test('a chain that is not whole is not taken', () => {
       assertEquals(files.credential, pair);
       assertEquals(events(lines.splice(0)), ['certificate-files-not-used']);
     }
-    const chain = `${pair.cert}\n${authority.root}`;
+    // Some programs write what is in it before each certificate.
+    const chain =
+      `Certificate:\n  Data:\n${pair.cert}\n# root\n${authority.root}`;
     Deno.writeTextFileSync(paths.certificate, chain);
-    assertEquals(files.reread()?.cert, chain);
+    assertEquals(files.reread()?.cert, pair.cert + authority.root);
+    Deno.writeTextFileSync(paths.certificate, 'Certificate:\n');
+    assertEquals(files.reread(), null);
+  });
+});
+
+Deno.test('files that HTTPS does not work with are not taken, also at a renewal', async () => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 1024,
+  });
+  const cert = await issue({
+    subject: NAME,
+    dns: NAME,
+    issuer: 'fake root',
+    issuerKey: authority.key,
+    spki: publicKey.export({ type: 'spki', format: 'der' }),
+    from: Date.now() - DAY,
+    to: Date.now() + DAY,
+  });
+  withFiles((paths, lines) => {
+    const log = createLog('info', (line) => lines.push(line));
+    using files = new CertificateFiles(paths, log);
+    Deno.writeTextFileSync(paths.certificate, cert);
+    const key = privateKey.export({ type: 'pkcs8', format: 'pem' });
+    Deno.writeTextFileSync(paths.key, String(key));
+    assertEquals(files.reread(), null);
+    assertEquals(files.credential, pair);
+    assertEquals(events(lines), ['certificate-files-not-used']);
+    assertThrows(
+      () => new CertificateFiles(paths, log),
+      StartError,
+      '2048 bits',
+    );
   });
 });

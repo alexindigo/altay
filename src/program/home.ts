@@ -111,7 +111,7 @@ export async function startHome(
       cleanUp: () => cleanUp.now(),
       sign: profileSigner(
         certificate,
-        (error) => log.error('profile-not-signed', kindOf(error)),
+        (why) => log.warning('profile-not-signed', why),
         store.clock,
       ),
     }),

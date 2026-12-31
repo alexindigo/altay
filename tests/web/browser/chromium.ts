@@ -35,6 +35,8 @@ type Send = (
 ) => Promise<Record<string, unknown>>;
 
 const WAIT = 15_000;
+// The first start on a busy machine has everything to load from its disk.
+const START_WAIT = 60_000;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /**
@@ -107,7 +109,7 @@ async function readPort(
 ): Promise<string> {
   let ended: number | null = null;
   void process.status.then(({ code }) => ended = code);
-  const end = Date.now() + WAIT;
+  const end = Date.now() + START_WAIT;
   while (Date.now() < end) {
     const text = await Deno.readTextFile(`${folder}/DevToolsActivePort`)
       .catch(() => '');

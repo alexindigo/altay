@@ -62,6 +62,15 @@ export function readPrivateKey(text: string): KeyObject | null {
   }
 }
 
+/** Do the two belong together? Unlike `readPrivateKey` for every kind and form of key that HTTPS takes. */
+export function isKeyOf(certificate: X509Certificate, key: string): boolean {
+  try {
+    return certificate.checkPrivateKey(createPrivateKey(key));
+  } catch {
+    return false;
+  }
+}
+
 /** The pin of the public key that belongs to a private key. */
 export function pinOfPrivateKey(text: string): string | null {
   const key = readPrivateKey(text);

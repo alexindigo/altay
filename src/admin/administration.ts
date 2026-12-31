@@ -3,7 +3,6 @@
 import type { Id } from '#altay/contract/ids.ts';
 import { NotNowError } from '#altay/contract/vault.ts';
 import { newId } from '#altay/crypto/ids.ts';
-import type { Bytes } from '#altay/net/der.ts';
 import {
   addDevice,
   deviceIn,
@@ -36,7 +35,12 @@ import { browserName, hashSecret, newSecret } from './browser.ts';
 import { handoverPath } from './handover.ts';
 import { BusyError, Passwords } from './passwords.ts';
 import type { Exchange, PublicServer } from './ports.ts';
-import { type Address, Profiles, writeProfile } from './profile.ts';
+import {
+  type Address,
+  Profiles,
+  type SignedProfile,
+  writeProfile,
+} from './profile.ts';
 import { invalid, Refusal } from './refusal.ts';
 import { isSetupCode, newSetupCode } from './setup-code.ts';
 import { Tries } from './tries.ts';
@@ -81,7 +85,7 @@ export type AdministrationOptions = {
   /** Starts the clean-up now. What it deletes depends on the settings. */
   cleanUp: () => void;
   /** Signs a profile. `null`: Home has no certificate for it, and the profile goes out as it is. */
-  sign: (profile: string) => Bytes | null;
+  sign: (profile: string) => SignedProfile | null;
   /** Only tests use fewer. */
   rounds?: number;
 };
@@ -463,8 +467,13 @@ export class Administration {
       address,
     });
     const signed = this.#sign(text);
-    const { code, until } = this.profiles.add(id, signed ?? text);
-    return { path: handoverPath(code), until, signed: signed !== null };
+    const { code, until } = this.profiles.add(id, signed?.file ?? text);
+    return {
+      path: handoverPath(code),
+      until,
+      signed: signed !== null,
+      verifiedUntil: signed?.verifiedUntil ?? null,
+    };
   }
 
   async removeDevice(id: Id): Promise<void> {

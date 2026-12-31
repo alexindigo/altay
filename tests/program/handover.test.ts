@@ -1,6 +1,8 @@
 // The profile and a second password, with whole programs: Home alone, and Home with a Facade.
 import { assert, assertEquals } from '@std/assert';
+import { lifetime } from '#altay/net/acme/chain.ts';
 import { backUp, restore } from '#altay/program/backup.ts';
+import { createAuthority } from '../net/acme/fake-ca.ts';
 import {
   browserAt,
   calendarOf,
@@ -14,7 +16,7 @@ import {
 import { HOME_AT } from './network.ts';
 import { Phone } from './phones.ts';
 import type { Login } from './people.ts';
-import { event, HomeFolder } from './setup.ts';
+import { authority, event, HomeFolder, pair as certificate } from './setup.ts';
 
 Deno.test('a phone gets the profile with and without encryption, and the log knows nothing of it', async () => {
   await using folder = new HomeFolder();
@@ -48,6 +50,50 @@ Deno.test('a phone gets the profile with and without encryption, and the log kno
   for (const secret of secrets) {
     assert(!lines.some((line) => line.includes(secret)), secret);
   }
+});
+
+Deno.test('the page hears whether iOS will know the authority', async () => {
+  await using folder = new HomeFolder();
+  const { directories } = folder.authority;
+  const known = lifetime(certificate.cert).to;
+  const other = await createAuthority();
+  const cases = [
+    { roots: [other.root, authority.root], expected: known },
+    { roots: [other.root], expected: null },
+  ];
+  for (const { roots, expected } of cases) {
+    folder.authority = { directories, roots };
+    await folder.run(async (home) => {
+      const browser = expected === null ? browserAt(home) : await setUp(home);
+      const { person } = await browser.signIn('anna', PASSWORD);
+      const { profile } = await browser.call('POST /devices', {
+        body: { person: person.id, kind: 'iphone' },
+      });
+      assertEquals([profile!.signed, profile!.verifiedUntil], [true, expected]);
+    });
+  }
+});
+
+Deno.test('a profile that cannot be signed works all the same, and the log says why once', async () => {
+  await using folder = new HomeFolder();
+  // The files are for the name from before.
+  folder.environment.ALTAY_NAME = 'new.example.org';
+  const lines = await folder.run(async (home) => {
+    const browser = await setUp(home);
+    const { person } = await browser.signIn('anna', PASSWORD);
+    for (const kind of ['iphone', 'mac'] as const) {
+      const { profile } = await browser.call('POST /devices', {
+        body: { person: person.id, kind },
+      });
+      assertEquals(profile!.signed, false);
+      const answer = await home.send('GET', profile!.path, { person: null });
+      assert((await answer.text()).startsWith('<?xml '));
+    }
+  });
+  const said = lines.filter((line) => line.includes('profile-not-signed'));
+  assertEquals(said.map((line) => line.split(' ').slice(1).join(' ')), [
+    'warning profile-not-signed reason=other-name',
+  ]);
 });
 
 Deno.test('setting a device up again ends its old password at Home and at the Facade, also after a restore', async () => {
