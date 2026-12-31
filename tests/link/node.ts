@@ -530,13 +530,22 @@ export class SimNode {
 
   /** By the rules, and not from what the store remembers. */
   choice(id: Id, name: string, at = this.picture): Choice {
-    const marks = new Set([...at.cleared.get(id)?.values() ?? []].flat());
+    const cleared = new Set([...at.cleared.get(id)?.values() ?? []].flat());
+    const over = new Set<Mark>();
+    const isProps = name === PROPS;
     for (const list of at.held.get(id)?.values() ?? []) {
-      for (const { replaces } of list) for (const m of replaces) marks.add(m);
+      for (const { replaces, kind, mark } of list) {
+        // Only properties replace properties.
+        if (isProps && kind !== 'props') continue;
+        for (const m of replaces) if (m !== mark) over.add(m);
+      }
     }
-    const candidates = this.revisions(id, name, at)
-      .filter(({ mark }) => !marks.has(mark));
-    const shown = best(candidates);
+    const held = this.revisions(id, name, at);
+    const last = held.filter(({ mark }) => !over.has(mark));
+    const candidates = last.filter(({ mark }) => !cleared.has(mark));
+    // And one version of them is always shown.
+    const shown = best(candidates) ??
+      (isProps ? best(last) ?? best(held) : null);
     const conflicts = candidates.filter((one) =>
       one !== shown && one.kind !== 'deleted'
     );

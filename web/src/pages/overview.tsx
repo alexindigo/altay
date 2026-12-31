@@ -1,7 +1,7 @@
 // Are the copies together? What needs me? Who checked in?
 import { For, Show } from 'solid-js';
 import type { Attention, Overview } from '../../../src/admin/types.ts';
-import { duration, plural } from '../client/format.ts';
+import { collectionNoun, duration, plural } from '../client/format.ts';
 import { downWords, problemWords } from '../client/link.ts';
 import { address } from '../client/routes.ts';
 import { itemTitle } from '../client/versions.ts';
@@ -81,6 +81,10 @@ const text = {
   full: 'Home has no room left',
   fullText:
     'New changes from phones are refused until there is room again. Deletions still work. Make space on the home machine, and this notice goes away by itself.',
+  nameless: (noun: string) => `One ${noun} has lost its name`,
+  namelessText:
+    'Its content is still here, and phones keep what they have. But they cannot check for new calendars until it has a name again.',
+  giveName: 'Give it a name',
   keys: 'The public server is not fully removed yet',
   keysText: (count: number) =>
     `${
@@ -121,6 +125,14 @@ export function attentionWords(
   switch (attention.kind) {
     case 'home-full':
       return { title: text.full, text: text.fullText, action: null };
+    case 'nameless': {
+      const { id, contents } = attention.collection;
+      return {
+        title: text.nameless(collectionNoun(contents)),
+        text: text.namelessText,
+        action: { to: address('calendar', id), label: text.giveName },
+      };
+    }
     case 'keys':
       return {
         title: text.keys,

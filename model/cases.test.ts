@@ -2089,3 +2089,135 @@ Deno.test('79 a node cleans up what named its next positions, the other not yet'
     settled(w);
   }
 });
+
+Deno.test('80 a backup without a deletion, and right after it one with it', () => {
+  const { w, f, lost } = conflict('facade');
+  w.setLink(true);
+  syncAll(w);
+  w.backup(); // 0: without the deletion
+  w.setLink(false);
+  erase(w, f, 'x'); // it knows both versions
+  w.clear(0); // Home has deleted the conflict before it learns of that
+  w.setLink(true);
+  w.calm();
+  bothShow(w, 'x', undefined);
+  w.backup(); // 1: with the deletion
+  w.setLink(false);
+  w.restore(0);
+  w.restore(1);
+  w.setLink(true);
+  w.calm();
+  w.jump(181);
+  w.calm();
+  for (const role of ['home', 'facade', 'facade'] as Role[]) {
+    w.cleanUp(role);
+    w.calm();
+  }
+  isGone(w, 'x', lost.at(-1)!);
+  bothShow(w, 'x', undefined);
+  settled(w);
+});
+
+/** Half a year with everything that cleans up. */
+function halfAYear(w: World): void {
+  w.jump(181);
+  w.calm();
+  cleanBoth(w);
+}
+
+Deno.test('81 nothing forged makes a calendar disappear', () => {
+  for (const what of ['item', 'deleted', 'circle', 'both'] as const) {
+    const { w, h, f } = apartClearing();
+    w.setLink(true);
+    syncAll(w);
+    const id = w.home.s.paths.get(P)!;
+    const { rev } = w.home.view(id).props!;
+    w.facade.access(f.device, P); // chooses its key
+    if (what === 'item' || what === 'both') {
+      w.facade.forgeAny(id, 'item', [rev]);
+    }
+    if (what === 'deleted') w.facade.forgeAny(id, 'deleted', [rev]);
+    if (what === 'circle' || what === 'both') {
+      const { run, s } = w.facade;
+      const [one, two] = [`${run}.${s.seq + 1}`, `${run}.${s.seq + 2}`];
+      w.facade.skips = false; // a Facade that was taken over need not
+      w.facade.forgeAny(id, 'props', [rev, two]);
+      w.facade.forgeAny(id, 'props', [rev, one]);
+    }
+    const isThere = () => {
+      const [here, there] = [w.home, w.facade].map((n) =>
+        n.view(id).props?.rev
+      );
+      check(here === there, `${here} at Home, ${there} at the Facade`, w);
+      // Of a circle one version is as good as another.
+      const isGood = here === rev || what === 'circle' || what === 'both';
+      check(here !== undefined && isGood, `${here} instead of ${rev}`, w);
+      w.sync(h, P);
+      check(h.paths.has(P), 'the phone has lost the calendar', w);
+    };
+    w.calm();
+    isThere();
+    w.clear(0);
+    w.calm();
+    isThere();
+    halfAYear(w);
+    isThere();
+    // A change of the color ends it.
+    w.setProps(h, P);
+    const made = w.home.view(id).props!.rev;
+    check(made !== rev, 'not changed', w);
+    w.calm();
+    // The old ones have been replaced only now, however old the mark is.
+    for (const role of ['home', 'facade'] as Role[]) {
+      w.cleanUp(role);
+      w.calm();
+      const all = [...w.node(role).s.held.get(id)?.values() ?? []].flat();
+      const isHeld = all.some((one) => one.rev === rev);
+      check(isHeld || what === 'circle' || what === 'both', 'gone', w);
+    }
+    halfAYear(w);
+    check(w.facade.view(id).props?.rev === made, 'not at the Facade', w);
+    settled(w);
+  }
+});
+
+Deno.test('82 a backup from before an old deletion, and then one from after it', () => {
+  const { w, h } = apartClearing();
+  w.setLink(true);
+  syncAll(w);
+  w.backup(); // 0: before the deletion
+  erase(w, h, 'x');
+  w.calm();
+  w.jump(181);
+  w.calm();
+  for (const role of ['home', 'facade', 'facade'] as Role[]) {
+    w.cleanUp(role);
+    w.calm();
+  }
+  w.backup(); // 1: long after it, so nothing is left of either
+  w.restore(0);
+  w.calm(); // `x` is back, which nobody can know (10.2)
+  w.restore(1);
+  w.calm(); // and now it comes from the Facade
+  settled(w);
+});
+
+Deno.test('83 an event is hidden by a mark, and phones have seen it before', () => {
+  const { w, h, f } = apartClearing();
+  w.setLink(true);
+  put(w, h, 'a');
+  syncAll(w); // every phone has seen it
+  w.backup();
+  w.forge(f, P, 1, 1); // of `x`, over `a`
+  w.calm();
+  w.clear(0);
+  w.calm();
+  w.setLink(false);
+  w.restore();
+  w.setLink(true);
+  w.calm(); // Home gets the mark again, but not the forged version
+  w.replaceFacade();
+  w.calm();
+  bothShow(w, 'a', undefined);
+  settled(w);
+});

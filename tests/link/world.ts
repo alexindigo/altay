@@ -4,6 +4,7 @@ import { idle, seedRandom } from './idle.ts';
 import type { Cut, Id, Mark, Position } from '#altay/contract/ids.ts';
 import type {
   ClearedMark,
+  Plain,
   RefusedEntry,
   Revision,
   State,
@@ -39,12 +40,15 @@ import { markOf, newId } from '#altay/crypto/ids.ts';
 import {
   event,
   forge,
+  forgeAll,
   newPhone,
   type Phone as Secret,
   USER,
 } from '../store/setup.ts';
 import * as admin from './admin.ts';
 import {
+  checkKeyrings,
+  checkPropsStay,
   checkRemovedDevices,
   checkSameState,
   checkSettled,
@@ -110,6 +114,8 @@ export type Truth = {
   unreadable: boolean;
   /** Versions its author built on. */
   knew: ReadonlySet<Position>;
+  /** What it says that it replaces, also when that is a lie. */
+  names: ReadonlySet<Mark>;
   acked: boolean;
   /** Home has had it, as far as Home itself can know. */
   atHome: boolean;
@@ -493,6 +499,7 @@ export class World implements Names {
       else if (!old.has(one.rev)) this.#stored(role, one.rev);
     }
     const now = new Set(all.map(({ rev }) => rev));
+    checkPropsStay(this, node, before);
     if (role === 'home' || !this.#wasShortened) {
       checkNotTooEarly(this, node, before);
     }
@@ -571,6 +578,7 @@ export class World implements Names {
       invalid: writing.invalid && kind !== 'deleted',
       unreadable: false,
       knew,
+      names: new Set(splitMarks(replaces)),
       acked: false,
       atHome: role === 'home',
       atFacade: role === 'facade',
@@ -614,6 +622,8 @@ export class World implements Names {
     if (role === 'home' && !this.#isTakeOver(node)) {
       for (const rev of fresh) this.#conflictCleared(node, before, rev);
     }
+    // Its test knows which marks are false, and this does not.
+    if (this.attack !== null) return;
     for (const rev of fresh) checkCleared(this, node, rev);
   }
 
@@ -649,6 +659,7 @@ export class World implements Names {
       `conflict deleted${this.network.up ? '' : ', link down'}` +
         (this.paired ? '' : ', no Facade'),
     );
+    if (name === PROPS) this.count('conflict of properties deleted');
     this.note(`    conflict ${rev} is deleted, ${winner.rev} beats it`);
   }
 
@@ -1507,6 +1518,7 @@ export class World implements Names {
     await this.home.readKeyrings();
     await this.facade.readKeyrings();
     checkRemovedDevices(this);
+    checkKeyrings(this);
     for (const { reports } of [this.home]) {
       for (const error of reports) {
         this.fail('0-link', String((error as Error).stack ?? error));
@@ -1643,6 +1655,8 @@ export class World implements Names {
         t.wasLost = true;
       }
       if (t.atHome) t.lost = null;
+      // Not when it had only been there once, and had expired by then.
+      if (this.#present.home.has(t.rev)) t.missing = null;
       if (!t.atHome && !t.atFacade) t.lost ??= 'restored Home';
     }
     this.#loseRefused('restored Home', otherPairing);
@@ -1948,7 +1962,13 @@ export class World implements Names {
         (_, i) => markOf(`${home.store.run}.${seq + 1 + i}`),
       ),
     );
+    const { props } = node.view(id);
+    const isOverProps = (at >> 4) % 3 === 0 && props !== null;
     const over = names.slice(0, most).map((one) => visible.get(one)!);
+    if (isOverProps) {
+      over.unshift(props);
+      this.count('forged version that names the properties');
+    }
     const entry = node.keyringOf(phone.device)!.collections
       .find((one) => one.id === id)!;
     const marks = over.flatMap(({ mark, replaces }) => [mark, ...replaces]);
@@ -1974,6 +1994,42 @@ export class World implements Names {
     await this.after();
   }
 
+  /** Somebody who took over the Facade writes any versions, which lose against everything. */
+  async forgeAll(
+    phone: Phone,
+    path: string,
+    versions: { plain: Plain; replaces: Mark[] }[],
+  ): Promise<Position[]> {
+    const entry = this.facade.keyringOf(phone.device)!.collections
+      .find((one) => one.path === path)!;
+    const naming = {
+      name: (kind: string) => kind === 'props' ? PROPS : 'forged',
+      base: () => [],
+    };
+    const { result } = await this.#write(
+      this.facade,
+      () => naming,
+      () => forgeAll(this.facade, entry, versions),
+    );
+    await this.after();
+    return result;
+  }
+
+  /** What an app gets for this path, and which paths it is told of. */
+  async told(role: Role, phone: Phone, path: string) {
+    const { password } = this.#secrets.get(phone.device)!;
+    const session = (await this.node(role).vault.unlock(USER, password))!;
+    const found = await session.collection(path);
+    return {
+      found: typeof found === 'string'
+        ? found
+        : 'kind' in found
+        ? found.kind
+        : 'there',
+      listed: (await session.collections()).map((one) => one.path).sort(),
+    };
+  }
+
   /** It must be harmless (8.5). */
   async exchangeAll(): Promise<void> {
     this.network.forceFull = this.#isNeedless = true;
@@ -1982,7 +2038,7 @@ export class World implements Names {
     await this.abandon();
   }
 
-  /** Two phones at the two nodes change one event without the link. */
+  /** Two phones at the two nodes change one event without the link, or the properties of the calendar. */
   async #clash(a: number, b: number, c: number): Promise<void> {
     const [one, two] = [this.phones[a % 3], this.phones[(a + 1 + b % 2) % 3]];
     if (one.wait || two.wait) return;
@@ -1993,7 +2049,14 @@ export class World implements Names {
     const items = [...one.paths.get(path)?.items.keys() ?? []];
     const name = items.length > 0 ? items[b % items.length] : `n${b % 4}`;
     const uid = c % 5 === 0 ? `invite${b % 2}` : undefined;
+    const isAboutProps = (b >> 5) % 4 === 0;
     for (const phone of (a >> 4) % 2 ? [one, two] : [two, one]) {
+      if (isAboutProps) {
+        await this.setProps(phone, path);
+        this.time.advance(1000);
+        await idle();
+        continue;
+      }
       const other = c % 5 === 0 && phone === two ? `${name}z` : name;
       if ((a >> 6) % 7 === 0 && phone === two) this.erase(phone, path, other);
       else this.edit(phone, path, other, uid);

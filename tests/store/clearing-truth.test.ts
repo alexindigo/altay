@@ -1,11 +1,35 @@
 // The checks of the random histories must not excuse what they do not explain.
 import { assertEquals, assertRejects } from '@std/assert';
-import { newId } from '#altay/crypto/ids.ts';
+import { parseEtag } from '#altay/crypto/etag.ts';
+import { markOf, newId } from '#altay/crypto/ids.ts';
+import { clean } from '#altay/store/clean.ts';
 import { requireSameWithThem } from './clearing-truth.ts';
-import { type Known, newWorld, type World } from './clearing-world.ts';
+import {
+  backUp,
+  choiceAt,
+  clearOld,
+  deleting,
+  type Known,
+  newWorld,
+  notice,
+  phoneAt,
+  restore,
+  withEarlier,
+  type World,
+} from './clearing-world.ts';
 import { linkedNames } from './linked-names.ts';
 import { Random } from './random.ts';
-import { Clock, newEntry, newPhone, TestNode } from './setup.ts';
+import {
+  addToHome,
+  Clock,
+  DAY,
+  etagOf,
+  event,
+  forge,
+  newEntry,
+  newPhone,
+  TestNode,
+} from './setup.ts';
 
 Deno.test('names are linked by the same event, also through others', () => {
   const all = [
@@ -75,4 +99,51 @@ Deno.test('an edit of one event does not explain what happened to another', asyn
     );
     await requireSameWithThem(world, 'home');
   });
+});
+
+Deno.test('an edit that expired after the backup explains nothing once that is put back', async () => {
+  const clock = new Clock();
+  await using home = new TestNode({ clock });
+  const entry = newEntry('work');
+  const phone = await newPhone([entry]);
+  await addToHome(home, [entry], [phone]);
+  const parts = { nodes: { home }, clock, phone, entry };
+  const world = newWorld(parts, new Random(1), new Map());
+  const { calendar } = await phoneAt(world, 'home');
+  const { rev } = parseEtag(etagOf(await calendar.put('x', event('u'), {})))!;
+  await calendar.put('y', event('v'), {});
+  await forge(home, entry, 'y', event('w'), [await markOf(rev)]); // hides `x`
+  await backUp(world, 'home');
+  await calendar.remove('y', {}); // knows all of it
+  await notice(world);
+  clock.tick(181 * DAY);
+  await clean(home.store);
+  await notice(world);
+  assertEquals((await home.held()).length, 1);
+  await restore(world, 'home');
+  await deleting(world, 0, () => clearOld(world, 0));
+  assertEquals(world.deleted.size, 1);
+  // `x` was hidden in the backup, and is so now.
+  const { visible } = await choiceAt(world, 'home');
+  assertEquals([...visible.values()].some((one) => one.rev === rev), false);
+  await requireSameWithThem(world, 'home');
+});
+
+Deno.test('the mark of a hidden version comes with those of the others under its name', () => {
+  const marks = ['upper', 'lower', 'other'].map((rev) => ({
+    collection: 'c',
+    rev,
+    replaces: [],
+  }));
+  const deleted = new Map([
+    ['upper', { winners: new Set<string>(), others: new Set(['lower']) }],
+  ]);
+  const chosen = (...revs: string[]) => {
+    const left = marks.map(({ rev }) => revs.includes(rev));
+    return withEarlier({ deleted }, marks, () => left.shift()!)
+      .map(({ rev }) => rev);
+  };
+  assertEquals(chosen('upper'), ['upper', 'lower']);
+  assertEquals(chosen('lower', 'other'), ['lower', 'other']);
+  assertEquals(chosen(), []);
 });

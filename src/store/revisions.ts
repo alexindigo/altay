@@ -163,7 +163,11 @@ function chooseShown(
   object: string,
   pos: number,
 ): string | null {
-  const shown = best(candidates(db, collection, object));
+  const held = heldVersions(db, collection, object);
+  const props = held.filter(({ kind }) => kind === 'props');
+  const shown = best(held.filter(({ replaced }) => replaced === 0)) ??
+    // Without properties a calendar would not exist, so one version of them always wins.
+    best(props.filter(({ over }) => over === 0)) ?? best(props);
   const tag = shown?.kind === 'item' ? shown.uid_tag : null;
   run(
     db,
@@ -216,27 +220,27 @@ type Version = Ranked & {
   uid_tag: string | null;
 };
 
-/** For a revision `r`: by another held one, or by the mark of a deleted conflict (7.5). */
-export const REPLACED = `(EXISTS (SELECT 1 FROM replaces x
-  WHERE x.collection = r.collection AND x.mark = r.mark AND x.rev <> r.rev)
+/** For a revision `r`: by another held one. Properties only by other ones, or a forged event could take them away. */
+const OVER = `EXISTS (SELECT 1 FROM replaces x
+  WHERE x.collection = r.collection AND x.mark = r.mark AND x.rev <> r.rev
+    AND (r.kind <> 'props' OR EXISTS (SELECT 1 FROM revisions y
+      WHERE y.rev = x.rev AND y.kind = 'props')))`;
+
+/** Or by the mark of a deleted conflict (7.5). */
+export const REPLACED = `(${OVER}
   OR EXISTS (SELECT 1 FROM cleared_marks m
     WHERE m.collection = r.collection AND m.mark = r.mark))`;
-
-function candidates(db: Database, collection: Id, object: string): Version[] {
-  return heldVersions(db, collection, object)
-    .filter(({ replaced }) => replaced === 0);
-}
 
 /** In order of arrival. */
 function heldVersions(
   db: Database,
   collection: Id,
   object: string,
-): (Version & { replaced: 0 | 1 })[] {
+): (Version & { replaced: 0 | 1; over: 0 | 1 })[] {
   return rows(
     db,
     `SELECT r.rev, r.kind, r.time, r.mark, r.replaces, r.uid_tag,
-       ${REPLACED} AS replaced
+       ${REPLACED} AS replaced, ${OVER} AS over
      FROM revisions r
      WHERE r.collection = ? AND r.object = ? AND r.place = 'held' ORDER BY r.id`,
     collection,

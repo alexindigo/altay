@@ -247,21 +247,29 @@ export async function writeProps(
   place: Open,
   change: Partial<Props>,
 ): Promise<Result> {
-  const { entry: { id }, keys } = place;
   const old = await openContent(db, place, place.propsRev, 'props');
-  const props = {
+  return await storeProps(store, db, place, {
     ...old.props,
     ...change,
     components: old.props.components,
-  };
+  });
+}
+
+/** Within a write. They take the place of all that are here, also when none of those can be shown. */
+export async function storeProps(
+  store: Store,
+  db: Database,
+  { entry, keys, propsObject }: Pick<Open, 'entry' | 'keys' | 'propsObject'>,
+  props: Props,
+): Promise<Result> {
   const plain = { kind: 'props', props } as const;
   if (!isSealable(plain)) return { kind: 'invalid-data' };
   const time = store.clock();
   const draft = new Draft(store, db);
   await draft.seal(keys, {
-    collection: id,
-    key: sealingKey(db, place.entry),
-    replaces: joinBases(basisOfShown(db, id, place.propsObject)),
+    collection: entry.id,
+    key: sealingKey(db, entry),
+    replaces: joinBases(basisOfShown(db, entry.id, propsObject)),
     time,
   }, plain);
   store.commit(() => applyDraft(store, db, draft, time));

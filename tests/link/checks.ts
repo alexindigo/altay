@@ -7,7 +7,7 @@ import { USE_STEP_MS } from '#altay/store/last-use.ts';
 import { covers, tokenOf } from '#altay/store/token.ts';
 import { lastSeen } from '../store/setup.ts';
 import { endedByClearing } from './cleared.ts';
-import type { SimNode } from './node.ts';
+import type { Picture, SimNode } from './node.ts';
 import {
   type Copy,
   DAY,
@@ -134,10 +134,43 @@ function absenceExplained(
   for (const { kind, rev } of node.choice(id, name).candidates) {
     if (kind === 'deleted' && !isOlder(w, rev, s)) return true;
   }
+  // A deleted conflict is not lost where its mark is.
+  const isMarked = (t: Truth) =>
+    node.picture.cleared.get(id)?.has(t.rev) ?? false;
   // Deleted, or continued under another name (7.1 rename, 7.3).
   return [...w.truth.values()].some((t) =>
-    (t.kind === 'deleted' || t.name !== name) && !gone(t) && t.knew.has(s)
+    (t.kind === 'deleted' || t.name !== name) && (!gone(t) || isMarked(t)) &&
+    t.knew.has(s)
   );
+}
+
+/** After every commit: apps drop a calendar without properties, with all that is in it. Only the admin may do that. */
+export function checkPropsStay(
+  w: World,
+  node: SimNode,
+  before: Picture,
+): void {
+  for (const id of before.held.keys()) {
+    if (node.picture.removedCollections.has(id)) continue;
+    if (node.view(id, before).props === null) continue;
+    if (node.view(id).props !== null) continue;
+    w.fail('4-props', `${id} has no properties any more at ${node.role}`);
+  }
+}
+
+/** What an app may use has properties, from the first moment on: they come before the record of the device (8.3). */
+export function checkKeyrings(w: World): void {
+  for (const node of [w.home, w.facade]) {
+    const { devices, removedCollections } = node.picture;
+    for (const device of devices.keys()) {
+      for (const id of node.accessOf(device).values()) {
+        if (removedCollections.has(id) || node.view(id).props !== null) {
+          continue;
+        }
+        w.fail('4-keyring', `${device} at ${node.role} has ${id} without any`);
+      }
+    }
+  }
 }
 
 /** Splits check 4 by cause, so that one cause does not hide another. */
@@ -296,9 +329,7 @@ function checkAcknowledged(w: World): void {
     for (const [name, list] of names) {
       for (const { rev } of list) held.add(rev);
       const choice = w.home.choice(id, name);
-      if (choice.shown && choice.shown.kind !== 'deleted') {
-        shown.add(choice.shown.rev);
-      }
+      if (choice.shown?.kind === 'item') shown.add(choice.shown.rev);
       for (const { rev } of choice.candidates) listed.add(rev);
     }
   }

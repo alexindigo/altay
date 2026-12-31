@@ -1,5 +1,5 @@
 // The invented Home has to behave like the real one where the pages depend on it.
-import { assertEquals, assertThrows } from '@std/assert';
+import { assert, assertEquals, assertThrows } from '@std/assert';
 import {
   createHome,
   PASSWORD,
@@ -238,4 +238,28 @@ Deno.test('a check that worked says when the next one is, also the first after p
       [false, NOW, NOW + 5 * MINUTE],
     );
   }
+});
+
+Deno.test('a calendar without a name is in the overview until it has one', () => {
+  const { call } = start('nameless');
+  const all = () => (call('GET /overview') as Overview).attention;
+  const [one] = all();
+  assert(one.kind === 'nameless');
+  call(`PATCH /collections/${one.collection.id}`, { name: 'Family' });
+  assertEquals(all(), []);
+});
+
+Deno.test('only a name or a color repairs it', () => {
+  const { call } = start('nameless');
+  const all = () => (call('GET /overview') as Overview).attention;
+  call('PATCH /collections/weekends', {});
+  assertEquals(all().length, 1);
+  call('PATCH /collections/weekends', { color: '#7a4b9a' });
+  assertEquals(all(), []);
+});
+
+Deno.test('a calendar without a name can be deleted', () => {
+  const { call } = start('nameless');
+  call('DELETE /collections/weekends');
+  assertEquals((call('GET /overview') as Overview).attention, []);
 });

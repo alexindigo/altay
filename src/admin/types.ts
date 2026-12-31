@@ -458,6 +458,11 @@ export type Attention =
   | { kind: 'keys'; collections: number }
   /** No room on the disk of Home: new changes are refused, and only deletions still work. It ends by itself. */
   | { kind: 'home-full' }
+  /**
+   * A calendar or address book has lost its name and color, and apps cannot read their list of calendars. It ends when it
+   * gets a name. `name` is only the last part of its address then.
+   */
+  | { kind: 'nameless'; collection: CollectionRef }
   | { kind: 'conflict'; item: ConflictItem; clockDifference: number | null }
   | { kind: 'refused'; edit: RefusedEdit }
   | { kind: 'unreadable'; edit: UnreadableEdit }

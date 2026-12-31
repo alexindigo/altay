@@ -501,6 +501,12 @@ one, it says `certificate-failed` with the reason, once and not at every try,
 and `validUntil` if an older certificate still works. It tries again by itself,
 normally within a day.
 
+`collection-without-properties` should never come. A calendar or address book
+has lost its name, and apps get 503 for it until it has one again, so that they
+keep what they have. The overview of Home then says which one, and where to give
+it a name. If only the log of the Facade says it, save the name of each calendar
+and address book once more in the pages. The Facade gets them all again then.
+
 `profile-not-signed` means that an iPhone or a Mac got a profile without the
 signature of Altay. It works all the same, only with a warning. The reason is
 said once: `other-name` is a certificate for another name, `not-linked` a file

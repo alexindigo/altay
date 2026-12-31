@@ -101,8 +101,10 @@ export async function requireSameWithThem(
   const all = [...world.known.values()];
   const back = [...world.deleted.keys()]
     .map((rev) => knownTo(world, rev))
-    // A later edit that knew it would have replaced it.
-    .filter((lost) => !all.some((t) => t.gone !== 'lost' && knew(t, lost)));
+    // A later edit that knew it would have replaced it, if anybody knows of that one.
+    .filter((lost) =>
+      !all.some((t) => t.gone !== 'lost' && !t.isForgotten && knew(t, lost))
+    );
   const then = choose([...held, ...back]).visible;
   const now = (await choiceAt(world, side)).visible;
   const winners = back.flatMap(({ rev }) => winnersOver(world, rev));

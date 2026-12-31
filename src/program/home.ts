@@ -49,7 +49,9 @@ export async function startHome(
     ? null
     : parts.use(new CertificateFiles(settings.https, log));
   const dav = await createDav({
-    vault: new StoreVault(store, content),
+    vault: new StoreVault(store, content, {
+      onWithoutProperties: () => log.warning('collection-without-properties'),
+    }),
     content,
     mayCreate: true,
   });

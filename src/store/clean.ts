@@ -1,7 +1,7 @@
 // What may be removed, and when. See the Home-Facade API, section 7.4.
 import type { Id, Mark } from '#altay/contract/ids.ts';
 import { deleteOldConflicts } from './admin/settings.ts';
-import { dropSetAside, extendMarks } from './cleared.ts';
+import { deleteCleared, dropSetAside, extendMarks } from './cleared.ts';
 import { type Database, row, rows } from './database.ts';
 import { readNode } from './log.ts';
 import { type Going, removeRevisions } from './removal.ts';
@@ -47,6 +47,7 @@ function cleanOnce(store: Store, history: number): Promise<boolean> {
       dropSetAside(db);
       for (const { id } of rows<{ id: Id }>(db, 'SELECT id FROM collections')) {
         extendMarks(db, id, now);
+        deleteCleared(store, db, id);
         if (removeDeleted(store, db, id, now, caughtUp)) waiting = true;
         const old = oldHistory(db, id, now - history);
         const marked = old.filter(({ marked }) => marked === 1);
@@ -87,10 +88,12 @@ function removeDeleted(
   return waiting;
 }
 
-const OLD = `SELECT *, min(coalesce(marked_since, replaced_since),
-    coalesce(replaced_since, marked_since)) AS since
+// Properties leave the history only because of newer ones that are shared, and what is shown never does.
+const OLD = `SELECT *, iif(kind = 'props', replaced_since,
+    min(coalesce(marked_since, replaced_since),
+      coalesce(replaced_since, marked_since))) AS since
   FROM (SELECT r.rev, r.object, r.replaces, r.shared, r.collection, r.mark,
-    r.place, r.id, ${REPLACED} AS replaced,
+    r.place, r.id, r.kind, ${REPLACED} AS replaced,
     EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev) AS logged,
     EXISTS (SELECT 1 FROM cleared_marks m
       WHERE m.collection = r.collection AND m.mark = r.mark) AS marked,
@@ -98,8 +101,12 @@ const OLD = `SELECT *, min(coalesce(marked_since, replaced_since),
       WHERE m.collection = r.collection AND m.mark = r.mark) AS marked_since,
     (SELECT min(y.shared) FROM replaces x JOIN revisions y ON y.rev = x.rev
       WHERE x.collection = r.collection AND x.mark = r.mark
-        AND x.rev <> r.rev) AS replaced_since
-    FROM revisions r) r`;
+        AND x.rev <> r.rev
+        AND (r.kind <> 'props' OR y.kind = 'props')) AS replaced_since
+    FROM revisions r
+    WHERE NOT EXISTS (SELECT 1 FROM objects o
+      WHERE o.collection = r.collection AND o.shown = r.rev
+        AND r.kind = 'props')) r`;
 
 function wholeObject(db: Database, collection: Id, object: string): Old[] {
   const own = rows<Old>(
@@ -112,7 +119,8 @@ function wholeObject(db: Database, collection: Id, object: string): Old[] {
   for (const mark of marksOf(own)) {
     const other = row<Old>(
       db,
-      `${OLD} WHERE r.collection = ? AND r.mark = ? AND r.place = 'held'`,
+      `${OLD} WHERE r.collection = ? AND r.mark = ? AND r.place = 'held'
+         AND r.kind <> 'props'`,
       collection,
       mark,
     );

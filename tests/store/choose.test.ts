@@ -52,6 +52,25 @@ Deno.test('what the mark of a deleted conflict names stays replaced', () => {
   assertEquals(choose([one, two], [two.mark]).conflicts, []);
 });
 
+Deno.test('only properties replace properties, and one version of them always wins', () => {
+  const props = (rev: string, change: Partial<Held> = {}) =>
+    version(rev, { object: 'p', kind: 'props', ...change });
+  const wins = (held: Held[], cleared: string[] = []) =>
+    choose(held, cleared).visible.get('p')?.rev;
+  const good = props('a.1', { time: 5 });
+  const event = version('b.1', { replaces: [good.mark] });
+  const gone = version('b.2', { kind: 'deleted', replaces: [good.mark] });
+  assertEquals(wins([good, event, gone]), 'a.1');
+  const newer = props('a.2', { replaces: [good.mark] });
+  assertEquals(wins([good, newer, event]), 'a.2');
+  // A mark names all of them, or two of them name each other.
+  assertEquals(wins([good, newer], [good.mark, newer.mark]), 'a.2');
+  const one = props('b.3', { replaces: [good.mark, 'mark b.4'] });
+  const two = props('b.4', { replaces: [good.mark, 'mark b.3'] });
+  assertEquals(wins([good, one, two]), 'a.1');
+  assertEquals(choose([good, one, two]).conflicts, []);
+});
+
 Deno.test('of several items with one UID only the best is visible', () => {
   const one = version('a.1', { uidTag: 'u', time: 1 });
   const two = version('a.2', { uidTag: 'u', object: 'y' });

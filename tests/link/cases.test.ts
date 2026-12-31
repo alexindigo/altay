@@ -1,11 +1,13 @@
 // The fixed cases of section 13 of the Home-Facade API and of the model of the protocol, with two real stores. Each
 // states what the design promises. The numbers are those of the model.
 import { DISTANCE_MS } from '#altay/link/timing.ts';
-import type { Cut, Position } from '#altay/contract/ids.ts';
+import type { Cut, Mark, Position } from '#altay/contract/ids.ts';
+import type { Plain } from '#altay/contract/revision.ts';
+import { markOf } from '#altay/crypto/ids.ts';
 import { run } from '#altay/store/database.ts';
-import type { Role } from '#altay/store/log.ts';
+import { readNode, type Role } from '#altay/store/log.ts';
 import { tokenOf } from '#altay/store/token.ts';
-import type { Held } from './node.ts';
+import { type Held, PROPS } from './node.ts';
 import { type Phone, revOf, World } from './world.ts';
 
 const P = 'p0';
@@ -1975,5 +1977,250 @@ test('71 Home cleans up what named its next positions, the Facade not yet', asyn
   for (let i = 0; i < 8; i++) made.push(await put(w, h, `new${i}`));
   await w.calm();
   for (const [i, rev] of made.entries()) bothShow(w, `new${i}`, rev);
+  await settled(w);
+});
+
+test('72 a backup without a deletion, and right after it one with it', async (open) => {
+  const { w, f, lost } = await conflict(open, 'facade');
+  await w.setLink(true);
+  await syncAll(w);
+  w.backup(); // 0: without the deletion
+  await w.setLink(false);
+  await erase(w, f, 'x'); // it knows both versions
+  await w.clear(0); // Home has deleted the conflict before it learns of that
+  await w.setLink(true);
+  await w.calm();
+  bothShow(w, 'x', undefined);
+  w.backup(); // 1: with the deletion
+  await w.setLink(false);
+  await w.restore(0);
+  await w.restore(1);
+  await w.setLink(true);
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  for (const role of ['home', 'facade', 'facade'] as Role[]) {
+    await w.cleanUp(role);
+    await w.calm();
+  }
+  isGone(w, 'x', lost.at(-1)!);
+  bothShow(w, 'x', undefined);
+  await settled(w);
+});
+
+const LIE: Record<Plain['kind'], Plain> = {
+  item: {
+    kind: 'item',
+    name: 'forged',
+    contentType: 'text/calendar',
+    uid: null,
+    body: 'x',
+  },
+  deleted: { kind: 'deleted', name: 'forged' },
+  props: {
+    kind: 'props',
+    props: {
+      displayName: 'forged',
+      color: null,
+      order: null,
+      description: null,
+      timezone: null,
+      components: ['VEVENT'],
+    },
+  },
+};
+
+type Lie = { plain: Plain; replaces: Mark[] };
+
+/** What a Facade can write that somebody has taken over, so that nothing of the properties is left to show. */
+async function lies(w: World, what: string): Promise<Lie[]> {
+  const { mark } = w.facade.view(idOf(w)).props!;
+  const { seq } = w.facade.look(readNode);
+  const next = (by: number) => markOf(`${w.facade.store.run}.${seq + by}`);
+  const circle = [
+    { plain: LIE.props, replaces: [mark, await next(2)] },
+    { plain: LIE.props, replaces: [mark, await next(1)] },
+  ];
+  if (what === 'two that name each other') return circle;
+  const kind = what === 'a deletion' ? 'deleted' : 'item';
+  const one = { plain: LIE[kind], replaces: [mark] };
+  return what === 'all of it' ? [...circle, one] : [one];
+}
+
+/** In the history, shown or not. */
+function bothHoldProps(w: World, rev: Position): void {
+  for (const node of [w.home, w.facade]) {
+    const held = node.revisions(idOf(w), PROPS);
+    check(held.some((one) => one.rev === rev), `gone at ${node.role}`, w);
+  }
+}
+
+/** Both nodes have the calendar, and so does a phone at each of them. */
+async function calendarIsThere(w: World, ...phones: Phone[]): Promise<void> {
+  const [home, facade] = [w.home, w.facade].map((one) =>
+    one.view(idOf(w)).props?.rev
+  );
+  check(home !== undefined && home === facade, `${home}, ${facade}`, w);
+  for (const phone of phones) {
+    const { found, listed } = await w.told(phone.at, phone, P);
+    const isThere = found === 'there' && listed.includes(P);
+    check(isThere, `${phone.at}: ${found}, listed ${listed}`, w);
+    await w.sync(phone, P);
+    await w.calm(); // It may wait for the other node.
+    check(phone.paths.has(P), 'the phone has dropped the calendar', w);
+  }
+}
+
+for (
+  const what of [
+    'an event',
+    'a deletion',
+    'two that name each other',
+    'all of it',
+  ]
+) {
+  test(`73 forged: ${what} replaces the properties of a calendar`, async (open) => {
+    const { w, h, f, x } = await apart(open);
+    await w.setLink(true);
+    await syncAll(w);
+    const before = w.home.view(idOf(w)).props!.rev;
+    await w.forgeAll(f, P, await lies(w, what));
+    await w.calm();
+    await calendarIsThere(w, h, f);
+    const isSame = w.home.view(idOf(w)).props!.rev === before;
+    check(isSame || what !== 'an event', 'other properties', w);
+    await w.clear(0);
+    await w.calm();
+    await calendarIsThere(w, h, f);
+    await w.jump(181);
+    await w.calm();
+    for (const role of ['home', 'facade', 'home', 'facade'] as Role[]) {
+      await w.cleanUp(role);
+      await w.calm();
+    }
+    await calendarIsThere(w, h, f);
+    bothShow(w, 'x', x);
+    // Whoever changes the color ends it.
+    await w.setProps(h, P);
+    await w.calm();
+    const made = w.home.view(idOf(w)).props!.rev;
+    check(made !== before, 'not changed', w);
+    check(w.facade.view(idOf(w)).props!.rev === made, 'not there', w);
+    // The old ones have been replaced only now, however old the mark of the forged version is.
+    for (const role of ['home', 'facade'] as Role[]) {
+      await w.cleanUp(role);
+      await w.calm();
+    }
+    if (isSame) bothHoldProps(w, before);
+    await calendarIsThere(w, h, f);
+    await settled(w);
+  });
+}
+
+test('74 a forged event names the winning color, and is deleted as a conflict', async (open) => {
+  const { w, h, f } = await apart(open);
+  const color = () => w.home.view(idOf(w)).props?.rev;
+  const first = color();
+  await w.setProps(h, P);
+  await w.after();
+  const atHome = color();
+  tick(w);
+  await w.setProps(f, P);
+  await w.after();
+  const later = w.facade.view(idOf(w)).props!.rev;
+  await w.forge(f, P, 1, 0);
+  await onlyToHome(w, () => conflicts(w, 'home', 'x').length > 0);
+  check(color() === later && atHome !== first, 'another one wins', w);
+  // The color of Home is not at the Facade yet, so only the forged event goes.
+  await w.clear(0);
+  check(color() === atHome, 'not what was accepted', w);
+  await w.setLink(true);
+  await w.calm();
+  await calendarIsThere(w, h, f);
+  check(color() === atHome, 'it has changed once more', w);
+  await settled(w);
+});
+
+test('75 a backup from before an old deletion, and then one from after it', async (open) => {
+  const { w, h } = await apart(open);
+  await w.setLink(true);
+  await syncAll(w);
+  w.backup(); // 0: before the deletion
+  await erase(w, h, 'x');
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  for (const role of ['home', 'facade', 'facade'] as Role[]) {
+    await w.cleanUp(role);
+    await w.calm();
+  }
+  w.backup(); // 1: long after it, so nothing is left of either
+  await w.restore(0);
+  await w.calm(); // `x` is back, which nobody can know (10.2)
+  await w.restore(1);
+  await w.calm(); // and now it comes from the Facade
+  await settled(w);
+});
+
+test('76 an event is hidden by a mark, and phones have seen it before', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await put(w, h, 'a');
+  await syncAll(w); // every phone has seen it
+  w.backup();
+  await w.forge(f, P, 1, 1); // of `x`, over `a`
+  await w.calm();
+  await w.clear(0);
+  await w.calm();
+  await w.setLink(false);
+  await w.restore();
+  await w.setLink(true);
+  await w.calm(); // Home gets the mark again, but not the forged version
+  await w.replaceFacade();
+  await w.calm();
+  bothShow(w, 'a', undefined);
+  await settled(w);
+});
+
+test('77 a longer calendar is read in one go, also without a Facade', async (open) => {
+  const { w, h } = await apart(open);
+  await w.setLink(true);
+  await w.calm();
+  await w.unpair();
+  for (let i = 0; i < 20; i++) await put(w, h, `n${i}`);
+  h.paths.clear(); // so it asks for everything
+  const { answers } = h;
+  await w.sync(h, P);
+  check(h.answers === answers + 1 && h.wait === null, 'still reading', w);
+});
+
+test('78 properties stay in the history after newer ones, however old a mark that names them is', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await syncAll(w);
+  const before = w.home.view(idOf(w)).props!.rev;
+  await w.forge(f, P, 1, 0);
+  await w.calm();
+  check(conflicts(w, 'home', 'x').length > 0, 'no conflict', w);
+  await w.clear(0);
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  await w.setProps(h, P);
+  await w.calm();
+  check(w.home.view(idOf(w)).props!.rev !== before, 'not changed', w);
+  const cleanUp = async () => {
+    for (const role of ['home', 'facade'] as Role[]) {
+      await w.cleanUp(role);
+      await w.calm();
+    }
+  };
+  await cleanUp();
+  bothHoldProps(w, before);
+  await w.jump(181);
+  await w.calm();
+  await cleanUp();
+  const left = w.home.revisions(idOf(w), PROPS).map(({ rev }) => rev);
+  check(left.length === 1 && left[0] !== before, `still ${left}`, w);
   await settled(w);
 });

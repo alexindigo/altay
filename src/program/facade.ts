@@ -82,7 +82,9 @@ export async function startFacade(
     (one) => one.close(),
   );
   const dav = await createDav({
-    vault: new StoreVault(store, content),
+    vault: new StoreVault(store, content, {
+      onWithoutProperties: () => log.warning('collection-without-properties'),
+    }),
     content,
     mayCreate: false,
   });

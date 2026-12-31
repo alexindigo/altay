@@ -10,6 +10,7 @@ import { openRevision } from '#altay/crypto/revision.ts';
 import { propsObject } from '#altay/crypto/tags.ts';
 import { deviceById } from './access.ts';
 import { type Database, row } from './database.ts';
+import { isRemoved } from './import.ts';
 import { loadRevision, objectRow, visibleRev } from './revisions.ts';
 
 /** A device whose password was right. Lives as long as one request. */
@@ -39,6 +40,14 @@ export class AccessLostError extends NotNowError {
   }
 }
 
+/** A collection that nobody has removed has no properties. That should not happen. Apps come again later. */
+export class WithoutPropertiesError extends NotNowError {
+  override name = 'WithoutPropertiesError';
+  constructor(readonly collection: Id) {
+    super('a collection has no properties');
+  }
+}
+
 /** The keyring as it is stored now. Throws when the device was removed, so nothing can go on without it. */
 export async function currentKeyring(
   db: Database,
@@ -49,7 +58,7 @@ export async function currentKeyring(
   return await openKeyring(device.unlock, record);
 }
 
-/** `unknown`: not in the keyring. `gone`: a collection without properties does not exist for apps. */
+/** `unknown`: not in the keyring. `gone`: it was removed, and the keyring does not say so yet. */
 export async function findPlace(
   db: Database,
   device: Device,
@@ -57,9 +66,24 @@ export async function findPlace(
 ): Promise<Open | 'unknown' | 'gone'> {
   const keyring = await currentKeyring(db, device);
   const entry = keyring.collections.find((one) => one.path === path);
-  return entry === undefined ? 'unknown' : await openPlace(db, entry) ?? 'gone';
+  return entry === undefined ? 'unknown' : await openEntry(db, entry) ?? 'gone';
 }
 
+/**
+ * For an app. `null` when the collection was removed. Throws when it has no properties, though nobody has removed it: an
+ * app that hears that a calendar is gone deletes it with all that is in it (amendment 38).
+ */
+export async function openEntry(
+  db: Database,
+  entry: KeyringEntry,
+): Promise<Open | null> {
+  if (isRemoved(db, entry.id)) return null;
+  const place = await openPlace(db, entry);
+  if (place === null) throw new WithoutPropertiesError(entry.id);
+  return place;
+}
+
+/** `null` without properties. */
 export async function openPlace(
   db: Database,
   entry: KeyringEntry,

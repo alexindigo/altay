@@ -164,7 +164,7 @@ async function requireNothingLeft(world: World): Promise<void> {
         db,
         `SELECT 1 FROM revisions r
          JOIN cleared_marks m ON m.collection = r.collection AND m.mark = r.mark
-         WHERE r.collection = ?1 AND r.place = 'held'
+         WHERE r.collection = ?1 AND r.place = 'held' AND r.kind <> 'props'
            AND r.shared <= ?2 AND m.since <= ?2`,
         id,
         world.clock.now() - KEEP_MS,

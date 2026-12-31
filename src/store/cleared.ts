@@ -290,14 +290,24 @@ export function extendMarks(db: Database, collection: Id, now: number): void {
   }
 }
 
-/** Part of a transaction: deletes the revisions that a mark names as its `rev`, and nothing else. */
-function deleteCleared(store: Store, db: Database, collection: Id): void {
+/**
+ * Part of a transaction: deletes the revisions that a mark names as its `rev`, and nothing else. Properties that are shown
+ * stay until there are others (7.4).
+ */
+export function deleteCleared(
+  store: Store,
+  db: Database,
+  collection: Id,
+): void {
   const gone = rows<Going>(
     db,
     `SELECT r.rev, r.object, r.replaces,
        EXISTS (SELECT 1 FROM log WHERE log.rev = r.rev) AS logged
      FROM cleared c JOIN revisions r ON r.rev = c.rev
-     WHERE c.collection = ? AND r.place = 'held' ORDER BY r.id`,
+     WHERE c.collection = ? AND r.place = 'held' AND NOT (r.kind = 'props'
+       AND EXISTS (SELECT 1 FROM objects o
+         WHERE o.collection = r.collection AND o.shown = r.rev))
+     ORDER BY r.id`,
     collection,
   );
   removeRevisions(store, db, collection, gone, 'cleared');

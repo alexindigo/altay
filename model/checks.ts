@@ -12,7 +12,7 @@ import {
   runsContain,
   type Token,
 } from './node.ts';
-import { choose, type Revision, view } from './choose.ts';
+import { choose, chooseProps, type Revision, view } from './choose.ts';
 import type { Listing, Phone, PhonePath, Truth, World } from './world.ts';
 
 /** Is `r` an older version of something that `s` was built on? */
@@ -40,6 +40,23 @@ function expiredAroundRestore(w: World, t: Truth): boolean {
     if (proves(d) && d.knew.has(t.rev)) return true;
   }
   return false;
+}
+
+/**
+ * After every step: apps drop a calendar without properties, with all that is
+ * in it. Only the admin may do that (6, 7.2).
+ */
+export function checkPropsStay(w: World): void {
+  for (const node of [w.home, w.facade]) {
+    const had = w.hadProps.get(node.s) ?? new Set<string>();
+    w.hadProps.set(node.s, had);
+    for (const id of node.s.held.keys()) {
+      if (node.view(id).props) had.add(id);
+      else if (had.has(id)) {
+        w.fail('4-props', `${id} has no properties any more at ${node.role}`);
+      }
+    }
+  }
 }
 
 /** Check 4, for one listing given to a phone that sends tokens. */
@@ -270,7 +287,7 @@ function checkAcknowledged(w: World): void {
     for (const [name, list] of names) {
       for (const r of list) held.add(r.rev);
       const c = w.home.choice(id, name);
-      if (c.shown && c.shown.kind !== 'deleted') shown.add(c.shown.rev);
+      if (c.shown?.kind === 'item') shown.add(c.shown.rev);
       for (const r of [...c.candidates, ...c.conflicts]) listed.add(r.rev);
     }
   }
@@ -400,25 +417,34 @@ function checkAccess(w: World): void {
 
 export interface Seen {
   readonly shown: ReadonlyMap<string, string>; // per collection
+  readonly props: ReadonlyMap<string, Position | null>;
   readonly conflicts: ReadonlySet<string>;
   readonly tokens: ReadonlyMap<string, string>;
   /** What every phone would get with its token: names, or a full list. */
-  readonly answers: ReadonlyMap<string, readonly string[] | null>;
+  readonly answers: ReadonlyMap<
+    string,
+    { id: string; names: readonly string[] | null }
+  >;
 }
 
 /** Everything an app can get from Home now. */
 export function seenByApps(w: World): Seen {
   const node = w.home;
   const shown = new Map<string, string>();
+  const props = new Map<string, Position | null>();
   const tokens = new Map<string, string>();
   const conflicts = new Set<string>();
-  const answers = new Map<string, readonly string[] | null>();
+  const answers = new Map<
+    string,
+    { id: string; names: readonly string[] | null }
+  >();
   for (const id of node.s.held.keys()) {
     const v = node.view(id);
     const etags = [...v.visible.values()].map((r) =>
       `${r.name}=${r.rev}~${r.replaces.join('')}`
     );
-    shown.set(id, `${v.props?.rev} ${sorted(etags)}`);
+    shown.set(id, sorted(etags));
+    props.set(id, v.props?.rev ?? null);
     tokens.set(id, JSON.stringify(node.token(id)));
     for (const name of node.s.held.get(id)!.keys()) {
       const { shown, candidates } = node.choice(id, name);
@@ -430,17 +456,39 @@ export function seenByApps(w: World): Seen {
     for (const [path, { token }] of phone.paths) {
       if (!token) continue;
       const names = node.changes(token.id, token as Token);
-      answers.set(`${phone.index} ${path}`, names);
+      answers.set(`${phone.index} ${path}`, { id: token.id, names });
     }
   }
-  return { shown, conflicts, tokens, answers };
+  return { shown, props, conflicts, tokens, answers };
+}
+
+/**
+ * Accepted with amendment 38: a forged event names the properties that are
+ * shown. While it is there that has no effect. Once it is cleared its mark names
+ * them, and then the other ones in conflict with them are shown.
+ */
+function namedByLie(w: World, id: string, props: Position): boolean {
+  return [...w.home.s.cleared.get(id)?.keys() ?? []].some((rev) => {
+    const { kind, marks } = w.truth.get(rev)!;
+    return kind !== 'props' && marks.includes(props);
+  });
 }
 
 /** Clearing at Home: apps get the same as before, and conflicts only go. */
 export function checkClearing(w: World, before: Seen): void {
   const after = seenByApps(w);
+  const others = new Set<string>();
+  for (const [id, old] of before.props) {
+    const now = after.props.get(id);
+    if (now === old) continue;
+    if (now && old && namedByLie(w, id, old)) {
+      others.add(id);
+      w.count('other properties after a forged event was cleared');
+    } else w.fail('8-props', `${id}: ${old}, then ${now}`);
+  }
   for (const what of ['shown', 'tokens'] as const) {
     for (const [id, old] of before[what]) {
+      if (what === 'tokens' && others.has(id)) continue;
       const now = after[what].get(id);
       if (now !== old) w.fail(`8-${what}`, `${id}: ${old}, then ${now}`);
     }
@@ -448,8 +496,9 @@ export function checkClearing(w: World, before: Seen): void {
   for (const rev of after.conflicts) {
     if (!before.conflicts.has(rev)) w.fail('8-new-conflict', rev);
   }
-  for (const [who, old] of before.answers) {
-    const now = after.answers.get(who)!;
+  for (const [who, { id, names: old }] of before.answers) {
+    if (others.has(id)) continue;
+    const now = after.answers.get(who)!.names;
     if (now === null && old !== null) {
       // A phone away since before the version was hidden lists everything once.
       if (old.length === 0) w.fail('8-token', `phone${who} is refused`);
@@ -578,7 +627,11 @@ function checkSameAsBefore(w: World, node: Node): void {
     }
     const marks = new Set([...held, ...back].flatMap((r) => r.replaces));
     const names = Map.groupBy([...held, ...back], (r) => r.name);
-    const shown = [...names.values()].map((l) => choose(l, marks).shown)
+    const shown = [...names.values()].map((l) =>
+      l[0].kind === 'props'
+        ? chooseProps(l, new Set()).shown
+        : choose(l, marks).shown
+    )
       .filter((r) => r !== null);
     const { visible, props } = view(shown);
     const now = node.view(id);
@@ -602,6 +655,10 @@ function checkSameAsBefore(w: World, node: Node): void {
         w.count('cleared version would be back, its winner is a conflict now');
       } else if (is && back.some((r) => newUnderName(w, is, r))) {
         w.count('another event has the name of a cleared one now');
+      } else if (
+        is?.kind === 'props' && then && namedByLie(w, id, then.rev)
+      ) {
+        w.count('other properties since a forged event was cleared');
       } else {
         w.fail('8-differs', `${node.role} shows ${is?.rev}, not ${then?.rev}`);
       }
@@ -635,14 +692,16 @@ function checkNothingLeft(w: World, node: Node): void {
 /**
  * The history is never shorter than 180 days (7.4, row 3): the clean-up removes
  * a version only when both nodes have had it, and something newer, for that long.
- * The newer one may be cleared by now. A deletion can go by itself (row 4).
+ * The newer one may be cleared by now. A deletion can go by itself (row 4), and
+ * properties only because of newer properties.
  */
 export function checkNotTooEarly(w: World, node: Node, rev: Position): void {
   const t = w.truth.get(rev)!;
   if (node.s.cleared.get(t.id)?.has(rev)) return;
   const old = ({ met }: Truth) => met !== null && w.clock - met >= KEEP;
   const newer = [...w.truth.values()]
-    .filter((s) => s.knew.has(rev) || s.marks.includes(rev)); // forged ones
+    .filter((s) => s.knew.has(rev) || s.marks.includes(rev)) // forged ones
+    .filter(({ kind }) => t.kind !== 'props' || kind === 'props');
   if (old(t) && (t.kind === 'deleted' || newer.some(old))) return;
   w.fail('10-early', `${rev} leaves the history of ${node.role} too early`);
 }

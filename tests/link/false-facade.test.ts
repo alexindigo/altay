@@ -420,3 +420,63 @@ Deno.test('after a restore a version that nobody can open only leads to a questi
     assertEquals([...w.given], []);
   });
 });
+
+/** The mark of a conflict that Home never deleted. It names the properties of the calendar, or is one of them itself. */
+const falseMarks = (w: World, id: Id) => {
+  const { rev, mark } = w.home.view(id).props!;
+  const stranger = `${newId()}.9` as const;
+  return [
+    { collection: id, rev: stranger, replaces: [mark] },
+    { collection: id, rev, replaces: [mark] },
+  ];
+};
+
+for (const isRestored of [false, true]) {
+  const when = isRestored ? 'after' : 'without';
+  Deno.test(`a false mark takes the properties of no calendar away, ${when} a restore`, async () => {
+    await withWorld(async (w) => {
+      const id = isRestored ? await putBack(w, true) : await fill(w);
+      const { rev } = w.home.view(id).props!;
+      const [phone] = w.phones;
+      const marks = falseMarks(w, id);
+      w.attack = {
+        ...isRestored ? {} : { hello: claimEmpty },
+        all: ({ removed }) => void removed.cleared.push(...marks),
+      };
+      await again(w);
+      assert(w.home.home!.status.up);
+      const isKnown = w.home.picture.cleared.get(id)?.has(rev) ?? false;
+      assertEquals(isKnown, isRestored); // Home has to believe it then.
+      const hears = async () => {
+        assertEquals(w.home.view(id).props?.rev, rev);
+        const { found, listed } = await w.told('home', phone, P);
+        assertEquals([found, listed.includes(P)], ['there', true]);
+      };
+      await hears();
+      w.attack = null;
+      await w.jump(181);
+      await w.calm();
+      await w.cleanUp('home');
+      await w.calm();
+      await hears();
+    });
+  });
+}
+
+Deno.test('Home takes no mark from the log of the Facade', async () => {
+  await withWorld(async (w) => {
+    const id = await fill(w);
+    const { rev } = w.home.view(id).props!;
+    const at = `${w.facade.store.run}.${2 ** 30}` as const;
+    const [mark] = falseMarks(w, id).slice(1);
+    w.attack = {
+      changes: (page) => {
+        page.entries.push({ at, type: 'cleared', ...mark });
+        page.through = page.head = at;
+      },
+    };
+    await again(w);
+    assertEquals(w.home.view(id).props?.rev, rev);
+    assertEquals(w.home.picture.cleared.size, 0);
+  });
+});

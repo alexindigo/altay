@@ -22,6 +22,7 @@ import {
   share,
   stopSharing,
   viewCollection,
+  withoutProperties,
 } from '#altay/store/admin/collections.ts';
 import {
   deviceName,
@@ -46,6 +47,8 @@ import {
   dump,
   etagOf,
   event,
+  listOf,
+  loseProps,
   propsNamed,
   requireConsistent,
 } from '../store/setup.ts';
@@ -234,6 +237,29 @@ Deno.test('a calendar gets another name and color, and nothing else changes', as
     () => changeCollection(node.store, newId(), { name: 'x' }),
     'not_found',
   );
+});
+
+Deno.test('a calendar that has lost its name gets a new one, and is there again', async () => {
+  const { node, mara, shared } = await family();
+  await using _ = node;
+  const phone = await gadget(node, mara, 'mara');
+  await (await openNamed(node, phone, 'Family')).put('x', event('u'), {});
+  const lost = () => node.store.read(withoutProperties);
+  assertEquals(await lost(), []);
+  loseProps(node.store, shared);
+  const [one, ...more] = await lost();
+  assertEquals([one.id, one.contents, more], [shared, ['events'], []]);
+  // Without a change nothing is made up.
+  await changeCollection(node.store, shared, {});
+  assertEquals((await lost()).length, 1);
+  await changeCollection(node.store, shared, {
+    name: 'Weekends',
+    color: COLOR,
+  });
+  assertEquals(await lost(), []);
+  const again = await openNamed(node, phone, 'Weekends');
+  assertEquals([again.path, again.props.color], [one.name, COLOR]);
+  assertEquals((await listOf(again)).items.length, 1);
 });
 
 Deno.test('what is made in the pages has one kind of contents', async () => {

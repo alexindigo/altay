@@ -444,6 +444,14 @@ Deno.test('tasks', async (t) => {
       assertEquals(await page.has('port 80'), false);
     });
 
+    await task('A calendar that has lost its name gets one', {
+      scenario: 'nameless',
+    }, async (page) => {
+      await page.sees('One calendar has lost its name');
+      await page.click('Give it a name');
+      await page.sees('Save changes');
+    });
+
     await task('Home is full until there is room', {
       scenario: 'home-full',
     }, async (page) => {

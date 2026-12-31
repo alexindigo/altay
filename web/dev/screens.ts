@@ -212,6 +212,7 @@ export const screens: Screen[] = [
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
   extra('x-false-marks', 'False information', '#/server', 'false-marks'),
   extra('x-home-full', 'Home full', '#/', 'home-full'),
+  extra('x-nameless', 'A calendar without a name', '#/', 'nameless'),
   extra(
     'x-false-marks-down',
     'False information, and now nobody answers',
