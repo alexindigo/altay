@@ -248,3 +248,18 @@ Deno.test('a calendar without a name is in the overview until it has one', () =>
   call(`PATCH /collections/${one.collection.id}`, { name: 'Family' });
   assertEquals(all(), []);
 });
+
+Deno.test('only a name or a color repairs it', () => {
+  const { call } = start('nameless');
+  const all = () => (call('GET /overview') as Overview).attention;
+  call('PATCH /collections/weekends', {});
+  assertEquals(all().length, 1);
+  call('PATCH /collections/weekends', { color: '#7a4b9a' });
+  assertEquals(all(), []);
+});
+
+Deno.test('a calendar without a name can be deleted', () => {
+  const { call } = start('nameless');
+  call('DELETE /collections/weekends');
+  assertEquals((call('GET /overview') as Overview).attention, []);
+});

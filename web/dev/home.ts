@@ -310,11 +310,9 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     const all: Attention[] = [];
     const { certificate, link, recovery } = home;
     if (home.isFull) all.push({ kind: 'home-full' });
-    if (home.nameless !== null) {
-      const { id, name, color, contents } = find(
-        home.collections,
-        home.nameless,
-      );
+    const nameless = home.collections.find(({ id }) => id === home.nameless);
+    if (nameless !== undefined) {
+      const { id, name, color, contents } = nameless;
       const collection = { id, name, color, contents };
       all.push({ kind: 'nameless', collection });
     }
@@ -683,7 +681,8 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       const one = find(home.collections, id);
       if (name !== undefined) one.name = need(name, 'name');
       if (color !== undefined) one.color = color;
-      if (home.nameless === one.id) home.nameless = null;
+      const isChanged = name !== undefined || color !== undefined;
+      if (isChanged && home.nameless === one.id) home.nameless = null;
       return collectionView(one);
     },
     'DELETE /collections/:id': (_, id) => {
