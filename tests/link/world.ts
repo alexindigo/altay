@@ -45,6 +45,7 @@ import {
 } from '../store/setup.ts';
 import * as admin from './admin.ts';
 import {
+  checkPropsStay,
   checkRemovedDevices,
   checkSameState,
   checkSettled,
@@ -488,6 +489,7 @@ export class World implements Names {
       else if (!old.has(one.rev)) this.#stored(role, one.rev);
     }
     const now = new Set(all.map(({ rev }) => rev));
+    checkPropsStay(this, node, before);
     if (role === 'home' || !this.#wasShortened) {
       checkNotTooEarly(this, node, before);
     }
@@ -644,6 +646,7 @@ export class World implements Names {
       `conflict deleted${this.network.up ? '' : ', link down'}` +
         (this.paired ? '' : ', no Facade'),
     );
+    if (name === PROPS) this.count('conflict of properties deleted');
     this.note(`    conflict ${rev} is deleted, ${winner.rev} beats it`);
   }
 
@@ -1974,7 +1977,7 @@ export class World implements Names {
     await this.abandon();
   }
 
-  /** Two phones at the two nodes change one event without the link. */
+  /** Two phones at the two nodes change one event without the link, or the properties of the calendar. */
   async #clash(a: number, b: number, c: number): Promise<void> {
     const [one, two] = [this.phones[a % 3], this.phones[(a + 1 + b % 2) % 3]];
     if (one.wait || two.wait) return;
@@ -1985,7 +1988,14 @@ export class World implements Names {
     const items = [...one.paths.get(path)?.items.keys() ?? []];
     const name = items.length > 0 ? items[b % items.length] : `n${b % 4}`;
     const uid = c % 5 === 0 ? `invite${b % 2}` : undefined;
+    const isAboutProps = (b >> 5) % 4 === 0;
     for (const phone of (a >> 4) % 2 ? [one, two] : [two, one]) {
+      if (isAboutProps) {
+        await this.setProps(phone, path);
+        this.time.advance(1000);
+        await idle();
+        continue;
+      }
       const other = c % 5 === 0 && phone === two ? `${name}z` : name;
       if ((a >> 6) % 7 === 0 && phone === two) this.erase(phone, path, other);
       else this.edit(phone, path, other, uid);

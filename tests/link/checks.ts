@@ -5,7 +5,7 @@ import type { Id, Position } from '#altay/contract/ids.ts';
 import type { Role } from '#altay/store/log.ts';
 import { covers, tokenOf } from '#altay/store/token.ts';
 import { endedByClearing } from './cleared.ts';
-import type { SimNode } from './node.ts';
+import type { Picture, SimNode } from './node.ts';
 import {
   type Copy,
   DAY,
@@ -136,6 +136,20 @@ function absenceExplained(
   return [...w.truth.values()].some((t) =>
     (t.kind === 'deleted' || t.name !== name) && !gone(t) && t.knew.has(s)
   );
+}
+
+/** After every commit: apps drop a calendar without properties, with all that is in it. Only the admin may do that. */
+export function checkPropsStay(
+  w: World,
+  node: SimNode,
+  before: Picture,
+): void {
+  for (const id of before.held.keys()) {
+    if (node.picture.removedCollections.has(id)) continue;
+    if (node.view(id, before).props === null) continue;
+    if (node.view(id).props !== null) continue;
+    w.fail('4-props', `${id} has no properties any more at ${node.role}`);
+  }
 }
 
 /** Splits check 4 by cause, so that one cause does not hide another. */
