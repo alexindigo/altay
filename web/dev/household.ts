@@ -790,6 +790,11 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     },
   }),
   'false-marks': () => ({ link: { ...healthy(), problem: 'false-marks' } }),
+  'false-marks-down': () => {
+    const base = down();
+    const link = { ...base.link as Linked, problem: 'false-marks' as const };
+    return { ...base, link };
+  },
   'storage-full-down': () => ({ link: stopped('storage-full') }),
   version: () => ({ link: stopped('version') }),
   refused: () => ({ link: stopped('refused') }),

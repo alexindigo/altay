@@ -212,6 +212,12 @@ export const screens: Screen[] = [
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
   extra('x-false-marks', 'False information', '#/server', 'false-marks'),
   extra('x-home-full', 'Home full', '#/', 'home-full'),
+  extra(
+    'x-false-marks-down',
+    'False information, and now nobody answers',
+    '#/',
+    'false-marks-down',
+  ),
   extra('x-version-home', 'Different versions', '#/', 'version'),
   extra('x-version', 'Different versions: the server', '#/server', 'version'),
   extra('x-refused-home', 'Not accepted', '#/', 'refused'),

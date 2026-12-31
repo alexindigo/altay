@@ -316,6 +316,11 @@ Deno.test('a link that is down says what is true: only who gets no answer is out
         'The public server cannot be reached',
       );
     }
+    // What was wrong before is still known, but now nobody answers.
+    const gone = { ...link, unanswered: true };
+    const { look, title: now } = describeLink(gone, NOW, formats);
+    assertEquals([look, now], ['down', 'The public server cannot be reached']);
+    assertEquals(downWords(gone).includes('can be reached again'), true);
   }
 });
 
