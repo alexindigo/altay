@@ -5,8 +5,10 @@
 import {
   type Choice,
   choose,
+  chooseProps,
   type CollectionView,
   type Cut,
+  type Kind,
   marksFor,
   MAX_MARKS,
   type Mutation,
@@ -445,6 +447,10 @@ export class Node {
   }
 
   choice(id: string, name: string): Choice {
+    if (name === PROPS && this.mutation !== 78) {
+      const cleared = new Set(this.clearedMarks(id));
+      return chooseProps(this.revisions(id, name), cleared, this.mutation);
+    }
     return choose(
       this.revisions(id, name),
       this.marksAt(id, name),
@@ -525,7 +531,10 @@ export class Node {
     if (!record) return 401;
     const id = record.access[path];
     if (!id) return 'not in keyring';
-    if (!this.view(id).props) return 404;
+    // Nobody has removed it, so an app must not hear that it is gone.
+    if (!this.view(id).props) {
+      return this.s.removedCollections.has(id) ? 404 : 503;
+    }
     this.sealFor = this.role === 'home'
       ? this.s.roots.get(id)!.seals
       : record.seals[id];
@@ -723,6 +732,18 @@ export class Node {
     return { status: 200, rev };
   }
 
+  /** The Facade was taken over: a version of any kind that names what it likes. */
+  forgeAny(id: string, kind: Kind, replaces: readonly Position[]): Position {
+    const name = kind === 'props' ? PROPS : 'forged';
+    const rev = this.create(
+      { collection: id, name, kind, uidTag: null, body: 0, invalid: false },
+      { replaces, base: [] },
+      0,
+    );
+    this.refresh();
+    return rev;
+  }
+
   /**
    * What somebody who took over the Facade can write: a version that claims to
    * replace all that is shown under these other names, and `more`, and loses.
@@ -733,11 +754,15 @@ export class Node {
     name: string,
     others: readonly string[],
     more: readonly Position[] = [], // also those that do not exist yet
+    overProps = false, // it names the properties too
   ): Position | null {
     const to = this.open(device, path);
     if ('status' in to) return null;
-    const { visible } = this.view(to.id);
-    const over = others.map((n) => visible.get(n)!);
+    const { visible, props } = this.view(to.id);
+    const over = [
+      ...overProps ? [props!] : [],
+      ...others.map((n) => visible.get(n)!),
+    ];
     const { uidTag } = visible.get(name)!;
     const rev = this.create(
       {
@@ -1725,7 +1750,9 @@ export class Node {
       this.name(id, more, late);
     }
     this.s.cleared.set(id, all);
-    const gone = held.filter((r) => cleared.has(r.rev));
+    // What is shown stays until something else can be shown (7.4).
+    const props = this.choice(id, PROPS).shown;
+    const gone = held.filter((r) => cleared.has(r.rev) && r !== props);
     if (this.mutation === 51 || this.mutation === 69) {
       const marks = new Set([...all.values()].flat());
       gone.push(
@@ -1763,7 +1790,7 @@ export class Node {
     const held = [...this.s.held.get(id)?.values() ?? []].flat();
     const named = this.s.named.get(id);
     return held.filter((r) =>
-      this.sharedFor(r, KEEP) &&
+      r.kind !== 'props' && this.sharedFor(r, KEEP) &&
       this.clock() - (named?.get(r.rev) ?? Infinity) >= KEEP
     ).map((r) => r.rev);
   }
@@ -1865,7 +1892,7 @@ export class Node {
       const marks = new Set(list.flatMap((r) => r.replaces));
       const all = [...list];
       for (const [other, revs] of this.s.held.get(id)!) {
-        if (other === name || this.mutation === 28) continue;
+        if (other === name || this.mutation === 28 || other === PROPS) continue;
         all.push(...revs.filter((r) => marks.has(r.rev)));
       }
       const last = this.lastChange(id, all);
@@ -1905,6 +1932,16 @@ export class Node {
    * Row 3: the history. The days also count from when it was shared itself: a
    * forged version can name one that is written long after it.
    */
+  /** Since when newer properties have been shared. They leave the history only because of these. */
+  private propsSince(id: string, r: Revision): number | undefined {
+    if (this.choice(id, PROPS).shown === r) return undefined;
+    const since = this.revisions(id, PROPS)
+      .filter((one) => one !== r && one.replaces.includes(r.rev))
+      .map((one) => this.s.shared.get(one.rev))
+      .filter((at) => at !== undefined);
+    return since.length > 0 ? Math.min(...since) : undefined;
+  }
+
   private removeHistory(id: string, time: number): void {
     const s = this.s;
     const marks = this.marksIn(id);
@@ -1912,7 +1949,9 @@ export class Node {
     const gone = new Set<Position>();
     for (const list of s.held.get(id)!.values()) {
       for (const r of list) {
-        const since = replaced.get(r.rev);
+        const since = r.kind === 'props' && this.mutation !== 80
+          ? this.propsSince(id, r)
+          : replaced.get(r.rev);
         if (!marks.has(r.rev) || since === undefined) continue;
         const own = this.mutation === 74 ? 0 : time;
         if (this.sharedFor(r, own) && this.clock() - since >= time) {

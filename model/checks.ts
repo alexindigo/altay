@@ -12,7 +12,7 @@ import {
   runsContain,
   type Token,
 } from './node.ts';
-import { choose, type Revision, view } from './choose.ts';
+import { choose, chooseProps, type Revision, view } from './choose.ts';
 import type { Listing, Phone, PhonePath, Truth, World } from './world.ts';
 
 /** Is `r` an older version of something that `s` was built on? */
@@ -40,6 +40,23 @@ function expiredAroundRestore(w: World, t: Truth): boolean {
     if (proves(d) && d.knew.has(t.rev)) return true;
   }
   return false;
+}
+
+/**
+ * After every step: apps drop a calendar without properties, with all that is
+ * in it. Only the admin may do that (6, 7.2).
+ */
+export function checkPropsStay(w: World): void {
+  for (const node of [w.home, w.facade]) {
+    const had = w.hadProps.get(node.s) ?? new Set<string>();
+    w.hadProps.set(node.s, had);
+    for (const id of node.s.held.keys()) {
+      if (node.view(id).props) had.add(id);
+      else if (had.has(id)) {
+        w.fail('4-props', `${id} has no properties any more at ${node.role}`);
+      }
+    }
+  }
 }
 
 /** Check 4, for one listing given to a phone that sends tokens. */
@@ -270,7 +287,7 @@ function checkAcknowledged(w: World): void {
     for (const [name, list] of names) {
       for (const r of list) held.add(r.rev);
       const c = w.home.choice(id, name);
-      if (c.shown && c.shown.kind !== 'deleted') shown.add(c.shown.rev);
+      if (c.shown?.kind === 'item') shown.add(c.shown.rev);
       for (const r of [...c.candidates, ...c.conflicts]) listed.add(r.rev);
     }
   }
@@ -578,7 +595,11 @@ function checkSameAsBefore(w: World, node: Node): void {
     }
     const marks = new Set([...held, ...back].flatMap((r) => r.replaces));
     const names = Map.groupBy([...held, ...back], (r) => r.name);
-    const shown = [...names.values()].map((l) => choose(l, marks).shown)
+    const shown = [...names.values()].map((l) =>
+      l[0].kind === 'props'
+        ? chooseProps(l, new Set()).shown
+        : choose(l, marks).shown
+    )
       .filter((r) => r !== null);
     const { visible, props } = view(shown);
     const now = node.view(id);

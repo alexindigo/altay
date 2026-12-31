@@ -19,6 +19,7 @@ import {
   checkCleared,
   checkClearing,
   checkNotTooEarly,
+  checkPropsStay,
   checkRemovedDevices,
   checkSettled,
   judgeListing,
@@ -283,6 +284,8 @@ export class World implements Hooks {
   private pairing = 1;
   private serial = 0;
   private refusals = 0;
+  /** Which collections had properties, by the state of a node: a new one begins anew. */
+  readonly hadProps = new WeakMap<object, Set<string>>();
   private shortening = false; // the Facade runs out of space
   private readonly forged = new Set<Position>();
   private offsets: Record<Role, number> = { home: 0, facade: 0 };
@@ -933,6 +936,7 @@ export class World implements Hooks {
     this.link.react();
     this.answerWaits();
     checkRemovedDevices(this);
+    checkPropsStay(this);
   }
 
   /** Delivers in order until nothing is left. */
@@ -1230,7 +1234,9 @@ export class World implements Hooks {
       (_, i) => `${run}.${s.seq + 1 + i}`,
     );
     this.note(`forged at the Facade: ${path}/${name} over ${others}`);
-    if (this.facade.forge(phone.device, path, name, others, next)) {
+    const overProps = (index >> 4) % 3 === 0;
+    if (overProps) this.count('forged version that names the properties');
+    if (this.facade.forge(phone.device, path, name, others, next, overProps)) {
       this.count('forged version that replaces other events');
     }
     if (next.length === 0) return;

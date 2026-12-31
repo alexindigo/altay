@@ -68,6 +68,9 @@ const RULES: Readonly<Record<number, string>> = {
   75: 'what a mark names later counts from the cleared version too',
   76: 'a new version gets a position that a forged one names',
   77: 'a node forgets which positions a version named that it cleaned up',
+  78: 'an event can replace the properties of its calendar',
+  79: 'no properties are shown when each version of them is replaced',
+  80: 'the clean-up takes properties for the sake of an event',
 };
 
 const LIMIT = 60_000;
@@ -453,6 +456,43 @@ function cleanedByOne(mutation: Mutation): World {
   return w;
 }
 
+/** Two forged versions of the properties name each other and the good one, and half a year passes. */
+function propsInCircle(mutation: Mutation): World {
+  const w = begin(mutation, true);
+  const f = w.phones[1];
+  const id = w.home.s.paths.get('p0')!;
+  const { rev } = w.home.view(id).props!;
+  w.facade.access(f.device, 'p0');
+  const { run, s } = w.facade;
+  const [one, two] = [`${run}.${s.seq + 1}`, `${run}.${s.seq + 2}`];
+  w.facade.skips = false;
+  w.facade.forgeAny(id, 'props', [rev, two]);
+  w.facade.forgeAny(id, 'props', [rev, one]);
+  w.calm();
+  w.settle();
+  return w;
+}
+
+/** An unverified change of the properties, above a forged event that names the good ones since half a year. */
+function propsUnderEvent(mutation: Mutation): World {
+  const w = begin(mutation, true);
+  const f = w.phones[1];
+  f.at = 'facade';
+  const id = w.home.s.paths.get('p0')!;
+  const { rev } = w.home.view(id).props!;
+  w.facade.access(f.device, 'p0');
+  w.facade.forgeAny(id, 'item', [rev]);
+  w.calm();
+  w.setLink(false);
+  w.setProps(f, 'p0', true);
+  w.jump(181);
+  w.cleanUp('facade');
+  w.setLink(true);
+  w.calm();
+  w.settle();
+  return w;
+}
+
 /** Fixed sequences for what random steps hardly ever hit. */
 const FIXED: Readonly<Record<number, (mutation: Mutation) => World>> = {
   18: backupDuringImport,
@@ -469,6 +509,8 @@ const FIXED: Readonly<Record<number, (mutation: Mutation) => World>> = {
   74: namedBeforeWritten,
   75: namedBeforeWritten,
   77: cleanedByOne,
+  79: propsInCircle,
+  80: propsUnderEvent,
 };
 
 for (const [key, rule] of Object.entries(RULES)) {

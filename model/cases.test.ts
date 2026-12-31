@@ -2117,3 +2117,58 @@ Deno.test('80 a backup without a deletion, and right after it one with it', () =
   bothShow(w, 'x', undefined);
   settled(w);
 });
+
+/** Half a year with everything that cleans up. */
+function halfAYear(w: World): void {
+  w.jump(181);
+  w.calm();
+  cleanBoth(w);
+}
+
+Deno.test('81 nothing forged makes a calendar disappear', () => {
+  for (const what of ['item', 'deleted', 'circle', 'both'] as const) {
+    const { w, h, f } = apartClearing();
+    w.setLink(true);
+    syncAll(w);
+    const id = w.home.s.paths.get(P)!;
+    const { rev } = w.home.view(id).props!;
+    w.facade.access(f.device, P); // chooses its key
+    if (what === 'item' || what === 'both') {
+      w.facade.forgeAny(id, 'item', [rev]);
+    }
+    if (what === 'deleted') w.facade.forgeAny(id, 'deleted', [rev]);
+    if (what === 'circle' || what === 'both') {
+      const { run, s } = w.facade;
+      const [one, two] = [`${run}.${s.seq + 1}`, `${run}.${s.seq + 2}`];
+      w.facade.skips = false; // a Facade that was taken over need not
+      w.facade.forgeAny(id, 'props', [rev, two]);
+      w.facade.forgeAny(id, 'props', [rev, one]);
+    }
+    const isThere = () => {
+      const [here, there] = [w.home, w.facade].map((n) =>
+        n.view(id).props?.rev
+      );
+      check(here === there, `${here} at Home, ${there} at the Facade`, w);
+      // Of a circle one version is as good as another.
+      const isGood = here === rev || what === 'circle' || what === 'both';
+      check(here !== undefined && isGood, `${here} instead of ${rev}`, w);
+      w.sync(h, P);
+      check(h.paths.has(P), 'the phone has lost the calendar', w);
+    };
+    w.calm();
+    isThere();
+    w.clear(0);
+    w.calm();
+    isThere();
+    halfAYear(w);
+    isThere();
+    // A change of the color ends it.
+    w.setProps(h, P);
+    const made = w.home.view(id).props!.rev;
+    check(made !== rev, 'not changed', w);
+    w.calm();
+    halfAYear(w);
+    check(w.facade.view(id).props?.rev === made, 'not at the Facade', w);
+    settled(w);
+  }
+});

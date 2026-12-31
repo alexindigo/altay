@@ -84,6 +84,27 @@ export function choose(
   return { shown, candidates, conflicts };
 }
 
+/**
+ * 7.2 for the properties of one collection. Only other properties replace them,
+ * or a cleared mark, and one of them always wins: without properties a calendar
+ * does not exist, and apps would drop it. `cleared` are the marks of cleared
+ * conflicts.
+ */
+export function chooseProps(
+  held: readonly Revision[],
+  cleared: ReadonlySet<Position>,
+  mutation: Mutation = 0,
+): Choice {
+  const over = new Set(
+    held.flatMap((r) => r.replaces.filter((p) => p !== r.rev)),
+  );
+  const last = held.filter((r) => !over.has(r.rev));
+  const choice = choose(last, cleared, mutation);
+  if (mutation === 79) return choice;
+  const shown = choice.shown ?? best(last, mutation) ?? best(held, mutation);
+  return { ...choice, shown };
+}
+
 /** Section 7.3 for the shown revisions of one collection. */
 export function view(
   shown: readonly Revision[],
