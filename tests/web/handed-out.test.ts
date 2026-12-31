@@ -115,3 +115,14 @@ Deno.test('a page that the browser brings back has nothing of it', async () => {
   assertEquals([held(), navigation.guarded()], [null, false]);
   assertEquals(navigation.place.get(), '#/devices/new');
 });
+
+Deno.test('an answer that comes after signing out is thrown away', async () => {
+  const { begin, answer, held, handedOut, navigation, hashes } = start();
+  const made = begin();
+  // Signing out leaves the address as it is.
+  handedOut.end();
+  answer.resolve(setupOf('new'));
+  await made;
+  assertEquals([held(), hashes().at(-1)], [null, '#/devices/old']);
+  assertEquals(navigation.guarded(), false);
+});

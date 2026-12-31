@@ -12,7 +12,7 @@ import type { Formats } from './format.ts';
 const MINUTE = 60_000;
 
 export type LinkView = {
-  /** `first`: Home has not been there yet, so nothing is known. `waits`: for something at Home. */
+  /** `first`: Home has not been there yet, so nothing is known. `waits`: the server answers, but something has to be done. */
   look: 'local' | 'linked' | 'first' | 'waits' | 'down' | 'retry';
   title: string;
   status: string;
@@ -100,9 +100,12 @@ export function describeLink(
     };
   }
   if (isDown) {
+    const { answered } = link.problem === null
+      ? { answered: undefined }
+      : problemWords[link.problem];
     return {
-      look: link.checking ? 'retry' : 'down',
-      title: 'The public server cannot be reached',
+      look: link.checking ? 'retry' : answered ? 'waits' : 'down',
+      title: answered ?? 'The public server cannot be reached',
       status: link.checking ? 'Trying now' : since,
       record,
     };
@@ -135,21 +138,29 @@ function checkedAgo(last: Timestamp | null, now: Timestamp): string {
 
 export const problemWords: Record<
   LinkProblem,
-  { title: string; text: string }
+  {
+    title: string;
+    text: string;
+    /** What the state says while nothing crosses, if the public server has answered. Without it, it is out of reach. */
+    answered?: string;
+  }
 > = {
   'storage-full': {
     title: 'The public server is out of space',
     text:
       'New changes cannot be saved there. Changes waiting to reach Home are safe. Make space on that machine.',
+    answered: 'Syncing waits for space on the public server',
   },
   version: {
-    title: 'The two servers need the same version',
+    title: 'Update Altay',
     text:
-      'Update Altay at home and on the public server. Until then both keep serving apps, but changes do not cross.',
+      'Bring it to the same version at home and on the public server. Until then both keep serving apps, but changes do not cross.',
+    answered: 'The two servers need the same version of Altay',
   },
   refused: {
     title: 'The public server does not accept this Home',
     text: 'Remove the pairing and pair a fresh public server.',
+    answered: 'The public server has to be paired again',
   },
   'no-address': {
     title: 'Home needs the address of the public server',
@@ -165,13 +176,33 @@ export const problemWords: Record<
     title: 'The two servers do not understand each other',
     text:
       'The public server gave an answer that Home does not understand. Restart Altay on both machines.',
+    answered: 'The two servers are not syncing',
   },
   'false-marks': {
     title: 'Home ignored something from the public server',
     text:
       'It sent removals or changes that Home never made, and Home did not use them. Somebody may have access to that machine: remove the pairing and pair a fresh public server.',
+    answered: 'The two servers are not syncing',
   },
 };
+
+/** Below the state of a link that is down: what still works, and what happens next. */
+export function downWords(
+  { problem, waits, checking, nextCheck }: Paired,
+): string {
+  if (waits !== null) return waitWords[waits].text;
+  const isAnswered = problem !== null &&
+    problemWords[problem].answered !== undefined;
+  const now = isAnswered
+    ? 'Home still works, but changes do not go between home and away.'
+    : 'Home still works. Phones can send edits, but some calendars may not refresh until the public server can be reached again.';
+  const next = checking
+    ? 'Altay is trying to reach the public server now.'
+    : nextCheck === null
+    ? null
+    : 'Altay tries again by itself.';
+  return next === null ? now : `${now} ${next}`;
+}
 
 /** The public server answers, so nobody says that it is out of reach. */
 export const waitWords: Record<
@@ -202,7 +233,7 @@ export const waitWords: Record<
   },
 };
 
-type Paired = Exclude<Link, { state: 'none' }>;
+export type Paired = Exclude<Link, { state: 'none' }>;
 
 export type LinkNotice = {
   title: string;

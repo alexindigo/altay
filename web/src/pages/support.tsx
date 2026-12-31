@@ -52,7 +52,7 @@ export const FOLLOW = 3000;
 
 /**
  * Reads at once, and again when `live`, but not while nobody looks: every half minute, or after the time that `pause`
- * says for what is there now. That time begins with the call before, so one that hangs holds up nothing.
+ * says for what is there now. Whoever comes back to the page gets a new answer at once.
  */
 export function useResource<T>(
   read: (call: Call) => Promise<T>,
@@ -64,13 +64,14 @@ export function useResource<T>(
   void resource.load();
   if (options.live) {
     const { pause = () => REFRESH } = options;
+    const isSeen = () => document.visibilityState === 'visible';
     const refresh = () => {
-      if (document.visibilityState === 'visible') void resource.load();
+      if (isSeen()) void resource.load();
     };
     let timer: ReturnType<typeof setTimeout>;
     const next = () => {
       timer = setTimeout(() => {
-        refresh();
+        if (isSeen()) void resource.poll();
         next();
       }, pause(resource.store.get()));
     };
@@ -85,6 +86,7 @@ export function useResource<T>(
     data: () => state().data,
     problem: () => state().problem,
     load: resource.load,
+    expire: resource.expire,
     accept: resource.accept,
   };
 }

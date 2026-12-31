@@ -634,6 +634,19 @@ Deno.test('handover', async (t) => {
       assertEquals(await styleOfDone(page), 'primary');
     });
 
+    await step('also after the profile was loaded', {
+      scenario: 'local',
+    }, async (page) => {
+      await page.click('Set up iPhone');
+      await page.title('Connect iPhone');
+      await load(page);
+      await page.sees('Profile loaded');
+      await page.click('Set it up by hand instead');
+      await signIn(page);
+      await page.sees('Choose Done when everything has arrived.');
+      await page.sees(LINES[0]);
+    });
+
     await step('after the profile was loaded, the page can load again', {
       scenario: 'unconnected-local',
       hash: '#/devices/mara-new',
@@ -752,6 +765,35 @@ Deno.test('handover', async (t) => {
       await page.fill('Web password', 'example');
       await page.click('Sign in');
       await page.title("Jun's Android phone");
+      assertEquals(await page.has(LINES[0]), false);
+    });
+
+    await step('signing out while Home still makes the password', {
+      scenario: 'local',
+    }, async (page) => {
+      // Home has made it, and only the answer is late.
+      await page.evaluate(`(() => {
+        const real = fetch;
+        window.fetch = async (...asked) => {
+          window.fetch = real;
+          const answer = await real(...asked);
+          await new Promise((done) => window.letGo = done);
+          return answer;
+        };
+      })()`);
+      await page.click('Set up DAVx5');
+      await page.waitFor('window.letGo');
+      await page.evaluate(`document.querySelector('.account summary').click()`);
+      await page.click('Sign out');
+      await page.sees('Close this setup?');
+      await page.click('Close setup');
+      await page.title('Sign in at home');
+      await page.release();
+      await page.sees('was added.');
+      await page.fill('Username', 'mara');
+      await page.fill('Web password', 'example');
+      await page.click('Sign in');
+      await page.title('Add a device');
       assertEquals(await page.has(LINES[0]), false);
     });
 

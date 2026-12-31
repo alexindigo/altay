@@ -46,7 +46,7 @@ import type { Store } from '#altay/store/store.ts';
 import type { CertificateAtHome } from './certificate-at-home.ts';
 import { atPairing, atUnpairing } from './key-change.ts';
 import { LinkLog, logWake } from './link-log.ts';
-import { Asked, downSince } from './link-trouble.ts';
+import { Asked, downSince, standsStill, Standstill } from './link-trouble.ts';
 import { kindOf, type Log } from './log.ts';
 import type { Notify } from './settings.ts';
 
@@ -287,6 +287,7 @@ class Running {
   readonly #where: Where;
   #lastProblem: LinkProblem | null = null;
   readonly #asked: Asked;
+  readonly #standstill = new Standstill();
 
   constructor(
     store: LinkStore,
@@ -395,13 +396,16 @@ class Running {
 
   /** Returns since when, if it is worth a word. */
   #noteDown(status: LinkStatus): number | null {
-    // Somebody has to act, so this is worth a word at once. But nobody was out of reach.
-    if (waitsFor(status.problem) !== null) {
-      this.#history.note('unknown', status.since);
-      return status.since;
-    }
-    const since = downSince(status, Date.now(), this.#asked.isOpen);
-    if (since !== null) this.#history.note('down', since);
+    const now = Date.now();
+    const isStanding = standsStill(status);
+    this.#standstill.note(isStanding, now);
+    // When somebody has to act at Home, that is worth a word at once.
+    const isDown = waitsFor(status.problem) !== null ||
+      downSince(status, now, this.#asked.isOpen) !== null;
+    if (!isDown) return null;
+    const since = this.#standstill.from(status.since);
+    // Nobody was out of reach while the link only stood still.
+    this.#history.note(isStanding ? 'unknown' : 'down', since);
     return since;
   }
 }

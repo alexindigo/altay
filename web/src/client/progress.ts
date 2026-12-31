@@ -19,10 +19,15 @@ export type Progress =
 
 export const WAITING: Progress = { step: 'waiting' };
 
-/** `device`: what Home says now. Returns `before` itself when that is nothing new. The first sign-in stays. */
+/**
+ * `device`: what Home says now. Returns `before` itself when that is nothing new. The first sign-in stays. `isByHand`:
+ * somebody has looked at the password. Home cannot tell which of the two accounts has signed in, so the second one may
+ * still need it.
+ */
 export function progressOf(
   device: Pick<MyDevicePage, 'lastSeen' | 'profile'> | null,
   before: Progress = WAITING,
+  isByHand = false,
 ): Progress {
   if (device === null || before.step === 'connected') return before;
   const loaded = device.profile?.loaded ?? null;
@@ -30,7 +35,7 @@ export function progressOf(
     return {
       step: 'connected',
       at: device.lastSeen,
-      byProfile: loaded !== null,
+      byProfile: loaded !== null && !isByHand,
     };
   }
   if (loaded === null) return before.step === 'waiting' ? before : WAITING;

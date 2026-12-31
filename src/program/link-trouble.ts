@@ -1,5 +1,6 @@
 // When a link that fails is worth a word. Home checks in from time to time, so one try that fails is nothing that anybody
 // has to know: the next one comes soon, and until then everybody has what they had.
+import type { LinkProblem } from '#altay/link/failure.ts';
 import type { LinkStatus } from '#altay/link/home.ts';
 
 /** Then at least one of the usual visits is missing too. */
@@ -50,4 +51,46 @@ export function downSince(
   const isLong = now - since >= LONG_MS;
   const isWaiting = waitingSince !== null && now - waitingSince > WAITING_MS;
   return stopped || isAsked || isLong || isWaiting ? since : null;
+}
+
+/** With these the Facade was there and has answered, and still nothing crosses. */
+const ANSWERED: ReadonlySet<LinkProblem> = new Set<LinkProblem>([
+  'facade-full',
+  'home-full',
+  'version',
+  'refused',
+  'failed',
+  'unrecoverable',
+  'false-marks',
+  'unexpected-rollback',
+]);
+
+export function standsStill(
+  { cause, problem }: Pick<LinkStatus, 'cause' | 'problem'>,
+): boolean {
+  return problem !== null && ANSWERED.has(problem) && cause !== null &&
+    cause.call !== 'connect';
+}
+
+/**
+ * When the link began to stand still, and when that was over. `since` of the status cannot say it: that is when the last
+ * good visit ended, also if nobody was there at first and something else is wrong now.
+ */
+export class Standstill {
+  #began: number | null = null;
+  #ended = 0;
+
+  /** With every change of the status. */
+  note(isStanding: boolean, now: number): void {
+    if (isStanding) this.#began ??= now;
+    else if (this.#began !== null) {
+      this.#began = null;
+      this.#ended = now;
+    }
+  }
+
+  /** When the present state began. */
+  from(since: number): number {
+    return Math.max(since, this.#began ?? this.#ended);
+  }
 }

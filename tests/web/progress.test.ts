@@ -34,6 +34,8 @@ Deno.test('who types the password is not told that nothing is left to do', () =>
   const byHand = progressOf({ lastSeen: 7, profile: null });
   assertEquals(byHand, { step: 'connected', at: 7, byProfile: false });
   assertEquals(progressOf(seen(7, null)), byHand);
+  // They loaded the profile first, and then chose to type.
+  assertEquals(progressOf(seen(7, 5), WAITING, true), byHand);
 });
 
 const time = (at: number) => `T${at}`;
