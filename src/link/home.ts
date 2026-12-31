@@ -491,12 +491,14 @@ export class HomeLink {
     const { signal } = this.#stop;
     this.#set({ stopped: false, unrecoverable: [] });
     const from = this.#timing.steady();
+    // Before the connection, which can take long: what comes from now on may be left for the next visit.
     const goal = new Goal(this.#store.head());
+    const begun = this.#timing.now();
     const asked = this.#needsAnswered;
     try {
       const pause = await this.#transport.visit(async (bare) => {
         const calls = this.#watched(bare);
-        const turn = this.#turns(calls, goal);
+        const turn = this.#turns(calls, goal, begun);
         await turn();
         // Early, so that it has its place in every visit, however short that is.
         const pause = await this.#errand(calls);
@@ -544,10 +546,9 @@ export class HomeLink {
 
   /**
    * One page in each direction, so that neither waits for the end of the other. The order of calls is one that the rules
-   * have always allowed: `hello` if needed, `changes`, `push`.
+   * have always allowed: `hello` if needed, `changes`, `push`. `begun`: when the goal was set.
    */
-  #turns(calls: LinkCalls, goal: Goal): () => Promise<void> {
-    const begun = this.#timing.now();
+  #turns(calls: LinkCalls, goal: Goal, begun: number): () => Promise<void> {
     return async () => {
       let hasBegunAgain = false;
       while (true) {

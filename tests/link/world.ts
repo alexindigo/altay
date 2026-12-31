@@ -2248,7 +2248,8 @@ export class World implements Names {
       this.home.home!.status.checking && !this.network.isStuck() &&
       this.failures.length === 0;
     if (!isGoingOn()) return;
-    let messages = 0;
+    /** Requests and answers by their call. A copy that `repeat` has made is no message of the two sides. */
+    const messages = new Set<string>();
     for (let i = 0; isGoingOn(); i++) {
       const phone = savers[(a + i) % Math.max(1, savers.length)];
       const path = [...phone?.paths.keys() ?? []][b % 2];
@@ -2258,7 +2259,9 @@ export class World implements Names {
         await this.after();
       }
       const [next] = this.network.queue;
-      const isOfCall = next !== undefined && next.name !== 'wake';
+      if (next !== undefined && next.name !== 'wake') {
+        messages.add(`${next.to} ${next.id}`);
+      }
       if (this.network.queue.length > 0) await this.deliver();
       else {
         // Home stays for a moment, and somebody always comes before that is over.
@@ -2269,10 +2272,10 @@ export class World implements Names {
       const isFull = wasFull ||
         this.network.fullExchanges > fullExchanges;
       const limit = most + (isFull ? whole : 0);
-      if (isOfCall && ++messages > limit) {
-        this.fail(
+      if (messages.size > limit) {
+        return this.fail(
           '5-busy',
-          `after ${messages} messages, with ${left} at first`,
+          `after ${messages.size} messages, with ${left} at first`,
         );
       }
       if (i > 20 * limit) return this.fail('5-busy', 'it only waits');

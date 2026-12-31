@@ -38,6 +38,8 @@ export type Parts = {
   isLost: { beside: boolean; count: number };
   /** What apps do just before each call of Home, also in the middle of a visit. */
   meanwhile: { run: ((name: string) => Promise<void>) | null };
+  /** What happens while a visit makes its connection. */
+  connecting: { run: (() => Promise<void>) | null };
 };
 
 export async function withHome(
@@ -93,6 +95,7 @@ export async function withHome(
   };
   const isLost = { beside: false, count: 0 };
   const meanwhile: Parts['meanwhile'] = { run: null };
+  const connecting: Parts['connecting'] = { run: null };
   const transport: LinkTransport = {
     visit: (work, signal) =>
       deliver(
@@ -103,14 +106,16 @@ export async function withHome(
             const error = new LinkFailure('unreachable', 'silent');
             return Promise.reject(error);
           }
-          return inner.visit((bare) =>
-            work({
+          return inner.visit(async (bare) => {
+            await connecting.run?.();
+            return await work({
               hello: (state) => deliver('hello', () => bare.hello(state)),
               call: async (name, request) => {
                 await meanwhile.run?.(name);
                 return await deliver(name, () => bare.call(name, request));
               },
-            }), signal);
+            });
+          }, signal);
         },
       ),
   };
@@ -138,6 +143,7 @@ export async function withHome(
       news,
       isLost,
       meanwhile,
+      connecting,
       calls: () => calls.splice(0),
       visits: () => {
         const count = visits;
