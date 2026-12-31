@@ -7,7 +7,7 @@ import { markOf } from '#altay/crypto/ids.ts';
 import { run } from '#altay/store/database.ts';
 import { readNode, type Role } from '#altay/store/log.ts';
 import { tokenOf } from '#altay/store/token.ts';
-import type { Held } from './node.ts';
+import { type Held, PROPS } from './node.ts';
 import { type Phone, revOf, World } from './world.ts';
 
 const P = 'p0';
@@ -2047,6 +2047,14 @@ async function lies(w: World, what: string): Promise<Lie[]> {
   return what === 'all of it' ? [...circle, one] : [one];
 }
 
+/** In the history, shown or not. */
+function bothHoldProps(w: World, rev: Position): void {
+  for (const node of [w.home, w.facade]) {
+    const held = node.revisions(idOf(w), PROPS);
+    check(held.some((one) => one.rev === rev), `gone at ${node.role}`, w);
+  }
+}
+
 /** Both nodes have the calendar, and so does a phone at each of them. */
 async function calendarIsThere(w: World, ...phones: Phone[]): Promise<void> {
   const [home, facade] = [w.home, w.facade].map((one) =>
@@ -2098,6 +2106,12 @@ for (
     const made = w.home.view(idOf(w)).props!.rev;
     check(made !== before, 'not changed', w);
     check(w.facade.view(idOf(w)).props!.rev === made, 'not there', w);
+    // The old ones have been replaced only now, however old the mark of the forged version is.
+    for (const role of ['home', 'facade'] as Role[]) {
+      await w.cleanUp(role);
+      await w.calm();
+    }
+    if (isSame) bothHoldProps(w, before);
     await calendarIsThere(w, h, f);
     await settled(w);
   });
@@ -2178,4 +2192,35 @@ test('77 a longer calendar is read in one go, also without a Facade', async (ope
   const { answers } = h;
   await w.sync(h, P);
   check(h.answers === answers + 1 && h.wait === null, 'still reading', w);
+});
+
+test('78 properties stay in the history after newer ones, however old a mark that names them is', async (open) => {
+  const { w, h, f } = await apart(open);
+  await w.setLink(true);
+  await syncAll(w);
+  const before = w.home.view(idOf(w)).props!.rev;
+  await w.forge(f, P, 1, 0);
+  await w.calm();
+  check(conflicts(w, 'home', 'x').length > 0, 'no conflict', w);
+  await w.clear(0);
+  await w.calm();
+  await w.jump(181);
+  await w.calm();
+  await w.setProps(h, P);
+  await w.calm();
+  check(w.home.view(idOf(w)).props!.rev !== before, 'not changed', w);
+  const cleanUp = async () => {
+    for (const role of ['home', 'facade'] as Role[]) {
+      await w.cleanUp(role);
+      await w.calm();
+    }
+  };
+  await cleanUp();
+  bothHoldProps(w, before);
+  await w.jump(181);
+  await w.calm();
+  await cleanUp();
+  const left = w.home.revisions(idOf(w), PROPS).map(({ rev }) => rev);
+  check(left.length === 1 && left[0] !== before, `still ${left}`, w);
+  await settled(w);
 });

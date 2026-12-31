@@ -2167,6 +2167,14 @@ Deno.test('81 nothing forged makes a calendar disappear', () => {
     const made = w.home.view(id).props!.rev;
     check(made !== rev, 'not changed', w);
     w.calm();
+    // The old ones have been replaced only now, however old the mark is.
+    for (const role of ['home', 'facade'] as Role[]) {
+      w.cleanUp(role);
+      w.calm();
+      const all = [...w.node(role).s.held.get(id)?.values() ?? []].flat();
+      const isHeld = all.some((one) => one.rev === rev);
+      check(isHeld || what === 'circle' || what === 'both', 'gone', w);
+    }
     halfAYear(w);
     check(w.facade.view(id).props?.rev === made, 'not at the Facade', w);
     settled(w);

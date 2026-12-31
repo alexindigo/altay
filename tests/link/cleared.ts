@@ -334,7 +334,8 @@ export function checkNothingLeft(w: World): void {
 /**
  * The history is never shorter than 180 days (7.4, row 3), whatever a Facade says that was taken over: a commit removes a
  * version only when both nodes have had it, and something newer, for so long. The newer one can be deleted by now. A
- * deletion can go by itself (row 4). Not after a removal of the calendar, or when Home rejected it.
+ * deletion can go by itself (row 4), and properties only because of newer properties. Not after a removal of the
+ * calendar, or when Home rejected it.
  */
 export function checkNotTooEarly(
   w: World,
@@ -351,7 +352,8 @@ export function checkNotTooEarly(
       const isRejected = t.invalid || t.unreadable;
       if (left.has(rev) || isRejected || cleared.get(id)?.has(rev)) continue;
       const newer = [...w.truth.values()].filter((one) =>
-        one.knew.has(rev) || one.names.has(t.mark)
+        (one.knew.has(rev) || one.names.has(t.mark)) &&
+        (t.kind !== 'props' || one.kind === 'props')
       );
       if (isOld(t) && (t.kind === 'deleted' || newer.some(isOld))) continue;
       w.fail('10-early', `${rev} leaves the history of ${node.role} too early`);

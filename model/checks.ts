@@ -692,14 +692,16 @@ function checkNothingLeft(w: World, node: Node): void {
 /**
  * The history is never shorter than 180 days (7.4, row 3): the clean-up removes
  * a version only when both nodes have had it, and something newer, for that long.
- * The newer one may be cleared by now. A deletion can go by itself (row 4).
+ * The newer one may be cleared by now. A deletion can go by itself (row 4), and
+ * properties only because of newer properties.
  */
 export function checkNotTooEarly(w: World, node: Node, rev: Position): void {
   const t = w.truth.get(rev)!;
   if (node.s.cleared.get(t.id)?.has(rev)) return;
   const old = ({ met }: Truth) => met !== null && w.clock - met >= KEEP;
   const newer = [...w.truth.values()]
-    .filter((s) => s.knew.has(rev) || s.marks.includes(rev)); // forged ones
+    .filter((s) => s.knew.has(rev) || s.marks.includes(rev)) // forged ones
+    .filter(({ kind }) => t.kind !== 'props' || kind === 'props');
   if (old(t) && (t.kind === 'deleted' || newer.some(old))) return;
   w.fail('10-early', `${rev} leaves the history of ${node.role} too early`);
 }
