@@ -11,6 +11,7 @@ import type {
   ItemKind,
   ItemRef,
   Link,
+  LinkProblem,
   LinkWaits,
   LostCollection,
   Minute,
@@ -568,6 +569,16 @@ const standing = (waits: LinkWaits): Linked => ({
   minutes: minutes((ago) => ago > 7 ? 'up' : 'unknown'),
 });
 
+/** The public server answers, but nothing crosses. */
+const stopped = (problem: LinkProblem): Linked => ({
+  ...standing('answer'),
+  waits: null,
+  problem,
+  nextCheck: problem === 'storage-full' || problem === 'failed'
+    ? NOW + MINUTE
+    : null,
+});
+
 const checking = (): Partial<Household> => ({
   link: { ...healthy(), checking: true, nextCheck: null },
 });
@@ -779,6 +790,10 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     },
   }),
   'false-marks': () => ({ link: { ...healthy(), problem: 'false-marks' } }),
+  'storage-full-down': () => ({ link: stopped('storage-full') }),
+  version: () => ({ link: stopped('version') }),
+  refused: () => ({ link: stopped('refused') }),
+  'link-failed': () => ({ link: stopped('failed') }),
   'no-address': () => ({
     link: {
       ...healthy(),

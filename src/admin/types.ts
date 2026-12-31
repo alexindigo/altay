@@ -505,7 +505,8 @@ export type Link =
 
 /**
  * `up`: from one good check-in to the next. `down`: out of reach for at least a part of the minute. `unknown`: Home was
- * not running, not paired, had not been there yet, or the link was waiting for something at Home.
+ * not running, not paired, had not been there yet, or the link stood still although the public
+ * server answered.
  */
 export type Minute = 'up' | 'down' | 'unknown';
 

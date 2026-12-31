@@ -1,5 +1,11 @@
 import { assertEquals } from '@std/assert';
-import { Asked, downSince } from '#altay/program/link-trouble.ts';
+import { LinkHistory, minutesOf } from '#altay/admin/link-minutes.ts';
+import {
+  Asked,
+  downSince,
+  standsStill,
+  Standstill,
+} from '#altay/program/link-trouble.ts';
 
 const MINUTE = 60_000;
 const cause = { call: 'connect', waited: 0, end: '' } as const;
@@ -57,4 +63,40 @@ Deno.test('a good visit from before the question does not answer it', async () =
   assertEquals(asked.isOpen, false);
   // Somebody has entered another address, and the first visit there is the answer.
   assertEquals(new Asked(true).isOpen, true);
+});
+
+Deno.test('the link stands still only when the Facade has answered', () => {
+  const status = (call: 'connect' | 'changes' | null) => ({
+    cause: { ...cause, call },
+  });
+  for (const problem of ['home-full', 'facade-full', 'version'] as const) {
+    assertEquals(standsStill({ ...status('changes'), problem }), true);
+  }
+  for (const problem of [null, 'no-address', 'wrong-server'] as const) {
+    assertEquals(standsStill({ ...status('changes'), problem }), false);
+  }
+  // This one stays known, also when nobody answers any more, and when all is well.
+  const problem = 'false-marks';
+  assertEquals(standsStill({ ...status('connect'), problem }), false);
+  assertEquals(standsStill({ cause: null, problem }), false);
+});
+
+Deno.test('a standstill after an outage leaves the outage in the last 30 minutes, and the other way round', () => {
+  const history = new LinkHistory();
+  const standstill = new Standstill();
+  history.note('up', 0);
+  // Nobody answers from minute 5. The Facade answers in minute 10, and Home has no space.
+  const since = 5 * MINUTE;
+  const note = (isStanding: boolean, minute: number) => {
+    standstill.note(isStanding, minute * MINUTE);
+    history.note(isStanding ? 'unknown' : 'down', standstill.from(since));
+  };
+  for (const minute of [5, 7]) note(false, minute);
+  for (const minute of [10, 11, 14]) note(true, minute);
+  for (const minute of [20, 22]) note(false, minute);
+  assertEquals(
+    minutesOf(history.changes, 29 * MINUTE).map((one) => one[0]).join(''),
+    `${'u'.repeat(5)}${'d'.repeat(5)}${'u'.repeat(10)}${'d'.repeat(10)}`,
+  );
+  assertEquals(history.changes.map(({ at }) => at / MINUTE), [0, 5, 10, 20]);
 });

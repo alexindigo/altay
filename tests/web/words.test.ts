@@ -17,6 +17,7 @@ import {
 import {
   describeLink,
   describeMinutes,
+  downWords,
   linkNotice,
   pairingWords,
   spans,
@@ -267,6 +268,53 @@ Deno.test('while the link waits for something at Home, nobody says that the publ
       ]);
       const all = JSON.stringify([title, record, linkNotice(link)]);
       assertEquals(/reach|try|answers? not/i.test(all), false, all);
+    }
+  }
+});
+
+Deno.test('a link that is down says what is true: only who gets no answer is out of reach', () => {
+  const titles = {
+    'storage-full': 'Syncing waits for space on the public server',
+    version: 'The two servers need the same version of Altay',
+    refused: 'The public server has to be paired again',
+    failed: 'The two servers are not syncing',
+    'false-marks': 'The two servers are not syncing',
+  } as const;
+  for (const [problem, title] of Object.entries(titles)) {
+    const link: Link = {
+      state: 'down',
+      address: '203.0.113.7',
+      port: 8443,
+      unanswered: false,
+      since: NOW - 11 * MINUTE,
+      checking: false,
+      nextCheck: null,
+      lastSync: null,
+      inSync: false,
+      problem: problem as keyof typeof titles,
+      waits: null,
+      clockDifference: 0,
+      minutes: pattern('?'.repeat(30)),
+    };
+    const view = describeLink(link, NOW, formats);
+    assertEquals([view.look, view.title], ['waits', title]);
+    // The notice beside it says something else, not the same again.
+    assertEquals(linkNotice(link)!.title === title, false);
+    assertEquals(/reach/.test(downWords(link)), false);
+    // Only what is tried again is said to be.
+    const again = { ...link, nextCheck: NOW + MINUTE };
+    assertEquals(downWords(link).includes('tries again'), false);
+    assertEquals(downWords(again).includes('tries again'), true);
+    assertEquals(
+      describeLink(again, NOW, formats).record?.second,
+      'Next try at 10:43 AM',
+    );
+    // Nobody answers, or not the right one: that is out of reach.
+    for (const other of [null, 'no-address', 'wrong-server'] as const) {
+      assertEquals(
+        describeLink({ ...link, problem: other }, NOW, formats).title,
+        'The public server cannot be reached',
+      );
     }
   }
 });
