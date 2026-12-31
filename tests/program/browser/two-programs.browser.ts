@@ -457,7 +457,9 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
 
   await world.stopHome();
   await world.stopFacade();
-  const text = world.logs.join('\n');
+  // The code of the first setup is meant to be there, and its words can be anything, such as `launch`.
+  const text = world.logs.filter((line) => !line.includes(' setup code='))
+    .join('\n');
   for (const line of [' paired', ' link-up']) {
     assert(world.facadeLog.some((one) => one.endsWith(line)), line);
   }
