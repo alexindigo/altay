@@ -1,7 +1,7 @@
 // The fixed cases of section 13 of the Home-Facade API and of the model of the protocol, with two real stores. Each
 // states what the design promises. The numbers are those of the model.
 import { DISTANCE_MS } from '#altay/link/timing.ts';
-import type { Mark, Position } from '#altay/contract/ids.ts';
+import type { Cut, Mark, Position } from '#altay/contract/ids.ts';
 import type { Plain } from '#altay/contract/revision.ts';
 import { markOf } from '#altay/crypto/ids.ts';
 import { run } from '#altay/store/database.ts';
@@ -665,6 +665,17 @@ test('26 renamed on one node, then edited on the other', async (open) => {
   await settled(w);
 });
 
+/** The log of the Facade gets through up to `cut`, and that of Home does not: each page of it is lost, and the visit with it. */
+async function confirmOnly(w: World, cut: Cut): Promise<void> {
+  for (let i = 0; i < 60 && w.facade.cuts.confirmed !== cut; i++) {
+    w.network.queue = w.network.queue.filter((e) => e.name !== 'push');
+    if (w.network.isStuck()) {
+      await w.abandon();
+      await w.visit();
+    } else await w.deliver();
+  }
+}
+
 test('27 clean-up while the named version is still at the other node', async (open) => {
   const { w, h } = await apart(open);
   await put(w, h, 'y');
@@ -673,11 +684,7 @@ test('27 clean-up while the named version is still at the other node', async (op
   await erase(w, h, 'y');
   const gone = w.facade.head;
   await w.setLink(true);
-  for (let i = 0; i < 60 && w.facade.cuts.confirmed !== gone; i++) {
-    // The Facade's log gets through, Home's does not.
-    w.network.queue = w.network.queue.filter((e) => e.name !== 'push');
-    await w.deliver();
-  }
+  await confirmOnly(w, gone);
   check(w.facade.cuts.confirmed === gone, 'the deletion is not confirmed', w);
   await w.setLink(false);
   await w.jump(181);
@@ -1175,10 +1182,7 @@ test('42b an unverified edit between confirmation and rejection', async (open) =
   await w.sync(f, P, { read: false, invalid: true });
   const bad = w.facade.head;
   await w.setLink(true);
-  for (let i = 0; i < 60 && w.facade.cuts.confirmed !== bad; i++) {
-    w.network.queue = w.network.queue.filter((e) => e.name !== 'push');
-    await w.deliver();
-  }
+  await confirmOnly(w, bad);
   check(w.facade.cuts.confirmed === bad, 'never confirmed', w);
   await w.cleanUp('facade', true);
   await w.setLink(false);

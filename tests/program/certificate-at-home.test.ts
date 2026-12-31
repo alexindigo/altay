@@ -10,6 +10,7 @@ import type { PutTlsRequest, TlsStatus } from '#altay/net/link-calls.ts';
 import {
   CertificateAtHome,
   type CertificateAtHomeOptions,
+  SOON_MS,
 } from '#altay/program/certificate-at-home.ts';
 import { validUntil } from '#altay/program/certificate-files.ts';
 import type { HomeCertificate } from '#altay/store/link/keep.ts';
@@ -67,7 +68,12 @@ class World {
   ask(certificate: CertificateAtHome): Promise<number | null> {
     const call = (name: string, request: unknown) => {
       if (name === 'putTls') this.puts.push(request as PutTlsRequest);
-      const nothing = { name: null, chain: null, keyPin: null };
+      const nothing = {
+        name: null,
+        chain: null,
+        keyPin: null,
+        nextTry: null,
+      };
       return Promise.resolve(
         name === 'putTls'
           ? {}
@@ -100,6 +106,35 @@ Deno.test('Home makes one key for its name, and says so each time', async () => 
   assertEquals(world.puts[2], { ...first, name: 'other.example.org' });
   world.deliver(await authority.server({ dns: NAME }));
   assertEquals(await world.ask(world.certificate()), null);
+});
+
+Deno.test('while Home has no certificate that works, it asks again when the Facade has tried again', async () => {
+  const world = new World();
+  const certificate = world.certificate();
+  const failed = { state: 'failed', error: 'connection' } as const;
+  world.status = { ...failed, nextTry: 600_000 };
+  assertEquals(await world.ask(certificate), 600_000 + SOON_MS);
+  // It tries just now, or it is late.
+  world.status = { ...failed, nextTry: 0 };
+  assertEquals(await world.ask(certificate), SOON_MS);
+  // A Facade that does not try again has nothing new to say.
+  world.status = { ...failed, nextTry: null };
+  assertEquals(await world.ask(certificate), null);
+  // The one from the pairing before works until the new one is there, but it is not the one that Home waits for.
+  world.state.served = await authority.server({ dns: NAME });
+  world.status = { ...failed, nextTry: 0 };
+  assertEquals(await world.ask(certificate), SOON_MS);
+  // One that has ended does not help anybody.
+  const good = await authority.server({ dns: NAME });
+  world.state.wanted!.key = good.key;
+  world.state.served = good;
+  world.status = { ...failed, nextTry: 0 };
+  assertEquals(await world.ask(certificate), null);
+  world.now += 20_000 * DAY;
+  assertEquals(await world.ask(certificate), SOON_MS);
+  // Nor does one for another name.
+  world.now -= 20_000 * DAY;
+  assertEquals(await world.ask(world.certificate('other.example.org')), 5000);
 });
 
 Deno.test('without a public name nothing is asked', async () => {

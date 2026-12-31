@@ -19,6 +19,7 @@ const OFTEN: Weighted = [
   ['link', 4],
   ['deliver', 26],
   ['burst', 7],
+  ['saving', 2],
 ];
 const RARE: Weighted = [
   ['move', 4],

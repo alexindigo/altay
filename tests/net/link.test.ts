@@ -138,6 +138,7 @@ Deno.test('pairing, then a session, over real connections', async () => {
       keyPin: null,
       notAfter: null,
       error: null,
+      nextTry: null,
     });
     assertEquals(seen, [
       emptyState(),

@@ -726,6 +726,45 @@ Deno.test('in `all` the marks are last, and each page goes on after the one befo
   });
 });
 
+Deno.test('`all` ends with what was there at its first page, unless something of that was cleaned up meanwhile', async () => {
+  for (const isCleaned of [false, true]) {
+    await withBoth(async (both) => {
+      const entry = newEntry('work');
+      const phone = await newPhone([entry]);
+      await addToHome(both.home, [entry], [phone]);
+      await exchange(both.home, both.facade);
+      const calendar = await open(both.facade, phone, 'work');
+      for (const name of ['a', 'b', 'c']) {
+        await calendar.put(name, event(name), {});
+      }
+      const link = new LinkStore(both.facade.store, { bytes: 1e6, items: 1 });
+      const before = await both.facade.held();
+      const got: string[] = [];
+      let cursor: string | null = null;
+      let count = 0;
+      do {
+        const page = link.all(cursor);
+        got.push(...page.revisions.map(({ rev }) => rev));
+        cursor = page.next;
+        if (count++ >= 5) continue;
+        // Somebody saves with each page, faster than the line.
+        await calendar.put(`later${count}`, event(`later${count}`), {});
+        if (count === 1) await calendar.put('c', event('c', 'new'), {});
+        if (count === 2 && isCleaned) {
+          const { rev } = before.at(-1)!;
+          for (const table of ['replaces', 'log', 'revisions']) {
+            await both.facade.sql(`DELETE FROM ${table} WHERE rev = ?`, rev);
+          }
+        }
+      } while (cursor !== null);
+      const all = (await both.facade.held()).map(({ rev }) => rev);
+      const old = before.map(({ rev }) => rev);
+      // What took its place must not be missing then.
+      assertEquals(got.sort(), (isCleaned ? all : old).sort());
+    });
+  }
+});
+
 Deno.test('a new Facade gets every mark, and Home believes none that it did not make', async () => {
   await withConflicts(async (both, phone, id, lost) => {
     await clearAll(both.home);

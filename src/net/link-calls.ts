@@ -94,6 +94,8 @@ export type TlsStatus = {
   keyPin: string | null;
   notAfter: number | null;
   error: string | null;
+  /** After a failure: in how many milliseconds the Facade tries again. 0 when it is due, and while it tries. */
+  nextTry: number | null;
 };
 export type Nothing = Record<never, never>;
 
@@ -282,6 +284,7 @@ export const calls = {
       keyPin: nullable(text(/^[A-Za-z0-9+/]{43}=$/)),
       notAfter: nullable(count),
       error: nullable(text(/^[A-Za-z]{1,64}$/)),
+      nextTry: nullable(count),
     }),
   ),
   putTls: call(
