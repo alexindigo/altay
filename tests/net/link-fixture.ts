@@ -74,6 +74,7 @@ export const defaults: LinkHandlers = {
     keyPin: null,
     notAfter: null,
     error: null,
+    nextTry: null,
   }),
   putTls: () => ({}),
 };

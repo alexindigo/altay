@@ -67,7 +67,13 @@ export function nextAttempt(state: CertificateState): number | null {
   return Math.max(due, state.retryAt, state.waitUntil[wanted.mode] ?? 0);
 }
 
-export function tlsStatus(state: CertificateState): TlsStatus {
+/** How long until the next attempt after a failure. `null`: nothing has failed. */
+export function nextTry(state: CertificateState, now: number): number | null {
+  const at = state.error === null ? null : nextAttempt(state);
+  return at === null ? null : Math.max(0, Math.round(at - now));
+}
+
+export function tlsStatus(state: CertificateState, now: number): TlsStatus {
   const { wanted, served, error } = state;
   return {
     state: !wanted
@@ -82,6 +88,7 @@ export function tlsStatus(state: CertificateState): TlsStatus {
     keyPin: served && chainPin(served.chain),
     notAfter: served && lifetime(served.chain).to,
     error,
+    nextTry: nextTry(state, now),
   };
 }
 
@@ -218,7 +225,7 @@ export class PublicCertificate {
 
   /** `GET tls`. */
   status(): TlsStatus {
-    return tlsStatus(this.#options.store.read());
+    return tlsStatus(this.#options.store.read(), this.#now());
   }
 
   /** What to serve now. */
