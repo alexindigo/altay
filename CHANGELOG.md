@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-31
 
 The first version of Altay: a calendar and contacts server for a family, on a
 machine you own.
@@ -21,7 +21,8 @@ machine you own.
 - **Backup** with one command, while Altay runs.
 - For Linux on x86_64 and arm64, as an image or as one executable.
 
-Not yet tried with real phones, and the certificate not yet with the real Let's
-Encrypt.
+Altay is new. It was tried with an iPhone simulator, an Android emulator,
+Thunderbird, GNOME and KDE. On a real iPhone the profile was installed, but
+syncing was not tried there yet.
 [What has been tried](https://github.com/alexindigo/altay/blob/master/docs/GUIDE.md#what-has-been-tried)
 says exactly what.

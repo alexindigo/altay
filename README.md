@@ -6,8 +6,9 @@ Thunderbird, and other apps that speak CalDAV and CardDAV.
 
 **Status:** new. [Installing Altay](docs/INSTALL.md) has the ways to get it. So
 far it has been tried with an iPhone simulator, an Android emulator,
-Thunderbird, GNOME and KDE, not on real phones. The
-[guide](docs/GUIDE.md#what-has-been-tried) says exactly what.
+Thunderbird, GNOME and KDE. On a real iPhone the profile was installed, but
+syncing was not tried there yet. The [guide](docs/GUIDE.md#what-has-been-tried)
+says exactly what.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
