@@ -654,7 +654,7 @@ remove the calendars and contacts of everybody.
 A newer Altay adapts the database at its first start, if it has to. An older one
 then cannot open it: it ends with `newer-data` in the log and changes nothing.
 So going back needs the backup from before the update. **What was changed since
-then is lost**, except for what a Facade has: Home gets that back. Section 8
+then is lost**, also what a Facade has, because it has to go back too. Section 8
 says what to look at after a restore.
 
 With Compose, with the older version instead of `1.2.3`:
@@ -664,6 +664,14 @@ docker compose stop
 sed -i "s/^ALTAY_VERSION=.*/ALTAY_VERSION=1.2.3/" .env
 docker compose run --rm altay restore /data/backup-1.sqlite
 docker compose up -d
+```
+
+If Compose builds the image from the source, `ALTAY_VERSION` changes nothing.
+Instead of the line with `sed`, get the older source and build it:
+
+```sh
+git checkout v1.2.3
+docker compose build
 ```
 
 With Docker alone, write `tag=v1.2.3` and get that image as in section 2. Then:
