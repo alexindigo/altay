@@ -670,6 +670,12 @@ Deno.test('handover', async (t) => {
       await signIn(page);
       await page.sees('Choose Done when everything has arrived.');
       await page.sees(LINES[0]);
+      // Also when it is folded up again, and nobody loses it by a wrong click.
+      await page.click('Set it up by hand instead');
+      await page.click('Set it up by hand instead');
+      await page.sees(LINES[0]);
+      await page.click('People');
+      await page.sees('Close this setup?');
     });
 
     await step('after the profile was loaded, the page can load again', {
