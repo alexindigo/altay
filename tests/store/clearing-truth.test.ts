@@ -14,6 +14,7 @@ import {
   notice,
   phoneAt,
   restore,
+  withEarlier,
   type World,
 } from './clearing-world.ts';
 import { linkedNames } from './linked-names.ts';
@@ -126,4 +127,23 @@ Deno.test('an edit that expired after the backup explains nothing once that is p
   const { visible } = await choiceAt(world, 'home');
   assertEquals([...visible.values()].some((one) => one.rev === rev), false);
   await requireSameWithThem(world, 'home');
+});
+
+Deno.test('the mark of a hidden version comes with those of the others under its name', () => {
+  const marks = ['upper', 'lower', 'other'].map((rev) => ({
+    collection: 'c',
+    rev,
+    replaces: [],
+  }));
+  const deleted = new Map([
+    ['upper', { winners: new Set<string>(), others: new Set(['lower']) }],
+  ]);
+  const chosen = (...revs: string[]) => {
+    const left = marks.map(({ rev }) => revs.includes(rev));
+    return withEarlier({ deleted }, marks, () => left.shift()!)
+      .map(({ rev }) => rev);
+  };
+  assertEquals(chosen('upper'), ['upper', 'lower']);
+  assertEquals(chosen('lower', 'other'), ['lower', 'other']);
+  assertEquals(chosen(), []);
 });

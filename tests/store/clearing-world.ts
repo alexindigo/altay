@@ -475,6 +475,22 @@ async function sendLog(
   await confirm(world, side, revs, page.at(-1)!.seq);
 }
 
+/**
+ * Some of these. A hidden version is deleted only after every other one with its name (7.5), so its mark comes after
+ * theirs in the log. Without them one of the others would be shown.
+ */
+export function withEarlier(
+  { deleted }: Pick<World, 'deleted'>,
+  marks: readonly ClearedMark[],
+  isChosen: () => boolean,
+): ClearedMark[] {
+  const chosen = new Set(marks.filter(isChosen).map(({ rev }) => rev));
+  for (const rev of chosen) { // also those that are added meanwhile
+    for (const other of deleted.get(rev)?.others ?? []) chosen.add(other);
+  }
+  return marks.filter(({ rev }) => chosen.has(rev));
+}
+
 /** Any of what one side holds, in any order, some of it twice. */
 async function sendSome(
   random: Random,
@@ -484,7 +500,7 @@ async function sendSome(
   const own = await nodeAt(world, side).held(world.entry.id);
   const some = random.shuffled(own.filter(() => random.chance(60)));
   const marks = side === 'home' && random.chance(50)
-    ? (await marksAt(world, 'home')).filter(() => random.chance(60))
+    ? withEarlier(world, await marksAt(world, 'home'), () => random.chance(60))
     : [];
   const early = random.chance(50);
   const to = otherSide(side);
