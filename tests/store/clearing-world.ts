@@ -59,13 +59,20 @@ export type Known = Held & {
   met: number | null;
   /** `lost` with a node that was restored, or `expired` in the clean-up. */
   gone: 'lost' | 'expired' | null;
+  /** It had expired, and then Home was put back to a time before that, without it. So nobody knows of it. */
+  isForgotten?: boolean;
 };
 
 /** A version that Home deleted as a conflict: what was shown instead, and what else had its name then. */
 export type Deleted = { winners: Set<Position>; others: Set<Position> };
 
 type At = { calendar: Collection; session: Session };
-type Backup = { file: string; since: Map<Position, number> };
+type Backup = {
+  file: string;
+  since: Map<Position, number>;
+  /** What had expired by then. */
+  expired: Set<Position>;
+};
 
 export type World = {
   nodes: { home: TestNode; facade?: TestNode };
@@ -321,6 +328,7 @@ export async function notice(
   for (const one of world.known.values()) {
     const isThere = held.has(one.rev) || named.has(one.mark);
     one.gone = isThere ? null : one.gone ?? gone;
+    if (isThere) one.isForgotten = false;
     // It got there at some moment since the last look.
     if (held.get(one.rev) === sidesOf(world).length) one.met ??= world.noticed;
   }
@@ -604,10 +612,30 @@ export async function repeat(random: Random, world: World): Promise<void> {
   for (const { rev } of some) world.known.get(rev)!.met ??= world.clock.now();
 }
 
+const expiredIn = ({ known }: World): Set<Position> =>
+  new Set(
+    [...known.values()].filter(({ gone }) => gone === 'expired')
+      .map(({ rev }) => rev),
+  );
+
+/** Home was put back to when only these had expired. */
+function forget(
+  known: Iterable<Known>,
+  expired: ReadonlySet<Position>,
+): void {
+  for (const one of known) {
+    if (one.gone === 'expired' && !expired.has(one.rev)) one.isForgotten = true;
+  }
+}
+
 export async function backUp(world: World, side: Side): Promise<void> {
   await notice(world);
   const file = await nodeAt(world, side).backUp();
-  world.backups[side] = { file, since: new Map(world.since) };
+  world.backups[side] = {
+    file,
+    since: new Map(world.since),
+    expired: expiredIn(world),
+  };
 }
 
 export async function restore(world: World, side: Side): Promise<void> {
@@ -622,6 +650,7 @@ export async function restore(world: World, side: Side): Promise<void> {
   if (side === 'home') world.since = new Map(backup.since);
   if (world.nodes.facade !== undefined) world.restored.add(side);
   await notice(world, 'lost');
+  if (side === 'home') forget(world.known.values(), backup.expired);
   // If nobody knows of a deletion any more, the version is an ordinary conflict again.
   const marks = await Promise.all(
     sidesOf(world).map((one) => marksAt(world, one)),
