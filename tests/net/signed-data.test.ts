@@ -135,3 +135,35 @@ Deno.test('a key that no phone knows signs nothing', async () => {
   assertThrows(() => signData(content, { ...credential, cert: '' }, NOW));
   assertThrows(() => signData(content, { ...credential, key: '' }, NOW));
 });
+
+Deno.test('an authority that names itself is sent when another key has signed it', async () => {
+  // As after the change of a key: the same name, signed with the one before.
+  const own = await createPrivateKeyPem();
+  const next = await createPrivateKeyPem();
+  const authorityOf = (signer: string, key: string) =>
+    issue({
+      subject: 'same',
+      issuer: 'same',
+      issuerKey: signer,
+      spki: spkiOf(readPrivateKey(key)!),
+      ca: true,
+      ...span,
+    });
+  const root = await authorityOf(authority.key, authority.key);
+  const middle = await authorityOf(authority.key, next);
+  const leaf = await issue({
+    subject: NAME,
+    dns: NAME,
+    issuer: 'same',
+    issuerKey: next,
+    spki: spkiOf(readPrivateKey(own)!),
+    ...span,
+  });
+  const credential = { cert: leaf + middle + root, key: own };
+  const { certificates } = read(signData(content, credential, NOW));
+  const numbers = certificates.map(({ serialNumber }) => serialNumber).sort();
+  assertEquals(
+    numbers,
+    [leaf, middle].map((one) => new X509Certificate(one).serialNumber).sort(),
+  );
+});

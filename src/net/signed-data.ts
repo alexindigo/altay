@@ -56,8 +56,10 @@ function nameOf(certificate: X509Certificate): Bytes {
   return sequence(issuer.raw, number.raw);
 }
 
+/** By its own key. The name alone is not enough: after a change of its key, an authority can sign for itself. */
 const isRoot = (certificate: X509Certificate) =>
-  certificate.checkIssued(certificate);
+  certificate.checkIssued(certificate) &&
+  certificate.verify(certificate.publicKey);
 
 /** Whoever checks it has the root already, or does not trust it because of this. */
 function withoutRoot([own, ...others]: X509Certificate[]): Uint8Array[] {
