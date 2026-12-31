@@ -9,6 +9,7 @@ import { LinkFailure } from '#altay/net/link-error.ts';
 import { StoredPairing } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { FacadeLink } from '#altay/link/facade.ts';
+import type { Reserve } from '#altay/store/reserve.ts';
 import { TestNode } from '../store/setup.ts';
 import { idle } from './idle.ts';
 import { SimNetwork, SimTime } from './network.ts';
@@ -41,8 +42,9 @@ export async function withHome(
   onStatus?: (status: LinkStatus, link: HomeLink) => void,
   errand?: HomeLinkOptions['errand'],
   hasWake = false,
+  reserve: Reserve | null = null,
 ): Promise<void> {
-  await using home = new TestNode({ catchUpLimit: 1e9 });
+  await using home = new TestNode({ catchUpLimit: 1e9, reserve });
   await using facade = new TestNode({ role: 'facade', catchUpLimit: 1e9 });
   const time = new SimTime(0);
   new StoredPairing(facade.store).write({

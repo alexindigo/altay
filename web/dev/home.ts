@@ -133,7 +133,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
 
   const withSurroundings = <View extends { id: string }>(view: View) => ({
     ...view,
-    hasAway: home.link.state !== 'none',
+    link: home.link.state,
     profile: states.get(view.id) ?? null,
   });
   const myDevice = (id: string) =>
@@ -932,7 +932,7 @@ export function createHome(home: Household, now: () => number = () => NOW) {
       throw new Refused('not_found', 'There is no such route.');
     },
     now,
-    /** An app on this device signs in at Home. */
+    /** An app on this device signs in, at Home or at the public server. */
     seen(id: string): void {
       find(home.devices, id).lastSeen = now();
     },

@@ -39,8 +39,24 @@ export type HelloAnswer = { filled: boolean } & State;
 export type HelloResponse =
   & { protocol: number; session: string }
   & HelloAnswer;
-export type ChangesRequest = { after: Cut; rejected: Position[] };
-export type ChangesResponse = LogPage & { ask: number };
+/** The time is to the minute, by the clock of the Facade. */
+export type DeviceUse = { device: Id; time: number };
+/** In one answer. They have to fit beside the largest page. */
+export const MAX_USES = 500;
+/** `seenTo`: Home has everything of `seen` up to this number of the session, which begins with 0. */
+export type ChangesRequest = {
+  after: Cut;
+  rejected: Position[];
+  seenTo: number;
+};
+/** `seen`: when devices were last used at the Facade. No part of the log, and no position stands for it. */
+export type ChangesResponse = LogPage & {
+  ask: number;
+  /** What the clock of the Facade says now, because the times in `seen` are by that clock. */
+  time: number;
+  seen: DeviceUse[];
+  seenTo: number;
+};
 export type PushRequest = { after: Cut; answers: number } & LogPage;
 export type PushResponse = { processed: Cut };
 export type AllRequest = { cursor: string | null };
@@ -206,8 +222,15 @@ export const calls = {
     object<ChangesRequest>({
       after: cut,
       rejected: positions,
+      seenTo: count,
     }),
-    object<ChangesResponse>({ ...page, ask: count }),
+    object<ChangesResponse>({
+      ...page,
+      ask: count,
+      time: count,
+      seen: list(object<DeviceUse>({ device: id, time: count }), MAX_USES),
+      seenTo: count,
+    }),
   ),
   push: call(
     'POST',

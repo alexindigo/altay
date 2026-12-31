@@ -34,7 +34,6 @@ const text = {
   title: 'Devices',
   add: 'Add a device',
   connected: 'Connected devices',
-  seenAtHome: 'Last seen at home',
   neverSeen: 'Not yet',
   own: 'Lost a device?',
   ownText:
@@ -66,7 +65,9 @@ const text = {
   again: 'Set up again',
   againTitle: (name: string) => `Set up ${name} again?`,
   againText:
-    'It gets a new password. The old one stops working at home immediately, and at the public server as soon as it hears of it. If the device is already in use away from home, it stops syncing until you have set it up again.',
+    'It gets a new password. The old one stops working at home immediately, and at the public server as soon as it hears of it.',
+  againUnheard:
+    'Home does not sync with the public server now. If the device is already in use away from home, it stops syncing until you have set it up again.',
   againLoaded:
     'It gets a new password. The profile that was loaded stops working, also if it is installed already.',
   againDone: (name: string) => `${name} has a new password.`,
@@ -125,7 +126,7 @@ export function Devices() {
           <Section
             title={text.connected}
             tool={data().devices.length
-              ? <small>{text.seenAtHome}</small>
+              ? <small>{text.seen}</small>
               : undefined}
           >
             <Show when={data().devices.length} fallback={<NoDevices />}>
@@ -245,6 +246,13 @@ export function Unconnected(props: {
     props.onAgain();
   };
   const loaded = () => props.device.profile?.loaded ?? null;
+  const question = () => {
+    const { link } = props.device;
+    if (link === 'none') return text.againLoaded;
+    return link === 'down'
+      ? `${text.againText} ${text.againUnheard}`
+      : text.againText;
+  };
   const words = () =>
     unseenWords(props.device, (at) => app.formats.moment(at, app.now()));
   return (
@@ -266,7 +274,7 @@ export function Unconnected(props: {
             busy={props.busy}
             // Without a public server and without a profile nothing can be in use, so there is nothing to ask.
             onPress={() =>
-              props.device.hasAway || loaded() !== null
+              props.device.link !== 'none' || loaded() !== null
                 ? setAsks(true)
                 : again()}
           >
@@ -278,7 +286,7 @@ export function Unconnected(props: {
       <Show when={asks()}>
         <ConfirmDialog
           title={text.againTitle(props.device.name)}
-          text={props.device.hasAway ? text.againText : text.againLoaded}
+          text={question()}
           action={text.again}
           task={{ busy: false, problem: null, done: null }}
           onConfirm={again}

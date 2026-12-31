@@ -4,6 +4,7 @@ import { type Bytes, randomBytes } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { SALT_BYTES } from '#altay/crypto/scrypt.ts';
 import { type Costs, Logins } from '#altay/login/logins.ts';
+import type { DeviceUse } from '#altay/net/link-calls.ts';
 import { type CatchUp, CatchUps } from './catch-up.ts';
 import { CleanedNames } from './cleaned-names.ts';
 import {
@@ -18,7 +19,7 @@ import {
   run,
   transaction,
 } from './database.ts';
-import { LastUse, storeFirst } from './last-use.ts';
+import { LastUse, storeFirst, timeOfUse } from './last-use.ts';
 import {
   createNode,
   currentRun,
@@ -32,6 +33,7 @@ import {
 import { safely } from './report.ts';
 import { type Reserve, ReserveFile } from './reserve.ts';
 import { MIGRATIONS } from './schema.ts';
+import { UsesHere } from './uses-here.ts';
 
 export type StoreOptions = {
   path: string;
@@ -61,6 +63,8 @@ export class Store {
   readonly clock: () => number;
   readonly catchUps: CatchUps;
   readonly lastUse = new LastUse();
+  /** Only a Facade has any. */
+  readonly usesHere = new UsesHere();
   readonly cleanedNames = new CleanedNames();
   readonly logins: Logins;
   readonly #path: string;
@@ -249,6 +253,28 @@ export class Store {
    */
   storeFirstUse(id: Id): boolean {
     return this.commitNow((db) => storeFirst(db, id, this.clock()));
+  }
+
+  /**
+   * Home: when devices were used at the Facade, whose clock said `theirNow` when it told this. First times are on the
+   * disk when this returns, all in one small write. What cannot be true and who is not known here is left out. Throws
+   * `StorageFullError`, and then the same can be noted again.
+   */
+  noteUsesAway(uses: readonly DeviceUse[], theirNow: number): void {
+    const now = this.clock();
+    const difference = theirNow - now;
+    const first = this.look((db) =>
+      uses.flatMap(({ device, time: said }) => {
+        const time = timeOfUse(said, difference, now);
+        const isNoted = time === null ||
+          this.lastUse.noteAway(db, device, time, now);
+        return isNoted ? [] : [{ device, time }];
+      })
+    );
+    if (first.length === 0) return;
+    this.commitNow((db) => {
+      for (const { device, time } of first) storeFirst(db, device, time);
+    });
   }
 
   /** Nothing new can be saved, only deleted. The disk is asked again until there is room. */

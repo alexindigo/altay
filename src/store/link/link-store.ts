@@ -9,7 +9,7 @@ import type {
   State,
 } from '#altay/contract/revision.ts';
 import type { Bytes } from '#altay/crypto/bytes.ts';
-import type { AllPage, MergePage } from '#altay/net/link-calls.ts';
+import type { AllPage, DeviceUse, MergePage } from '#altay/net/link-calls.ts';
 import { changeKeyrings, prepareAccess } from '../access.ts';
 import type { CatchUp } from '../catch-up.ts';
 import { prepareCleared, type PreparedCleared } from '../cleared.ts';
@@ -27,7 +27,8 @@ import {
   setSalt,
 } from '../log.ts';
 import { prepareRefused } from '../refuse.ts';
-import type { Store } from '../store.ts';
+import { StorageFullError, type Store } from '../store.ts';
+import type { NewUses } from '../uses-here.ts';
 import { applyEntries, dropCollection, reject } from './apply.ts';
 import { allPage, dropAside, hasAside, putAside } from './aside.ts';
 import { processedUpTo, rolledBack, seqOf } from './cuts.ts';
@@ -159,6 +160,36 @@ export class LinkStore {
       last = head;
       listener();
     });
+  }
+
+  // Which devices are used at the Facade (amendment 37). It has no part in the log and in the rules of syncing.
+
+  now(): number {
+    return this.#store.clock();
+  }
+
+  /** Facade: what was noted after this number. */
+  usesSince(number: number): NewUses {
+    return this.#store.usesHere.since(number);
+  }
+
+  /** Facade: a device is used for the first time since the start. */
+  onFirstUse(listener: (() => void) | null): void {
+    this.#store.usesHere.onFirst(listener);
+  }
+
+  /**
+   * Home. `theirNow`: what the clock of the Facade said. `false` when there was no room, so that the Facade says it
+   * again. That is no failure of the link.
+   */
+  noteUsesAway(uses: readonly DeviceUse[], theirNow: number): boolean {
+    try {
+      this.#store.noteUsesAway(uses, theirNow);
+      return true;
+    } catch (error) {
+      if (error instanceof StorageFullError) return false;
+      throw error;
+    }
   }
 
   catchUp(run: CatchUp | null): void {

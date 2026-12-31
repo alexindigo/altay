@@ -3,6 +3,7 @@ import { LinkHistory, minutesOf } from '#altay/admin/link-minutes.ts';
 import {
   Asked,
   downSince,
+  isUnanswered,
   standsStill,
   Standstill,
 } from '#altay/program/link-trouble.ts';
@@ -79,6 +80,13 @@ Deno.test('the link stands still only when the Facade has answered', () => {
   const problem = 'false-marks';
   assertEquals(standsStill({ ...status('connect'), problem }), false);
   assertEquals(standsStill({ cause: null, problem }), false);
+  assertEquals(isUnanswered({ ...status('connect'), problem }), true);
+  assertEquals(isUnanswered({ ...status('connect'), problem: null }), true);
+  assertEquals(isUnanswered({ ...status('changes'), problem }), false);
+  assertEquals(isUnanswered({ cause: null, problem }), false);
+  for (const problem of ['no-address', 'wrong-server'] as const) {
+    assertEquals(isUnanswered({ ...status('connect'), problem }), false);
+  }
 });
 
 Deno.test('a standstill after an outage leaves the outage in the last 30 minutes, and the other way round', () => {

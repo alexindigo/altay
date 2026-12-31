@@ -88,7 +88,7 @@ Deno.test('the Facade makes Home come, beside the calls of a visit and without a
       await calls.hello(emptyState());
       bells.ring();
       await line.until(() => line.woken === 2, 'one during a visit');
-      await calls.call('changes', { after: null, rejected: [] });
+      await calls.call('changes', { after: null, rejected: [], seenTo: 0 });
     });
     line.stop.abort();
     assertEquals(reasonOf(await line.over), ending('given_up'));

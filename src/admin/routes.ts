@@ -116,9 +116,9 @@ async function devicePage<View extends { id: Id }>(
   home: Administration,
   view: (db: Database) => Promise<View>,
 ): Promise<View & Surroundings> {
-  const hasAway = home.server.link() !== null;
+  const link = home.server.link()?.state ?? 'none';
   const device = await look(home, view);
-  return { ...device, hasAway, profile: home.profiles.stateOf(device.id) };
+  return { ...device, link, profile: home.profiles.stateOf(device.id) };
 }
 
 /** `null` without a public server, and when its clock was never read. */

@@ -100,9 +100,7 @@ export function describeLink(
     };
   }
   if (isDown) {
-    const { answered } = link.problem === null
-      ? { answered: undefined }
-      : problemWords[link.problem];
+    const answered = answeredTitle(link);
     return {
       look: link.checking ? 'retry' : answered ? 'waits' : 'down',
       title: answered ?? 'The public server cannot be reached',
@@ -186,14 +184,18 @@ export const problemWords: Record<
   },
 };
 
+/** Of a link that is down, although the public server has answered at the last try. A problem can be known for longer. */
+function answeredTitle({ problem, unanswered }: Paired): string | undefined {
+  return problem === null || unanswered
+    ? undefined
+    : problemWords[problem].answered;
+}
+
 /** Below the state of a link that is down: what still works, and what happens next. */
-export function downWords(
-  { problem, waits, checking, nextCheck }: Paired,
-): string {
+export function downWords(link: Paired): string {
+  const { waits, checking, nextCheck } = link;
   if (waits !== null) return waitWords[waits].text;
-  const isAnswered = problem !== null &&
-    problemWords[problem].answered !== undefined;
-  const now = isAnswered
+  const now = answeredTitle(link) !== undefined
     ? 'Home still works, but changes do not go between home and away.'
     : 'Home still works. Phones can send edits, but some calendars may not refresh until the public server can be reached again.';
   const next = checking

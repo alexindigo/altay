@@ -17,6 +17,7 @@ import {
   PASSWORD,
   setUp,
   startAuthority,
+  statusFor,
   until,
 } from '../household.ts';
 import {
@@ -249,6 +250,43 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
     );
 
     await step(
+      'a phone that only ever talks to the public server is connected on the page',
+      async () => {
+        await open('#/devices/add');
+        await page.title('Add a device');
+        await page.fill('Device name (optional)', 'Travel phone');
+        await page.click('Set up DAVx5');
+        await page.title('Connect DAVx5');
+        await page.sees('This page shows when DAVx5 has signed in.');
+        const password = await page.evaluate<string>(
+          `document.querySelector('.secret').innerText.trim()`,
+        );
+        secrets.push(password, 'Travel phone');
+        const phone = { username: 'anna', password };
+        await until(
+          async () => await statusFor(world.away, phone) === 207,
+          'the phone at the public server',
+        );
+        await page.sees('Travel phone signed in at');
+        await page.click('Done');
+        await page.title('Devices');
+        await page.sees('Last seen');
+        assertEquals(await page.has('Not yet'), false);
+        await page.click('Travel phone');
+        await page.title('Travel phone');
+        assertEquals(await page.has('Set up again'), false);
+        await page.click('Remove device');
+        await page.title('Remove Travel phone?');
+        await page.click('Remove device');
+        await page.title('Devices');
+        await until(
+          async () => await statusFor(world.away, phone) === 401,
+          'the end of that phone',
+        );
+      },
+    );
+
+    await step(
       'an edit that the public server refused is on the page of Home',
       async () => {
         await one.save(world.near, 'b.ics', at('b', 'Dentist at one', 13));
@@ -419,7 +457,9 @@ Deno.test('Home and a public server, from the first start to a new pairing', asy
 
   await world.stopHome();
   await world.stopFacade();
-  const text = world.logs.join('\n');
+  // The code of the first setup is meant to be there, and its words can be anything, such as `launch`.
+  const text = world.logs.filter((line) => !line.includes(' setup code='))
+    .join('\n');
   for (const line of [' paired', ' link-up']) {
     assert(world.facadeLog.some((one) => one.endsWith(line)), line);
   }

@@ -3,7 +3,9 @@
 // concerned, from its own history.
 import type { Id, Position } from '#altay/contract/ids.ts';
 import type { Role } from '#altay/store/log.ts';
+import { USE_STEP_MS } from '#altay/store/last-use.ts';
 import { covers, tokenOf } from '#altay/store/token.ts';
+import { lastSeen } from '../store/setup.ts';
 import { endedByClearing } from './cleared.ts';
 import type { SimNode } from './node.ts';
 import {
@@ -449,6 +451,31 @@ export function checkSettled(w: World): void {
       if (node.picture.devices.has(device)) {
         w.fail('3', `${device} still has access at ${node.role}`);
       }
+    }
+  }
+}
+
+/**
+ * Beside the rules: once Home has been there, it knows of each device that was used at this Facade, and since when it is
+ * in use. It never says so of a device that nobody has used.
+ */
+export function checkUses(w: World): void {
+  const uses = w.paired ? w.facade.store.usesHere.since(0).uses : [];
+  const difference = w.facade.clock() - w.home.clock();
+  for (const device of w.home.picture.devices.keys()) {
+    const { known, onDisk } = lastSeen(w.home, { record: { device } })!;
+    if (known !== null && !w.used.has(device)) {
+      w.fail('u-unused', `${device} was never used`);
+    }
+    if (known !== null && onDisk === null) {
+      w.fail('u-disk', `the first use of ${device} is only in memory`);
+    }
+    const use = uses.find((one) => one.device === device);
+    if (use === undefined) continue;
+    w.count('use at the Facade known at Home');
+    // To the minute.
+    if (known === null || known < use.time - difference - USE_STEP_MS) {
+      w.fail('u-unknown', `Home does not know that ${device} was used away`);
     }
   }
 }

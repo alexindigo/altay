@@ -1,5 +1,6 @@
 // The store as the DAV layer sees it. See the Home-Facade API, sections 6 and 12.1.
 import type { Content } from '#altay/contract/content.ts';
+import type { Id } from '#altay/contract/ids.ts';
 import type {
   CollectionType,
   KeyringEntry,
@@ -63,6 +64,14 @@ function saltForApps(db: Database): Bytes {
   return salt;
 }
 
+/** `false`: this is the first time, which Home has to store before the device gets in. */
+function noteUse(store: Store, db: Database, device: Id): boolean {
+  const now = store.clock();
+  if (store.role === 'home') return store.lastUse.noteDevice(db, device, now);
+  store.usesHere.note(device, now);
+  return true;
+}
+
 const PATH = /^[a-z0-9-]{1,64}$/;
 
 export class StoreVault implements Vault {
@@ -91,11 +100,7 @@ export class StoreVault implements Vault {
       const keyring = await openKeyring(unlock, record);
       if (keyring.username !== username) return null;
       const { account } = keyring;
-      const isNoted = store.lastUse.noteDevice(
-        db,
-        record.device,
-        store.clock(),
-      );
+      const isNoted = noteUse(store, db, record.device);
       return { isNoted, id: record.device, unlock, account, username };
     });
     settle(found !== null);

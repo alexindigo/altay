@@ -632,7 +632,7 @@ Deno.test('a device that never connected gets a new password, and the old one en
   const page = await mara.browser.call('GET /devices/:device', {
     path: [first.device.id],
   });
-  assertEquals([page.lastSeen, page.hasAway], [null, false]);
+  assertEquals([page.lastSeen, page.link], [null, 'none']);
   const second = await mara.browser.call('POST /devices/:device/setup', {
     path: [first.device.id],
   });
@@ -769,10 +769,10 @@ Deno.test('when too many passwords wait, the pages say when to try again', async
   assertEquals((await mara.browser.call('GET /devices')).devices, [device]);
 });
 
-Deno.test('the page of a device says whether it may be in use at the public server', async () => {
+Deno.test('the page of a device says whether Home hears of a sign-in at the public server', async () => {
   const { web, mara, jun } = await household();
   await using _ = web;
-  web.server.status = linkUp(web.node.clock.time);
+  const status = web.server.status = linkUp(web.node.clock.time);
   const { device: { id } } = await mara.browser.call('POST /devices', {
     body: { person: jun.id, kind: 'davx5' },
   });
@@ -785,7 +785,10 @@ Deno.test('the page of a device says whether it may be in use at the public serv
     }),
     await jun.browser.call('GET /my/devices/:device', { path }),
   ];
-  assertEquals(views.map(({ hasAway }) => hasAway), [true, true, true]);
+  assertEquals(views.map(({ link }) => link), ['up', 'up', 'up']);
+  web.server.status = { ...status, state: 'down' };
+  const { link } = await mara.browser.call('GET /devices/:device', { path });
+  assertEquals(link, 'down');
 });
 
 Deno.test('no device without a certificate that apps accept', async () => {
