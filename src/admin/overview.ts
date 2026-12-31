@@ -1,5 +1,6 @@
 // The first page: are both servers together, what needs the admin, and who was here last.
 import type { Database } from '#altay/store/database.ts';
+import { withoutProperties } from '#altay/store/admin/collections.ts';
 import { listDevices, pendingRemovals } from '#altay/store/admin/devices.ts';
 import {
   conflictGroups,
@@ -96,6 +97,9 @@ async function attentionOf(
 ): Promise<{ first: Attention[]; total: number }> {
   const all: (() => Attention | Promise<Attention>)[] = [];
   if (isFull) all.push(() => ({ kind: 'home-full' }));
+  for (const collection of await withoutProperties(db)) {
+    all.push(() => ({ kind: 'nameless', collection }));
+  }
   const exposed = countExposed(db);
   if (exposed > 0) all.push(() => ({ kind: 'keys', collections: exposed }));
   if (found.asked) all.push(() => ({ kind: 'unexpected-restore' }));

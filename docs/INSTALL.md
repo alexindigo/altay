@@ -500,6 +500,12 @@ one, it says `certificate-failed` with the reason, once and not at every try,
 and `validUntil` if an older certificate still works. It tries again by itself,
 normally within a day.
 
+`collection-without-properties` should never come. A calendar or address book
+has lost its name, and apps get 503 for it until it has one again, so that they
+keep what they have. The overview of Home then says which one, and where to give
+it a name. If only the log of the Facade says it, save the name of each calendar
+and address book once more in the pages. The Facade gets them all again then.
+
 ## 11. Known limits
 
 - Over plain HTTP, calendars and contacts are refused with 403 and an

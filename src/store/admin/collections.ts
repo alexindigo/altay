@@ -1,6 +1,7 @@
 // Calendars and address books as the pages manage them. See the Home-Facade API, section 6.
 import type { Id, Position } from '#altay/contract/ids.ts';
-import type { Access, Props } from '#altay/contract/revision.ts';
+import type { Access, KeyringEntry, Props } from '#altay/contract/revision.ts';
+import type { Result } from '#altay/contract/vault.ts';
 import { invalid, Refusal } from '#altay/admin/refusal.ts';
 import type {
   AccessRow,
@@ -15,10 +16,11 @@ import { shownColor } from '#altay/admin/values.ts';
 import { randomBytes, toBase32, toBase64 } from '#altay/crypto/bytes.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { collectionKeys, newRoot } from '#altay/crypto/keys.ts';
+import { propsObject } from '#altay/crypto/tags.ts';
 import { isPathUsed, type NewCollection } from '../access.ts';
 import { best, type Ranked } from '../choose.ts';
 import { type Database, row, rows } from '../database.ts';
-import { writeProps } from '../edit.ts';
+import { storeProps, writeProps } from '../edit.ts';
 import { openContent, openPlace } from '../place.ts';
 import type { Store } from '../store.ts';
 import { commitAccess, endAccess, storedCollection } from './change.ts';
@@ -49,14 +51,7 @@ export function draftCollection(
   const type = contents === 'contacts' ? 'contacts' : 'calendar';
   let path: string;
   do path = newPath(name, type); while (isPathUsed(db, path));
-  const props: Props = {
-    displayName: name,
-    color,
-    order: null,
-    description: null,
-    timezone: null,
-    components: contents === 'contacts' ? [] : [COMPONENTS[contents]],
-  };
+  const props: Props = { ...propsFor(contents), displayName: name, color };
   return {
     id: newId(),
     path,
@@ -64,6 +59,16 @@ export function draftCollection(
     props,
     index: toBase64(newRoot()),
     seals: [{ key: newId(), root: toBase64(newRoot()) }],
+  };
+}
+
+function propsFor(contents: NewContents): Omit<Props, 'displayName'> {
+  return {
+    color: null,
+    order: null,
+    description: null,
+    timezone: null,
+    components: contents === 'contacts' ? [] : [COMPONENTS[contents]],
   };
 }
 
@@ -113,19 +118,37 @@ export async function changeCollection(
 ): Promise<void> {
   await store.write(async (db) => {
     requireOwner(readGrants(db), id);
-    const place = await openPlace(db, {
+    const entry = {
       ...storedCollection(db, id),
       id,
-      access: 'write',
-    });
-    if (place === null) throw new Refusal('not_found');
+      access: 'write' as const,
+    };
     const change = {
       ...(name === undefined ? {} : { displayName: name }),
       ...(color === undefined ? {} : { color }),
     };
     if (Object.keys(change).length === 0) return;
-    const result = await writeProps(store, db, place, change);
+    const place = await openPlace(db, entry);
+    const result = place === null
+      ? await newProps(store, db, entry, change)
+      : await writeProps(store, db, place, change);
     if (result.kind !== 'ok') throw invalid('name');
+  });
+}
+
+/** For a collection that has lost its own ones. What it was for is not known then, so it counts as one for events. */
+async function newProps(
+  store: Store,
+  db: Database,
+  entry: KeyringEntry,
+  change: Partial<Props>,
+): Promise<Result> {
+  const keys = await collectionKeys(entry);
+  const place = { entry, keys, propsObject: await propsObject(keys.index) };
+  return await storeProps(store, db, place, {
+    ...propsFor(entry.type === 'contacts' ? 'contacts' : 'events'),
+    displayName: entry.path,
+    ...change,
   });
 }
 
@@ -216,6 +239,20 @@ export function calendarContents(components: readonly string[]): Contents[] {
   const names = Object.keys(COMPONENTS) as (keyof typeof COMPONENTS)[];
   const found = names.filter((name) => components.includes(COMPONENTS[name]));
   return found.length > 0 ? found : ['events'];
+}
+
+/** Those that nobody has removed and that have no properties. That should not happen, and apps wait then (6). */
+export async function withoutProperties(
+  db: Database,
+): Promise<CollectionRef[]> {
+  const found: CollectionRef[] = [];
+  for (const { collection: id, owner } of readGrants(db)) {
+    if (!owner) continue;
+    const entry = { ...storedCollection(db, id), id, access: 'write' as const };
+    if (await openPlace(db, entry) !== null) continue;
+    found.push((await describeCollection(db, id))!);
+  }
+  return found;
 }
 
 async function propsOf(

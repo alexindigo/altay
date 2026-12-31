@@ -83,6 +83,8 @@ export type Household = {
   certificate: Certificate;
   /** The disk of Home. */
   isFull: boolean;
+  /** The ID of a collection that has lost its name. */
+  nameless: string | null;
   /** The public server speaks of a restore that nobody at Home knows of. */
   asked: boolean;
   /** Collections with a key that a removed server knew. */
@@ -494,6 +496,7 @@ function everyday(): Household {
       source: 'server',
     },
     isFull: false,
+    nameless: null,
     asked: false,
     keysLeft: 0,
     browsers: [
@@ -780,6 +783,14 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   'expired-files': () => ({ certificate: expiredFiles }),
   'home-full': () => ({ isFull: true }),
   'home-full-link': () => ({ isFull: true, link: standing('space') }),
+  nameless: () => ({
+    nameless: 'weekends',
+    collections: collections().map((one) =>
+      one.id === 'weekends'
+        ? { ...one, name: 'weekends-k3v9q2mt', color: null }
+        : one
+    ),
+  }),
   'keys-left': () => ({ ...localOnly(), keysLeft: 2 }),
   'storage-full': () => ({
     link: {
