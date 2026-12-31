@@ -6,7 +6,11 @@ import type {
   PublicServer,
 } from '#altay/admin/ports.ts';
 import { LinkHistory } from '#altay/admin/link-minutes.ts';
-import type { Certificate, LinkProblem as Shown } from '#altay/admin/types.ts';
+import type {
+  Certificate,
+  LinkProblem as Shown,
+  LinkWaits,
+} from '#altay/admin/types.ts';
 import type { Id } from '#altay/contract/ids.ts';
 import type { LinkProblem } from '#altay/link/failure.ts';
 import {
@@ -42,7 +46,7 @@ import type { Store } from '#altay/store/store.ts';
 import type { CertificateAtHome } from './certificate-at-home.ts';
 import { atPairing, atUnpairing } from './key-change.ts';
 import { LinkLog, logWake } from './link-log.ts';
-import { Asked, downSince } from './link-trouble.ts';
+import { Asked, downSince, standsStill, Standstill } from './link-trouble.ts';
 import { kindOf, type Log } from './log.ts';
 import type { Notify } from './settings.ts';
 
@@ -57,13 +61,22 @@ const SHOWN: Record<LinkProblem, Shown | null> = {
   'wrong-server': 'wrong-server',
   'failed': 'failed',
   'false-marks': 'false-marks',
-  // The overview says it, also without a Facade.
+  // Nothing is wrong with the Facade: see `WAITS`.
   'home-full': null,
-  // The pages show it as a paused restore.
   'unrecoverable': null,
-  // The overview asks, also while Home cannot reach the Facade.
   'unexpected-rollback': null,
 };
+
+/** The Facade was reached, and Home has to do something first. The overview has words of its own for each. */
+const WAITS: Partial<Record<LinkProblem, LinkWaits>> = {
+  'home-full': 'space',
+  'unrecoverable': 'decision',
+  'unexpected-rollback': 'answer',
+};
+
+/** What the link waits for at Home. */
+export const waitsFor = (problem: LinkProblem | null): LinkWaits | null =>
+  problem === null ? null : WAITS[problem] ?? null;
 
 export type LinkAtHomeOptions = {
   store: Store;
@@ -274,6 +287,7 @@ class Running {
   readonly #where: Where;
   #lastProblem: LinkProblem | null = null;
   readonly #asked: Asked;
+  readonly #standstill = new Standstill();
 
   constructor(
     store: LinkStore,
@@ -322,6 +336,7 @@ class Running {
       lastSync: lastExchange,
       inSync,
       problem: problem && SHOWN[problem],
+      waits: waitsFor(problem),
       clockDifference,
       changes: this.#history.changes,
     };
@@ -381,8 +396,16 @@ class Running {
 
   /** Returns since when, if it is worth a word. */
   #noteDown(status: LinkStatus): number | null {
-    const since = downSince(status, Date.now(), this.#asked.isOpen);
-    if (since !== null) this.#history.note('down', since);
+    const now = Date.now();
+    const isStanding = standsStill(status);
+    this.#standstill.note(isStanding, now);
+    // When somebody has to act at Home, that is worth a word at once.
+    const isDown = waitsFor(status.problem) !== null ||
+      downSince(status, now, this.#asked.isOpen) !== null;
+    if (!isDown) return null;
+    const since = this.#standstill.from(status.since);
+    // Nobody was out of reach while the link only stood still.
+    this.#history.note(isStanding ? 'unknown' : 'down', since);
     return since;
   }
 }

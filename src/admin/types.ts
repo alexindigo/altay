@@ -9,7 +9,7 @@
 // | 5  | POST   /setup                      | Anyone  | Setup            | SignedIn      | bad_code, paused, setup_done                |
 // | 6  | GET    /my/devices                 | Person  |                  | MyDevice[]    |                                             |
 // | 7  | GET    /my/devices/:device         | Person  |                  | MyDevicePage  | not_found                                   |
-// | 50 | POST   /my/devices/:device/setup   | Person  |                  | DeviceSetup   | not_found, in_use, no_certificate           |
+// | 50 | POST   /my/devices/:device/setup   | Person  |                  | DeviceSetup   | not_found, changed, in_use, no_certificate  |
 // | 51 | POST   /my/devices/:device/profile | Person  | RenewProfile     | Profile       | not_found, no_certificate                   |
 // | 52 | DELETE /my/devices/:device/profile | Person  |                  | null          | not_found                                   |
 // | 8  | GET    /my/collections             | Person  |                  | AccessRow[]   |                                             |
@@ -27,7 +27,7 @@
 // | 20 | GET    /devices/:device            | Admin   |                  | DevicePage    | not_found                                   |
 // | 21 | PATCH  /devices/:device            | Admin   | DeviceChange     | DevicePage    | not_found                                   |
 // | 22 | DELETE /devices/:device            | Admin   |                  | DeviceList    | not_found                                   |
-// | 53 | POST   /devices/:device/setup      | Admin   |                  | DeviceSetup   | not_found, in_use, no_certificate           |
+// | 53 | POST   /devices/:device/setup      | Admin   |                  | DeviceSetup   | not_found, changed, in_use, no_certificate  |
 // | 23 | POST   /devices/:device/profile    | Admin   | RenewProfile     | Profile       | not_found, no_certificate                   |
 // | 24 | DELETE /devices/:device/profile    | Admin   |                  | null          | not_found                                   |
 // | 25 | GET    /collections                | Admin   |                  | Collection[]  |                                             |
@@ -352,7 +352,11 @@ export type DeviceView = Device & { collections: AccessRow[] };
  * `hasAway`: there is a public server, and Home does not hear of requests there. So a device that Home has never seen
  * may be in use all the same.
  */
-export type Surroundings = { hasAway: boolean };
+export type Surroundings = {
+  hasAway: boolean;
+  /** `null`: it had none, or that was more than an hour ago, or before Home started. */
+  profile: ProfileState | null;
+};
 export type DevicePage = DeviceView & Surroundings;
 export type MyDevicePage = MyDeviceView & Surroundings;
 
@@ -403,6 +407,19 @@ export type Profile = {
    * The latest end, 15 minutes after it was made. It ends before that 5 minutes after the first request, because a
    * browser may ask twice, and with route 24 or 52.
    */
+  until: Timestamp;
+  /**
+   * With the certificate of Home, so iOS shows its public name. `false`: Home has none that phones accept. iOS then says
+   * that the profile is not signed, and it works all the same.
+   */
+  signed: boolean;
+};
+
+/** What became of the latest `Profile` of a device. Without its path, because that is only for whoever set it up. */
+export type ProfileState = {
+  /** When something first asked for it. */
+  loaded: Timestamp | null;
+  /** The end of its address, also when that is over. */
   until: Timestamp;
 };
 
@@ -478,6 +495,8 @@ export type Link =
     /** As far as Home knows, nothing waits in either direction. */
     inSync: boolean;
     problem: LinkProblem | null;
+    /** `down`, although the public server answers: the link stands still until something has happened at Home. */
+    waits: LinkWaits | null;
     /** The public server's clock minus Home's, in milliseconds. `null` when it was never read. */
     clockDifference: number | null;
     /** The last 30 minutes, oldest first; the last one is the present minute. */
@@ -486,9 +505,18 @@ export type Link =
 
 /**
  * `up`: from one good check-in to the next. `down`: out of reach for at least a part of the minute. `unknown`: Home was
- * not running, not paired, or had not been there yet.
+ * not running, not paired, had not been there yet, or the link stood still although the public
+ * server answered.
  */
 export type Minute = 'up' | 'down' | 'unknown';
+
+export type LinkWaits =
+  /** To the question of `unexpected-restore`. */
+  | 'answer'
+  /** What to do with collections that cannot be opened: `recovery` with the state `paused`. */
+  | 'decision'
+  /** On the disk of Home. */
+  | 'space';
 
 export type LinkProblem =
   /** The public server has no space for new changes. Nothing that waits is lost. */
@@ -804,7 +832,8 @@ export type Routes = {
   'DELETE /devices/:device': { request: null; answer: DeviceList };
   /**
    * A new password for a device that Home has never seen. The old one ends: at Home at once, at the public server with
-   * the next exchange. The device keeps its name and has another ID afterwards.
+   * the next exchange. The device keeps its name and has another ID afterwards. The one from before still leads to it on
+   * routes 7, 20, 21 and 22. Here it is `changed`: whoever asks does not know of the password that came after it.
    */
   'POST /devices/:device/setup': { request: null; answer: DeviceSetup };
   'POST /devices/:device/profile': { request: RenewProfile; answer: Profile };

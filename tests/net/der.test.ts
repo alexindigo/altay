@@ -9,9 +9,12 @@ import {
   octets,
   oid,
   readElement,
+  readElements,
   sequence,
   set,
+  setOf,
   tagged,
+  timeOf,
   tlv,
   TRUE,
   utcTime,
@@ -74,4 +77,33 @@ Deno.test('readElement reads what tlv writes, and refuses cut bytes', () => {
   assertEquals(readElement(new Uint8Array()), null);
   assertEquals(readElement(Uint8Array.of(4, 0x80)), null);
   assertEquals(readElement(Uint8Array.of(4, 0x85, 0, 0, 0, 0, 0)), null);
+});
+
+Deno.test('setOf has the order of the bytes, whatever the order was', () => {
+  const items = [[1, 2], [1], [0, 9, 9], [1, 1, 5]].map((bytes) =>
+    octets(Uint8Array.from(bytes))
+  );
+  const wanted = '310f' + '040101' + '04020102' + '0403000909' + '0403010105';
+  assertEquals(hex(setOf(...items)).slice(4), wanted.slice(4));
+  assertEquals(setOf(...items), setOf(...items.toReversed()));
+});
+
+Deno.test('timeOf has two digits for the year until 2049, as certificates want it', () => {
+  assertEquals(
+    timeOf(Date.UTC(2026, 11, 30, 9, 5, 7, 999)),
+    utcTime('261230090507Z'),
+  );
+  assertEquals(timeOf(Date.UTC(2049, 11, 31)), utcTime('491231000000Z'));
+  assertEquals(
+    timeOf(Date.UTC(2050, 0, 1)),
+    generalizedTime('20500101000000Z'),
+  );
+});
+
+Deno.test('readElements reads all, each as it stands there, or nothing', () => {
+  const items = [octets(Uint8Array.of(1)), utf8('a')];
+  const bytes = concat(...items);
+  assertEquals(readElements(bytes)?.map(({ raw }) => raw), items);
+  assertEquals(readElements(new Uint8Array()), []);
+  assertEquals(readElements(bytes.subarray(0, -1)), null);
 });

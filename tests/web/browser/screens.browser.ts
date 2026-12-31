@@ -74,6 +74,22 @@ async function follow(page: Page, steps: Screen['steps']): Promise<void> {
       `document.querySelectorAll('main details').forEach((one) => one.open = true)`,
     );
   }
+  if (steps.then) {
+    const isLoaded = await page.evaluate<boolean>(`(async () => {
+      const address = document.querySelector('.address');
+      if (address) await fetch(address.textContent);
+      return address !== null;
+    })()`);
+    // Whoever types the password has none.
+    if (isLoaded || steps.then === 'loaded') await page.sees('Profile loaded');
+  }
+  if (steps.then === 'connected') {
+    await page.evaluate(
+      `fetch('/dev/sign-in/' + location.hash.split('/').pop())`,
+    );
+    await page.sees('Connected');
+  }
+  if (steps.reload) await page.reload();
 }
 
 async function accessibilityProblems(page: Page): Promise<string[]> {

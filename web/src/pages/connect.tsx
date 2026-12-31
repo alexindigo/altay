@@ -1,80 +1,111 @@
-// A device that is being set up: just added, or set up again. The password exists only here, in memory, and is gone with
-// the page.
-import { createSignal, onCleanup } from 'solid-js';
-import type { DeviceSetup, Profile } from '../../../src/admin/types.ts';
+// A device that is being set up: just added, or set up again. Its password is gone with the page.
+import type { JSX } from '@solidjs/web';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  Show,
+} from 'solid-js';
+import type {
+  DeviceSetup,
+  MyDevicePage,
+  Profile,
+} from '../../../src/admin/types.ts';
 import { isOnlyHere, whereAmI } from '../client/handover.ts';
+import {
+  type Progress,
+  progressOf,
+  progressWords,
+} from '../client/progress.ts';
+import { address } from '../client/routes.ts';
 import { Connection } from '../components/Connection.tsx';
-import { keepFocus, useApplication, useTask } from './support.tsx';
+import {
+  FOLLOW,
+  keepFocus,
+  Stale,
+  track,
+  useApplication,
+  useGo,
+  useResource,
+  useTask,
+} from './support.tsx';
 
-const text = {
-  leave: {
-    title: 'Close this setup?',
-    text:
-      'If the device is not connected yet, you can set it up again later, with a new password.',
-    leave: 'Close setup',
-  },
-  renewed: 'There is a new address.',
+/** What is asked before a page with a password on it is left. */
+export const leaving = {
+  title: 'Close this setup?',
+  text:
+    'If the device is not connected yet, you can set it up again later, with a new password.',
+  leave: 'Close setup',
 };
 
-const AFTER_LOADING = 5 * 60_000;
+const text = {
+  renewed: 'There is a new address.',
+};
 
 /** The admin sets up the devices of everybody, and everyone else their own. */
 const routes = {
   admin: {
+    read: 'GET /devices/:device',
     renew: 'POST /devices/:device/profile',
     end: 'DELETE /devices/:device/profile',
   },
   person: {
+    read: 'GET /my/devices/:device',
     renew: 'POST /my/devices/:device/profile',
     end: 'DELETE /my/devices/:device/profile',
   },
 } as const;
 export type Asker = keyof typeof routes;
+const pages = { admin: 'device', person: 'myDevice' } as const;
 
-/**
- * Holds what Home has handed out, and asks before it is lost. `onReturn`: the browser has brought the page back, and the
- * password is gone from it.
- */
-export function useSetup(onReturn = () => {}) {
-  const app = useApplication();
+/** Asks Home for a setup. The page of the device then shows it. */
+export function useHandOut(asker: Asker) {
+  const { handedOut, announce } = useApplication();
   const task = useTask();
-  const [setup, setSetup] = createSignal<DeviceSetup | null>(null);
-  let left = false;
-  let endGuard = () => {};
-
-  async function begin(
+  const begin = (
     make: () => Promise<DeviceSetup>,
     said: (name: string) => string,
-  ): Promise<void> {
-    // From now on: the answer has the only copy of the password.
-    const endBefore = endGuard;
-    endGuard = app.navigation.protect(() => text.leave);
-    endBefore();
-    const worked = await task.run(async () => {
-      const made = await make();
-      if (!left) setSetup(made);
-      app.announce(said(made.device.name));
+  ): Promise<boolean> =>
+    task.run(async () => {
+      const { device } = await handedOut.begin(
+        make,
+        (id) => address(pages[asker], id),
+      );
+      announce(said(device.name));
     });
-    if (!worked) endGuard();
-  }
-
-  /** The browser can bring back a page as it was: not with a password on it. */
-  function returned(event: PageTransitionEvent): void {
-    if (!event.persisted || setup() === null) return;
-    setSetup(null);
-    endGuard();
-    onReturn();
-  }
-  addEventListener('pageshow', returned);
-  onCleanup(() => {
-    left = true;
-    endGuard();
-    removeEventListener('pageshow', returned);
-  });
-  return { setup, task: task.state, begin };
+  return { task: task.state, begin };
 }
 
-export function SetupPage(props: {
+/** The page of one device: its setup as long as its password is here, and otherwise what is known about it. */
+export function DeviceOrSetup(props: {
+  id: string;
+  asker: Asker;
+  back: { to: string; label: string };
+  children: JSX.Element;
+}) {
+  const { handedOut } = useApplication();
+  const go = useGo();
+  const handed = track(handedOut.store);
+  const setup = () => {
+    const one = handed();
+    return one?.device.id === props.id ? one : null;
+  };
+  return (
+    <Show when={setup()} fallback={props.children}>
+      {(made) => (
+        <SetupPage
+          setup={made()}
+          asker={props.asker}
+          back={props.back}
+          onDone={() => go(props.back.to)}
+        />
+      )}
+    </Show>
+  );
+}
+
+function SetupPage(props: {
   setup: DeviceSetup;
   asker: Asker;
   back: { to: string; label: string };
@@ -86,9 +117,51 @@ export function SetupPage(props: {
   const [profile, setProfile] = createSignal<Profile | null>(
     props.setup.profile,
   );
+  /** What Home has seen since then. */
+  const device = useResource<MyDevicePage>(
+    (call) => call(routes[props.asker].read, { path: path() }),
+    { live: true, pause: () => FOLLOW },
+  );
+  const [isByHand, setIsByHand] = createSignal(false);
+  const progress = createMemo<Progress>((before) =>
+    progressOf(device.data(), before, isByHand())
+  );
+  const words = () =>
+    progressWords(progress(), {
+      kind: props.setup.device.kind,
+      name: props.setup.device.name,
+      hasAway: device.data()?.hasAway ?? false,
+      time: app.formats.time,
+    });
+  createEffect(progress, (now) => {
+    if (now.step === 'waiting') return;
+    const { title, text } = words();
+    app.announce(`${title}. ${text}`);
+    if (now.step === 'loaded' || !now.byProfile) return;
+    app.handedOut.letGo();
+    // What was only for the way there is gone from the page.
+    keepFocus();
+  });
+  // Somebody has removed the device, or set it up again on another page: nothing here works any more.
+  createEffect(
+    () => {
+      const known = device.data();
+      return known === null
+        ? device.problem()?.code === 'not_found'
+        : known.id !== props.setup.device.id;
+    },
+    (isOver) => {
+      if (isOver) app.handedOut.end();
+    },
+  );
+
   const [now, setNow] = createSignal(app.now());
-  // Looking at the clock also works after the computer has slept.
-  const timer = setInterval(() => setNow(app.now()), 1000);
+  // Looking at the clock also works after the computer has slept. It never goes back by the part of a second that the
+  // answers of Home leave out, or an address that has ended would come back for a moment.
+  const timer = setInterval(
+    () => setNow((before) => Math.max(before, app.now())),
+    1000,
+  );
   onCleanup(() => clearInterval(timer));
 
   let left = false;
@@ -107,18 +180,17 @@ export function SetupPage(props: {
       if (left) return;
       setNow(app.now());
       setProfile(next);
+      // An answer that is on its way is about the address before.
+      device.expire();
+      const known = device.data();
+      const { until } = next;
+      if (known) device.accept({ ...known, profile: { loaded: null, until } });
+      void device.load();
     });
     renewed = Promise.all([renewed, work]);
     if (!await work || left) return;
     app.announce(text.renewed);
     keepFocus();
-  }
-
-  /** Home ends it some minutes after the first request, and only this machine knows of its own. */
-  function taken(): void {
-    setProfile((one) =>
-      one && { ...one, until: Math.min(one.until, app.now() + AFTER_LOADING) }
-    );
   }
 
   function done(): void {
@@ -135,26 +207,34 @@ export function SetupPage(props: {
 
   const offer = () => {
     const one = profile();
-    return one && {
+    if (one === null) return null;
+    const state = device.data()?.profile ?? { loaded: null, until: one.until };
+    return {
       address: isOnlyHere(location.hostname)
         ? null
         : new URL(one.path, location.origin).href,
       path: one.path,
-      until: app.formats.time(one.until),
-      ended: one.until <= now(),
+      until: app.formats.time(state.until),
+      ended: state.until <= now(),
+      loaded: state.loaded !== null,
+      signed: one.signed,
       renewal: renewal.state(),
       onRenew: () => void renew(),
-      onTaken: taken,
     };
   };
 
   return (
-    <Connection
-      setup={props.setup}
-      back={props.back}
-      here={whereAmI(navigator)}
-      profile={offer()}
-      onDone={done}
-    />
+    <>
+      <Stale of={device} />
+      <Connection
+        setup={props.setup}
+        back={props.back}
+        here={whereAmI(navigator)}
+        profile={offer()}
+        progress={{ ...progress(), ...words() }}
+        onByHand={() => setIsByHand(true)}
+        onDone={done}
+      />
+    </>
   );
 }

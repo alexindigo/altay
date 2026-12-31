@@ -461,6 +461,13 @@ Deno.test('a database that was put back by hand waits for the admin, also after 
     const browser = browserAt(home);
     await browser.signIn('anna', PASSWORD);
     await until(() => asks(browser), 'the question');
+    // The Facade was there, so the pages must not say that it is out of reach.
+    const { link } = await browser.call('GET /overview');
+    assert(link.state === 'down');
+    assertEquals(
+      [link.waits, link.unanswered, link.minutes.includes('down')],
+      ['answer', false, false],
+    );
     assertEquals(await seen(home), { 'a.ics': 'Before' });
     assert((await devices(browser)).includes(lost));
   });

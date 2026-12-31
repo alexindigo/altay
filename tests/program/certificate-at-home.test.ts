@@ -457,3 +457,16 @@ Deno.test('each new request has a key of its own', async () => {
   assertEquals([one.name, one.mode], [NAME, 'production']);
   assert(one.key !== two.key);
 });
+
+Deno.test('a certificate can sign only while apps would accept it too', async () => {
+  const world = new World();
+  const none = world.certificate();
+  assertEquals(none.usable, null);
+  const good = await authority.server({ dns: NAME });
+  world.state.served = good;
+  const certificate = world.certificate();
+  assertEquals(certificate.usable, good);
+  assertEquals(world.certificate('another.example').usable, null);
+  world.now = lifetime(good.cert).to;
+  assertEquals(certificate.usable, null);
+});

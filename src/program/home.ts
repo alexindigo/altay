@@ -30,6 +30,7 @@ import {
 import type { Settings } from './settings.ts';
 import { listening } from './start-error.ts';
 import { openPages } from './web-pages.ts';
+import { profileSigner } from './profile-signature.ts';
 import { openStore, readable } from './store.ts';
 
 export type Running = AsyncDisposable & {
@@ -106,6 +107,11 @@ export async function startHome(
       version: metadata.version,
       installation: settings.installation || null,
       cleanUp: () => cleanUp.now(),
+      sign: profileSigner(
+        certificate,
+        (error) => log.error('profile-not-signed', kindOf(error)),
+        store.clock,
+      ),
     }),
     (one) => one.close(),
   );

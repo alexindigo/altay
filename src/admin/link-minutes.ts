@@ -1,7 +1,7 @@
 // The last 30 minutes of the link, one mark for each. Nothing that Home has not seen counts as healthy.
 import type { Minute, Timestamp } from './types.ts';
 
-export type LinkChange = { at: Timestamp; state: 'up' | 'down' };
+export type LinkChange = { at: Timestamp; state: Minute };
 
 const MINUTE = 60_000;
 const MINUTES = 30;

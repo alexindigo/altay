@@ -9,8 +9,9 @@ import {
 } from 'solid-js';
 import type { Call, Problem } from '../client/api.ts';
 import type { Formats } from '../client/format.ts';
+import type { HandedOut } from '../client/handed-out.ts';
 import type { Navigation } from '../client/navigation.ts';
-import { createResource } from '../client/resource.ts';
+import { createResource, type Loaded } from '../client/resource.ts';
 import { address } from '../client/routes.ts';
 import type { createSession } from '../client/session.ts';
 import type { createSetup } from '../client/setup.ts';
@@ -28,6 +29,7 @@ export type Application = {
   navigation: Navigation;
   session: ReturnType<typeof createSession>;
   setup: ReturnType<typeof createSetup>;
+  handedOut: HandedOut;
   /** For a screen reader, about something that has happened on another page or without a visible word. */
   announce(words: string): void;
 };
@@ -45,24 +47,38 @@ export function track<T>(store: Store<T>): () => T {
 }
 
 const REFRESH = 30_000;
+/** For a page that somebody watches while they do something elsewhere. */
+export const FOLLOW = 3000;
 
-/** Reads at once, and again every half minute when `live`, but not while nobody looks. */
+/**
+ * Reads at once, and again when `live`, but not while nobody looks: every half minute, or after the time that `pause`
+ * says for what is there now. Whoever comes back to the page gets a new answer at once.
+ */
 export function useResource<T>(
   read: (call: Call) => Promise<T>,
-  options: { live?: boolean } = {},
+  options: { live?: boolean; pause?: (now: Loaded<T>) => number } = {},
 ) {
   const { call } = useApplication();
   const resource = createResource(() => read(call));
   const state = track(resource.store);
   void resource.load();
   if (options.live) {
+    const { pause = () => REFRESH } = options;
+    const isSeen = () => document.visibilityState === 'visible';
     const refresh = () => {
-      if (document.visibilityState === 'visible') void resource.load();
+      if (isSeen()) void resource.load();
     };
-    const timer = setInterval(refresh, REFRESH);
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      timer = setTimeout(() => {
+        if (isSeen()) void resource.poll();
+        next();
+      }, pause(resource.store.get()));
+    };
+    next();
     document.addEventListener('visibilitychange', refresh);
     onCleanup(() => {
-      clearInterval(timer);
+      clearTimeout(timer);
       document.removeEventListener('visibilitychange', refresh);
     });
   }
@@ -70,8 +86,17 @@ export function useResource<T>(
     data: () => state().data,
     problem: () => state().problem,
     load: resource.load,
+    expire: resource.expire,
     accept: resource.accept,
   };
+}
+
+/** For the page of a device: as long as nothing has signed in, somebody may be setting it up just now. */
+export function followUnseen(
+  { data, problem }: Loaded<{ lastSeen: number | null }>,
+): number {
+  if (data === null) return problem === null ? FOLLOW : REFRESH;
+  return data.lastSeen === null ? FOLLOW : REFRESH;
 }
 
 export type PageResource<T> = ReturnType<typeof useResource<T>>;
@@ -109,6 +134,22 @@ export function useGo(): (hash: string) => void {
 /** Reads something again. */
 export function Retry(props: { of: { load(): Promise<void> } }) {
   return <Button onPress={() => void props.of.load()}>{text.again}</Button>;
+}
+
+/** What is on the page may not be so any more, because Home does not answer. */
+export function Stale<T>(props: { of: PageResource<T> }) {
+  return (
+    <Show when={props.of.problem()}>
+      {(problem) => (
+        <Notice
+          tone='warn'
+          title={text.stale}
+          text={problem().message}
+          action={<Retry of={props.of} />}
+        />
+      )}
+    </Show>
+  );
 }
 
 /** The page once its data is there, or why it is not. */
@@ -152,16 +193,7 @@ export function Ready<T>(props: {
     >
       {(data) => (
         <>
-          <Show when={props.of.problem()}>
-            {(problem) => (
-              <Notice
-                tone='warn'
-                title={text.stale}
-                text={problem().message}
-                action={again()}
-              />
-            )}
-          </Show>
+          <Stale of={props.of} />
           {props.children(data as () => T)}
         </>
       )}

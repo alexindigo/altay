@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects, assertStringIncludes } from '@std/assert';
 import { decodePairingCode } from '#altay/net/pairing-code.ts';
 import { CertificateAtHome } from '#altay/program/certificate-at-home.ts';
-import { LinkAtHome } from '#altay/program/link-at-home.ts';
+import { LinkAtHome, waitsFor } from '#altay/program/link-at-home.ts';
 import { createLog } from '#altay/program/log.ts';
 import { StoredHomeCertificate } from '#altay/store/link/keep.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
@@ -71,4 +71,22 @@ Deno.test('a certificate that fails in Home itself is told, and the link goes on
   assertStringIncludes(lines[0], 'error certificate-failed error=NotCapable');
   await until(() => Promise.resolve(link.link()?.inSync), 'the exchange');
   assertEquals([link.link()?.state, lines.length], ['up', 1]);
+});
+
+Deno.test('the link waits for something at Home only when the Facade has answered', () => {
+  assertEquals(waitsFor('unexpected-rollback'), 'answer');
+  assertEquals(waitsFor('unrecoverable'), 'decision');
+  assertEquals(waitsFor('home-full'), 'space');
+  for (
+    const problem of [
+      null,
+      'facade-full',
+      'version',
+      'refused',
+      'no-address',
+      'wrong-server',
+      'failed',
+      'false-marks',
+    ] as const
+  ) assertEquals(waitsFor(problem), null, `${problem}`);
 });

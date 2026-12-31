@@ -25,6 +25,7 @@ import {
   escapeXml,
   PROFILE_MS,
   Profiles,
+  REMEMBER_MS,
   writeProfile,
 } from '#altay/admin/profile.ts';
 import { Refusal } from '#altay/admin/refusal.ts';
@@ -298,6 +299,41 @@ Deno.test('a profile can be asked for again within minutes, and never after 15',
   assertEquals(profiles.take(last), null);
 });
 
+Deno.test('Home remembers for an hour what became of a profile, and nothing of a device that is gone', () => {
+  let now = 1000;
+  const profiles = new Profiles(() => now);
+  assertEquals(profiles.stateOf('one'), null);
+  const { code, until } = profiles.add('one', 'A');
+  assertEquals(profiles.stateOf('one'), { loaded: null, until });
+  now += 10;
+  profiles.take(code);
+  const loaded = { loaded: now, until: now + AGAIN_MS };
+  now += 10;
+  // The first time counts.
+  profiles.take(code);
+  assertEquals(profiles.stateOf('one'), loaded);
+  now = loaded.until;
+  assertEquals(profiles.take(code), null);
+  assertEquals(profiles.stateOf('one'), loaded);
+  now = loaded.until + REMEMBER_MS;
+  assertEquals(profiles.stateOf('one'), null);
+  // A new address was not loaded yet.
+  profiles.take(profiles.add('one', 'B').code);
+  profiles.add('one', 'C');
+  assertEquals(profiles.stateOf('one')?.loaded, null);
+  // Done ends the address only.
+  const last = profiles.add('one', 'D').code;
+  profiles.take(last);
+  now += 10;
+  profiles.end('one');
+  assertEquals(profiles.take(last), null);
+  assertEquals(profiles.stateOf('one'), { loaded: now - 10, until: now });
+  profiles.end('two');
+  assertEquals(profiles.stateOf('two'), null);
+  profiles.dropDevice('one');
+  assertEquals(profiles.stateOf('one'), null);
+});
+
 Deno.test('30 minutes of the link: what Home has not seen is not healthy', () => {
   const minute = 60_000;
   const now = 100 * minute + 30_000;
@@ -319,6 +355,18 @@ Deno.test('30 minutes of the link: what Home has not seen is not healthy', () =>
   assertEquals(history.slice(19, 21), ['down', 'down']);
   assertEquals(history.slice(21, 29), Array(8).fill('up'));
   assertEquals(history[29], 'down');
+});
+
+Deno.test('minutes in which the link waited for something at Home were not out of reach', () => {
+  const minute = 60_000;
+  const found = minutesOf([
+    { at: 0, state: 'up' },
+    { at: 20 * minute, state: 'unknown' },
+    { at: 25 * minute, state: 'up' },
+  ], 29 * minute);
+  assertEquals(found.slice(0, 20), Array(20).fill('up'));
+  assertEquals(found.slice(20, 25), Array(5).fill('unknown'));
+  assertEquals(found.slice(25), Array(5).fill('up'));
 });
 
 Deno.test('the history of the link keeps what the pages show', () => {

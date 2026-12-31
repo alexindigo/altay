@@ -3,6 +3,7 @@ import type {
   Certificate,
   Link,
   LinkProblem,
+  LinkWaits,
   Minute,
   Timestamp,
 } from '../../../src/admin/types.ts';
@@ -11,8 +12,8 @@ import type { Formats } from './format.ts';
 const MINUTE = 60_000;
 
 export type LinkView = {
-  /** `first`: Home has not been there yet, so nothing is known. */
-  look: 'local' | 'linked' | 'first' | 'down' | 'retry';
+  /** `first`: Home has not been there yet, so nothing is known. `waits`: the server answers, but something has to be done. */
+  look: 'local' | 'linked' | 'first' | 'waits' | 'down' | 'retry';
   title: string;
   status: string;
   /** Nothing below the shore when there is no public server. */
@@ -81,20 +82,31 @@ export function describeLink(
     : `Last check ${formats.moment(link.lastSync, now)}`;
   const record = {
     first: isDown ? last : next ?? last,
-    second: isDown ? next : null,
+    // While somebody has to act, the next try means nothing.
+    second: isDown && link.waits === null ? next : null,
     from: at(0),
     to: at(link.minutes.length - 1),
     minutes: link.minutes,
     summary: describeMinutes(link.minutes, at),
     someUnknown: link.minutes.includes('unknown'),
   };
-  if (isDown) {
+  const since = `Since ${formats.moment(link.since, now)}`;
+  if (link.waits !== null) {
     return {
-      look: link.checking ? 'retry' : 'down',
-      title: 'The public server cannot be reached',
-      status: link.checking
-        ? 'Trying now'
-        : `Since ${formats.moment(link.since, now)}`,
+      look: 'waits',
+      title: waitWords[link.waits].title,
+      status: since,
+      record,
+    };
+  }
+  if (isDown) {
+    const { answered } = link.problem === null
+      ? { answered: undefined }
+      : problemWords[link.problem];
+    return {
+      look: link.checking ? 'retry' : answered ? 'waits' : 'down',
+      title: answered ?? 'The public server cannot be reached',
+      status: link.checking ? 'Trying now' : since,
       record,
     };
   }
@@ -126,21 +138,29 @@ function checkedAgo(last: Timestamp | null, now: Timestamp): string {
 
 export const problemWords: Record<
   LinkProblem,
-  { title: string; text: string }
+  {
+    title: string;
+    text: string;
+    /** What the state says while nothing crosses, if the public server has answered. Without it, it is out of reach. */
+    answered?: string;
+  }
 > = {
   'storage-full': {
     title: 'The public server is out of space',
     text:
       'New changes cannot be saved there. Changes waiting to reach Home are safe. Make space on that machine.',
+    answered: 'Syncing waits for space on the public server',
   },
   version: {
-    title: 'The two servers need the same version',
+    title: 'Update Altay',
     text:
-      'Update Altay at home and on the public server. Until then both keep serving apps, but changes do not cross.',
+      'Bring it to the same version at home and on the public server. Until then both keep serving apps, but changes do not cross.',
+    answered: 'The two servers need the same version of Altay',
   },
   refused: {
     title: 'The public server does not accept this Home',
     text: 'Remove the pairing and pair a fresh public server.',
+    answered: 'The public server has to be paired again',
   },
   'no-address': {
     title: 'Home needs the address of the public server',
@@ -156,21 +176,70 @@ export const problemWords: Record<
     title: 'The two servers do not understand each other',
     text:
       'The public server gave an answer that Home does not understand. Restart Altay on both machines.',
+    answered: 'The two servers are not syncing',
   },
   'false-marks': {
     title: 'Home ignored something from the public server',
     text:
       'It sent removals or changes that Home never made, and Home did not use them. Somebody may have access to that machine: remove the pairing and pair a fresh public server.',
+    answered: 'The two servers are not syncing',
   },
 };
 
-type Paired = Exclude<Link, { state: 'none' }>;
+/** Below the state of a link that is down: what still works, and what happens next. */
+export function downWords(
+  { problem, waits, checking, nextCheck }: Paired,
+): string {
+  if (waits !== null) return waitWords[waits].text;
+  const isAnswered = problem !== null &&
+    problemWords[problem].answered !== undefined;
+  const now = isAnswered
+    ? 'Home still works, but changes do not go between home and away.'
+    : 'Home still works. Phones can send edits, but some calendars may not refresh until the public server can be reached again.';
+  const next = checking
+    ? 'Altay is trying to reach the public server now.'
+    : nextCheck === null
+    ? null
+    : 'Altay tries again by itself.';
+  return next === null ? now : `${now} ${next}`;
+}
+
+/** The public server answers, so nobody says that it is out of reach. */
+export const waitWords: Record<
+  LinkWaits,
+  {
+    title: string;
+    text: string; /** On another page than the overview. */
+    ask: string;
+  }
+> = {
+  answer: {
+    title: 'Syncing waits for your answer',
+    text:
+      'Home still works. Changes go between home and away again when you have answered.',
+    ask: 'The overview has a question for you',
+  },
+  decision: {
+    title: 'Syncing waits for your decision',
+    text:
+      'Home still works. Changes go between home and away again when you have decided.',
+    ask: 'The overview needs a decision from you',
+  },
+  space: {
+    title: 'Syncing waits for space at Home',
+    text:
+      'Changes from away come home when there is space again on the home machine. Until then they are safe on the public server.',
+    ask: 'Home has no room left',
+  },
+};
+
+export type Paired = Exclude<Link, { state: 'none' }>;
 
 export type LinkNotice = {
   title: string;
   text: string;
-  /** Another address can be the answer. */
-  isAboutAddress: boolean;
+  /** Where to do something about it: another address can be the answer, or the overview asks. */
+  leadsTo: 'serverAddress' | 'home' | null;
 };
 
 /** Where Home connects, for people. `null` while it has no address. */
@@ -183,8 +252,12 @@ export function placeWords(
 /** What is wrong with the link, for the page of the public server. */
 export function linkNotice(link: Link): LinkNotice | null {
   if (link.state === 'none') return null;
-  const { problem } = link;
+  const { problem, waits } = link;
   const place = placeWords(link);
+  if (waits !== null) {
+    const { ask: title, text } = waitWords[waits];
+    return { title, text, leadsTo: 'home' };
+  }
   if (problem !== null) {
     const isAboutAddress = problem === 'no-address' ||
       problem === 'wrong-server';
@@ -194,7 +267,7 @@ export function linkNotice(link: Link): LinkNotice | null {
       text: problem === 'wrong-server'
         ? `Home connects to ${place}. ${text}`
         : text,
-      isAboutAddress,
+      leadsTo: isAboutAddress ? 'serverAddress' : null,
     };
   }
   if (!link.unanswered) return null;
@@ -202,7 +275,7 @@ export function linkNotice(link: Link): LinkNotice | null {
     title: 'The public server does not answer',
     text:
       `Home tries ${place}. Check that the server is on, that Altay runs there, and that its firewall lets this port through. If it has a new address, change it here.`,
-    isAboutAddress: true,
+    leadsTo: 'serverAddress',
   };
 }
 

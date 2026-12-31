@@ -31,11 +31,22 @@ export function tlv(tag: number, ...content: Uint8Array[]): Bytes {
 
 export const sequence = (...items: Uint8Array[]) => tlv(0x30, ...items);
 export const set = (...items: Uint8Array[]) => tlv(0x31, ...items);
+/** The order of a list without an order: that of the bytes. A signature over it depends on that. */
+export const setOf = (...items: Uint8Array[]) => set(...inOrder(items));
 export const octets = (value: Uint8Array) => tlv(0x04, value);
 export const bits = (value: Uint8Array) => tlv(0x03, Uint8Array.of(0), value);
 export const utf8 = (value: string) =>
   tlv(0x0c, new TextEncoder().encode(value));
 export const TRUE = tlv(0x01, Uint8Array.of(0xff));
+export const NULL = tlv(0x05);
+
+export function inOrder(items: readonly Uint8Array[]): Uint8Array[] {
+  return [...items].sort((a, b) => {
+    const at = a.findIndex((byte, i) => byte !== b[i]);
+    // Whichever ends first is the smaller one.
+    return at < 0 ? a.length - b.length : a[at] - (b[at] ?? -1);
+  });
+}
 
 /** A constructed field with a context tag, such as `[0]`. */
 export const tagged = (number: number, ...items: Uint8Array[]) =>
@@ -72,6 +83,12 @@ export const generalizedTime = (text: string) =>
 export const utcTime = (text: string) =>
   tlv(0x17, new TextEncoder().encode(text));
 
+/** A time as certificates and signatures want it: with two digits for the year as long as that is clear. */
+export function timeOf(at: number): Bytes {
+  const text = new Date(at).toISOString().replace(/[-:T]|\.\d+/g, '');
+  return text < '2050' ? utcTime(text.slice(2)) : generalizedTime(text);
+}
+
 export type Element = { tag: number; content: Uint8Array; end: number };
 
 /** Reads one element, or returns `null` when it is not complete, short DER. */
@@ -93,4 +110,18 @@ export function readElement(bytes: Uint8Array, at = 0): Element | null {
   const end = start + length;
   if (end > bytes.length) return null;
   return { tag, content: bytes.subarray(start, end), end };
+}
+
+/** What is inside an element, one after the other, each also as it stands there. `null` when it is no DER. */
+export function readElements(
+  bytes: Uint8Array,
+): (Element & { raw: Uint8Array })[] | null {
+  const found = [];
+  for (let at = 0; at < bytes.length;) {
+    const element = readElement(bytes, at);
+    if (element === null) return null;
+    found.push({ ...element, raw: bytes.subarray(at, element.end) });
+    at = element.end;
+  }
+  return found;
 }

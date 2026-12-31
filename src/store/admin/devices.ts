@@ -139,6 +139,7 @@ export async function replaceDevice(
   person: Id | null,
 ): Promise<{ id: Id; password: string }> {
   const { person: { id: owner } } = store.look((db) => {
+    requireCurrent(db, old, person);
     requireUnseen(db, old, person);
     return deviceOf(db, old, person);
   });
@@ -156,11 +157,33 @@ export async function replaceDevice(
         // Again: it can connect until the last moment, and making the keys took time.
         requireUnseen(db, old, person);
         noteRemovals(db, [old], store.clock());
+        noteEarlier(db, old, id);
       },
       also: () => insertDetails(db, id, { person: owner, name, kind }),
     });
     return { id, password: keys.password };
   });
+}
+
+/** Part of the transaction, while the old one is still there. */
+function noteEarlier(db: Database, old: Id, device: Id): void {
+  const move = 'UPDATE earlier_devices SET device = ? WHERE device = ?';
+  run(db, move, device, old);
+  run(db, 'INSERT INTO earlier_devices VALUES (?, ?)', old, device);
+}
+
+/** To people a device stays the same when it is set up again, so an ID from before means the present one. */
+export function currentDevice(db: Database, id: Id): Id {
+  const found = 'SELECT device FROM earlier_devices WHERE id = ?';
+  return row<{ device: Id }>(db, found, id)?.device ?? id;
+}
+
+/** Whoever asks on a page from before does not know of the password that the device has now. */
+function requireCurrent(db: Database, id: Id, person: Id | null): void {
+  const current = currentDevice(db, id);
+  if (current === id) return;
+  deviceOf(db, current, person);
+  throw new Refusal('changed');
 }
 
 function requireUnseen(db: Database, id: Id, person: Id | null): void {
@@ -191,26 +214,27 @@ export async function phraseOf(
 
 export async function renameDevice(
   store: Store,
-  id: Id,
+  asked: Id,
   name: string,
 ): Promise<void> {
   await store.write((db) => {
-    deviceIn(db, id);
+    const { id } = deviceIn(db, currentDevice(db, asked));
     const rename = 'UPDATE device_details SET name = ? WHERE device = ?';
     store.commit(() => run(db, rename, name, id));
     return Promise.resolve();
   });
 }
 
-/** For good: the ID never becomes valid again. */
-export async function removeDevice(store: Store, id: Id): Promise<void> {
-  await store.write(async (db) => {
-    deviceIn(db, id);
+/** For good: the ID never becomes valid again. Returns that ID. */
+export async function removeDevice(store: Store, asked: Id): Promise<Id> {
+  return await store.write(async (db) => {
+    const { id } = deviceIn(db, currentDevice(db, asked));
     await commitAccess(store, db, {
       grants: readGrants(db),
       removedDevices: [id],
       before: () => noteRemovals(db, [id], store.clock()),
     });
+    return id;
   });
 }
 
@@ -282,7 +306,7 @@ export function deviceIdsOf(db: Database, person: Id): Id[] {
 }
 
 export async function viewDevice(db: Database, id: Id): Promise<DeviceView> {
-  const device = deviceIn(db, id);
+  const device = deviceIn(db, currentDevice(db, id));
   return { ...device, collections: await accessOf(db, device.person.id) };
 }
 
@@ -296,7 +320,7 @@ export async function viewMyDevice(
   id: Id,
 ): Promise<MyDeviceView> {
   return {
-    ...withoutPerson(deviceOf(db, id, person)),
+    ...withoutPerson(deviceOf(db, currentDevice(db, id), person)),
     collections: await accessOf(db, person),
   };
 }

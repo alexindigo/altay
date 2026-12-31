@@ -9,6 +9,7 @@ import {
 import { createDevServer } from '../../web/dev/server.ts';
 import { makeHousehold, NOW } from '../../web/dev/household.ts';
 import type {
+  DevicePage,
   DeviceSetup,
   Overview,
   Profile,
@@ -128,7 +129,12 @@ Deno.test('only a device that never connected is set up again', () => {
   const { call, profile } = start('unconnected');
   const again = call('POST /devices/jun-new/setup') as DeviceSetup;
   assertEquals(again.device.name, "Jun's new iPhone");
-  assertThrows(() => call('GET /devices/jun-new'), Refused);
+  // The address from before leads to it, but nobody decides anything there.
+  assertEquals(
+    (call('GET /devices/jun-new') as DevicePage).id,
+    again.device.id,
+  );
+  assertThrows(() => call('POST /devices/jun-new/setup'), Refused, 'meanwhile');
   const { path } = call(`POST /devices/${again.device.id}/profile`, {
     password: again.password,
   }) as Profile;

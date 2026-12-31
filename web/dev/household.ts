@@ -11,6 +11,8 @@ import type {
   ItemKind,
   ItemRef,
   Link,
+  LinkProblem,
+  LinkWaits,
   LostCollection,
   Minute,
   Removal,
@@ -88,6 +90,10 @@ export type Household = {
   browsers: Browser[];
   /** How long the next address of a profile lasts, when that is not 15 minutes. */
   profileMs?: number;
+  /** How long it still works once it was loaded, when that is not 5 minutes. */
+  againMs?: number;
+  /** Home has no certificate that phones accept, so it cannot sign a profile. */
+  unsigned?: boolean;
   settings: Settings;
   recovery:
     | { state: 'none' }
@@ -402,6 +408,7 @@ const healthy = (): Linked => ({
   lastSync: NOW - 2 * MINUTE,
   inSync: true,
   problem: null,
+  waits: null,
   clockDifference: 400,
   minutes: minutes(() => 'up'),
 });
@@ -550,6 +557,28 @@ const reconnecting = (): Partial<Household> => {
   };
 };
 
+/** The public server answers, and Home has to do something first. */
+const standing = (waits: LinkWaits): Linked => ({
+  ...healthy(),
+  state: 'down',
+  waits,
+  since: today(10, 35),
+  lastSync: today(10, 34),
+  nextCheck: waits === 'answer' ? NOW + MINUTE : null,
+  inSync: false,
+  minutes: minutes((ago) => ago > 7 ? 'up' : 'unknown'),
+});
+
+/** The public server answers, but nothing crosses. */
+const stopped = (problem: LinkProblem): Linked => ({
+  ...standing('answer'),
+  waits: null,
+  problem,
+  nextCheck: problem === 'storage-full' || problem === 'failed'
+    ? NOW + MINUTE
+    : null,
+});
+
 const checking = (): Partial<Household> => ({
   link: { ...healthy(), checking: true, nextCheck: null },
 });
@@ -661,6 +690,9 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     ...localOnly(),
     devices: [...devices(), ...unconnected()],
   }),
+  unsigned: () => ({ unsigned: true }),
+  /** The address ends right after the phone has loaded the profile. */
+  'short-again': () => ({ againMs: 500 }),
   'short-address': () => ({ profileMs: 1500 }),
   'unconnected-down': () => ({
     ...down(),
@@ -747,6 +779,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
   }),
   'expired-files': () => ({ certificate: expiredFiles }),
   'home-full': () => ({ isFull: true }),
+  'home-full-link': () => ({ isFull: true, link: standing('space') }),
   'keys-left': () => ({ ...localOnly(), keysLeft: 2 }),
   'storage-full': () => ({
     link: {
@@ -757,6 +790,10 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     },
   }),
   'false-marks': () => ({ link: { ...healthy(), problem: 'false-marks' } }),
+  'storage-full-down': () => ({ link: stopped('storage-full') }),
+  version: () => ({ link: stopped('version') }),
+  refused: () => ({ link: stopped('refused') }),
+  'link-failed': () => ({ link: stopped('failed') }),
   'no-address': () => ({
     link: {
       ...healthy(),
@@ -818,17 +855,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
       minutes: minutes((ago) => ago > 7 ? 'unknown' : 'down'),
     },
   }),
-  asked: () => ({
-    asked: true,
-    link: {
-      ...healthy(),
-      state: 'down',
-      since: today(10, 35),
-      lastSync: null,
-      inSync: false,
-      minutes: minutes((ago) => ago > 7 ? 'unknown' : 'down'),
-    },
-  }),
+  asked: () => ({ asked: true, link: standing('answer') }),
   restored,
   'restored-waiting': () => {
     const base = restored();
@@ -857,6 +884,7 @@ export const scenarios: Record<string, () => Partial<Household>> = {
     };
   },
   unrecoverable: () => ({
+    link: standing('decision'),
     recovery: {
       state: 'paused',
       backupAt: Date.UTC(2026, 4, 18, 16),

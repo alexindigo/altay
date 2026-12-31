@@ -1,8 +1,9 @@
 // Configuration profiles for iPhone and Mac: both accounts in one file. It has the password in it, so it is kept in
 // memory only, and only for minutes.
 import type { Id } from '#altay/contract/ids.ts';
+import type { Bytes } from '#altay/net/der.ts';
 import { cleanCode, newCode } from './handover-code.ts';
-import type { Timestamp } from './types.ts';
+import type { ProfileState, Timestamp } from './types.ts';
 
 /** Where apps find Altay. */
 export type Address = { name: string; port: number };
@@ -87,9 +88,14 @@ export function writeProfile(account: Account): string {
 export const PROFILE_MS = 15 * 60_000;
 /** After the first request. Safari may ask twice. */
 export const AGAIN_MS = 5 * 60_000;
+/** How long Home remembers what became of a profile. After that it says nothing any more about what to do next. */
+export const REMEMBER_MS = 60 * 60_000;
+
+/** As text, or signed. */
+export type ProfileFile = string | Bytes;
 
 type Waiting = {
-  text: string;
+  file: ProfileFile;
   device: Id;
   until: Timestamp;
   /** Asked for already. */
@@ -101,18 +107,21 @@ type Waiting = {
 export class Profiles {
   readonly #clock: () => number;
   readonly #waiting = new Map<string, Waiting>();
+  /** By device, also after the end of the address. */
+  readonly #states = new Map<Id, ProfileState>();
 
   constructor(clock: () => number) {
     this.#clock = clock;
   }
 
   /** One for each device: the code before this one ends. */
-  add(device: Id, text: string): { code: string; until: Timestamp } {
+  add(device: Id, file: ProfileFile): { code: string; until: Timestamp } {
     this.#dropOld();
     this.dropDevice(device);
     const code = newCode();
     const until = this.#clock() + PROFILE_MS;
-    this.#keep(code, { text, device, until });
+    this.#states.set(device, { loaded: null, until });
+    this.#keep(code, { file, device, until });
     return { code, until };
   }
 
@@ -120,18 +129,20 @@ export class Profiles {
    * Again only within minutes, and never longer than without the first request. `typed`: a code in any spelling that
    * `cleanCode` knows.
    */
-  take(typed: string): string | null {
+  take(typed: string): ProfileFile | null {
     this.#dropOld();
     const code = cleanCode(typed);
     const found = code === null ? undefined : this.#waiting.get(code);
     if (code === null || found === undefined) return null;
-    const { text, device, isTaken } = found;
+    const { file, device, isTaken } = found;
     if (!isTaken) {
-      const until = Math.min(found.until, this.#clock() + AGAIN_MS);
+      const now = this.#clock();
+      const until = Math.min(found.until, now + AGAIN_MS);
+      this.#states.set(device, { loaded: now, until });
       this.#drop(code);
-      this.#keep(code, { text, device, until, isTaken: true });
+      this.#keep(code, { file, device, until, isTaken: true });
     }
-    return text;
+    return file;
   }
 
   #keep(code: string, one: Omit<Waiting, 'timer'>): void {
@@ -147,18 +158,38 @@ export class Profiles {
     this.#waiting.delete(code);
   }
 
-  /** Nobody needs it any more, or the password in it is worth nothing. */
+  /** For the pages of the device. `null`: it had none, or that was long ago, or before Home started. */
+  stateOf(device: Id): ProfileState | null {
+    this.#dropOld();
+    return this.#states.get(device) ?? null;
+  }
+
+  /** Nobody needs the address any more. */
+  end(device: Id): void {
+    this.#dropWhere((one) => one.device === device);
+    const state = this.#states.get(device);
+    if (state === undefined) return;
+    const until = Math.min(state.until, this.#clock());
+    this.#states.set(device, { ...state, until });
+  }
+
+  /** The device is gone, and the password in the profile is worth nothing. */
   dropDevice(device: Id): void {
     this.#dropWhere((one) => one.device === device);
+    this.#states.delete(device);
   }
 
   clear(): void {
     this.#dropWhere(() => true);
+    this.#states.clear();
   }
 
   #dropOld(): void {
     const now = this.#clock();
     this.#dropWhere(({ until }) => until <= now);
+    for (const [device, { until }] of this.#states) {
+      if (until + REMEMBER_MS <= now) this.#states.delete(device);
+    }
   }
 
   #dropWhere(isGone: (waiting: Waiting) => boolean): void {

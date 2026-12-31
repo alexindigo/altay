@@ -17,9 +17,16 @@ export function Panel(props: {
 }
 
 /** For an explanation or an operation that is seldom needed. */
-export function Disclosure(props: { title: string; children: JSX.Element }) {
+export function Disclosure(
+  props: { title: string; onOpen?(): void; children: JSX.Element },
+) {
   return (
-    <details class='fold'>
+    <details
+      class='fold'
+      onToggle={(event) => {
+        if (event.currentTarget.open) props.onOpen?.();
+      }}
+    >
       <summary>{props.title}</summary>
       {props.children}
     </details>

@@ -3,6 +3,7 @@
 import type { Id } from '#altay/contract/ids.ts';
 import { NotNowError } from '#altay/contract/vault.ts';
 import { newId } from '#altay/crypto/ids.ts';
+import type { Bytes } from '#altay/net/der.ts';
 import {
   addDevice,
   deviceIn,
@@ -79,6 +80,8 @@ export type AdministrationOptions = {
   installation: Installation | null;
   /** Starts the clean-up now. What it deletes depends on the settings. */
   cleanUp: () => void;
+  /** Signs a profile. `null`: Home has no certificate for it, and the profile goes out as it is. */
+  sign: (profile: string) => Bytes | null;
   /** Only tests use fewer. */
   rounds?: number;
 };
@@ -103,6 +106,7 @@ export class Administration {
   readonly address: Address | null;
   readonly profiles: Profiles;
   readonly #cleanUp: () => void;
+  readonly #sign: AdministrationOptions['sign'];
   readonly #program: Pick<SignedIn, 'version' | 'installation'>;
   readonly #passwords: Passwords;
   readonly #signIns: Tries;
@@ -119,6 +123,7 @@ export class Administration {
     this.profiles = new Profiles(store.clock);
     this.#program = { version, installation };
     this.#cleanUp = cleanUp;
+    this.#sign = options.sign;
     this.#passwords = new Passwords(rounds);
     this.#signIns = new Tries(store.clock);
     this.#others = new Tries(store.clock);
@@ -415,7 +420,7 @@ export class Administration {
 
   async endProfile(id: Id, person: Id | null): Promise<void> {
     await this.store.read((db) => Promise.resolve(deviceOf(db, id, person)));
-    this.profiles.dropDevice(id);
+    this.profiles.end(id);
   }
 
   #requireReady(): Address {
@@ -450,22 +455,20 @@ export class Administration {
     address: Address,
   ): Profile | null {
     if (kind !== 'iphone' && kind !== 'mac') return null;
-    const { code, until } = this.profiles.add(
-      id,
-      writeProfile({
-        device: id,
-        deviceName: name,
-        username: person.username,
-        password,
-        address,
-      }),
-    );
-    return { path: handoverPath(code), until };
+    const text = writeProfile({
+      device: id,
+      deviceName: name,
+      username: person.username,
+      password,
+      address,
+    });
+    const signed = this.#sign(text);
+    const { code, until } = this.profiles.add(id, signed ?? text);
+    return { path: handoverPath(code), until, signed: signed !== null };
   }
 
   async removeDevice(id: Id): Promise<void> {
-    await removeDevice(this.store, id);
-    this.profiles.dropDevice(id);
+    this.profiles.dropDevice(await removeDevice(this.store, id));
   }
 }
 

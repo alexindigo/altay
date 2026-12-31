@@ -55,6 +55,15 @@ export class CertificateAtHome {
     return files?.credential ?? stored.read().served;
   }
 
+  /** The same, if an app accepts it now: for this name, not over, and with every certificate signed by the next one. */
+  get usable(): Credential | null {
+    const { credential } = this;
+    const { name } = this.#options;
+    return credential !== null && isUsable(credential, name, this.#now())
+      ? credential
+      : null;
+  }
+
   /** `serve` is told about every new one from now on. */
   onChange(serve: (credential: Credential) => void): void {
     this.#serve = serve;

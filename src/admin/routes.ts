@@ -1,5 +1,6 @@
 // Every route of the web API: who may ask, what is sent, and what is done. The table in `types.ts` has the same
 // order.
+import type { Id } from '#altay/contract/ids.ts';
 import type { Shape } from '#altay/net/shape.ts';
 import {
   accessOf,
@@ -110,13 +111,14 @@ function serverOf({ server, address, now }: Administration): Server {
   return viewServer(server, address, now);
 }
 
-/** With what the page of one device has to know if Home has never seen it. */
-async function devicePage<View>(
+/** With what the page of one device has to know while it is being set up. */
+async function devicePage<View extends { id: Id }>(
   home: Administration,
   view: (db: Database) => Promise<View>,
 ): Promise<View & Surroundings> {
   const hasAway = home.server.link() !== null;
-  return { ...await look(home, view), hasAway };
+  const device = await look(home, view);
+  return { ...device, hasAway, profile: home.profiles.stateOf(device.id) };
 }
 
 /** `null` without a public server, and when its clock was never read. */

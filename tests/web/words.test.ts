@@ -17,6 +17,7 @@ import {
 import {
   describeLink,
   describeMinutes,
+  downWords,
   linkNotice,
   pairingWords,
   spans,
@@ -167,6 +168,7 @@ Deno.test('the link in words', () => {
     lastSync: NOW - 2 * MINUTE,
     inSync: true,
     problem: null,
+    waits: null,
     clockDifference: 0,
     minutes: pattern('u'.repeat(30)),
   };
@@ -240,6 +242,83 @@ Deno.test('the link in words', () => {
   assertEquals(record?.someUnknown, true);
 });
 
+Deno.test('while the link waits for something at Home, nobody says that the public server is out of reach', () => {
+  for (const waits of ['answer', 'decision', 'space'] as const) {
+    for (const checking of [false, true]) {
+      const link: Link = {
+        state: 'down',
+        address: '203.0.113.7',
+        port: 8443,
+        unanswered: false,
+        since: NOW - 11 * MINUTE,
+        checking,
+        nextCheck: NOW + MINUTE,
+        lastSync: NOW - 12 * MINUTE,
+        inSync: false,
+        problem: null,
+        waits,
+        clockDifference: 0,
+        minutes: pattern(`${'u'.repeat(18)}${'?'.repeat(12)}`),
+      };
+      const { look, title, status, record } = describeLink(link, NOW, formats);
+      assertEquals([look, status], ['waits', 'Since 10:31 AM']);
+      assertEquals([record?.first, record?.second], [
+        'Last check 10:30 AM',
+        null,
+      ]);
+      const all = JSON.stringify([title, record, linkNotice(link)]);
+      assertEquals(/reach|try|answers? not/i.test(all), false, all);
+    }
+  }
+});
+
+Deno.test('a link that is down says what is true: only who gets no answer is out of reach', () => {
+  const titles = {
+    'storage-full': 'Syncing waits for space on the public server',
+    version: 'The two servers need the same version of Altay',
+    refused: 'The public server has to be paired again',
+    failed: 'The two servers are not syncing',
+    'false-marks': 'The two servers are not syncing',
+  } as const;
+  for (const [problem, title] of Object.entries(titles)) {
+    const link: Link = {
+      state: 'down',
+      address: '203.0.113.7',
+      port: 8443,
+      unanswered: false,
+      since: NOW - 11 * MINUTE,
+      checking: false,
+      nextCheck: null,
+      lastSync: null,
+      inSync: false,
+      problem: problem as keyof typeof titles,
+      waits: null,
+      clockDifference: 0,
+      minutes: pattern('?'.repeat(30)),
+    };
+    const view = describeLink(link, NOW, formats);
+    assertEquals([view.look, view.title], ['waits', title]);
+    // The notice beside it says something else, not the same again.
+    assertEquals(linkNotice(link)!.title === title, false);
+    assertEquals(/reach/.test(downWords(link)), false);
+    // Only what is tried again is said to be.
+    const again = { ...link, nextCheck: NOW + MINUTE };
+    assertEquals(downWords(link).includes('tries again'), false);
+    assertEquals(downWords(again).includes('tries again'), true);
+    assertEquals(
+      describeLink(again, NOW, formats).record?.second,
+      'Next try at 10:43 AM',
+    );
+    // Nobody answers, or not the right one: that is out of reach.
+    for (const other of [null, 'no-address', 'wrong-server'] as const) {
+      assertEquals(
+        describeLink({ ...link, problem: other }, NOW, formats).title,
+        'The public server cannot be reached',
+      );
+    }
+  }
+});
+
 Deno.test('what is wrong with the link names the address when that can be the reason', () => {
   const down = {
     state: 'down',
@@ -252,24 +331,29 @@ Deno.test('what is wrong with the link names the address when that can be the re
     lastSync: NOW,
     inSync: false,
     problem: null,
+    waits: null,
     clockDifference: 0,
     minutes: pattern('d'),
   } as const;
   const about = (change: Partial<Link & { state: 'down' }>) => {
     const notice = linkNotice({ ...down, ...change });
     return notice &&
-      [notice.isAboutAddress, notice.text.includes('203.0.113.7, port 8443')];
+      [notice.leadsTo, notice.text.includes('203.0.113.7, port 8443')];
   };
   assertEquals(linkNotice({ state: 'none' }), null);
-  assertEquals(about({}), [true, true]);
+  assertEquals(about({}), ['serverAddress', true]);
   // The first try is still going on.
   assertEquals(about({ unanswered: false }), null);
   assertEquals(about({ unanswered: false, problem: 'wrong-server' }), [
-    true,
+    'serverAddress',
     true,
   ]);
-  assertEquals(about({ address: null, problem: 'no-address' }), [true, false]);
-  assertEquals(about({ problem: 'refused' }), [false, false]);
+  assertEquals(about({ address: null, problem: 'no-address' }), [
+    'serverAddress',
+    false,
+  ]);
+  assertEquals(about({ problem: 'refused' }), [null, false]);
+  assertEquals(about({ unanswered: false, waits: 'answer' }), ['home', false]);
 });
 
 Deno.test('a pairing that finds nobody, or somebody else, says where it looked', () => {

@@ -22,6 +22,10 @@ export type Screen = {
       connect: 'iPhone' | 'Mac' | 'DAVx5' | 'Thunderbird';
       /** With every explanation open. */
       unfold?: boolean;
+      /** What the device has done since then. */
+      then?: 'loaded' | 'connected';
+      /** The page is loaded again after that. */
+      reload?: boolean;
     };
   /** Opened by the name of the home machine, as `altay.home`, because a phone cannot open `127.0.0.1`. */
   named?: boolean;
@@ -208,6 +212,16 @@ export const screens: Screen[] = [
   extra('x-storage-full', 'Public server full', '#/', 'storage-full'),
   extra('x-false-marks', 'False information', '#/server', 'false-marks'),
   extra('x-home-full', 'Home full', '#/', 'home-full'),
+  extra('x-version-home', 'Different versions', '#/', 'version'),
+  extra('x-version', 'Different versions: the server', '#/server', 'version'),
+  extra('x-refused-home', 'Not accepted', '#/', 'refused'),
+  extra('x-link-failed', 'Not understood', '#/', 'link-failed'),
+  extra(
+    'x-storage-full-down',
+    'Public server full, nothing crosses',
+    '#/',
+    'storage-full-down',
+  ),
   extra('x-keys-left', 'Keys not replaced yet', '#/', 'keys-left'),
   extra(
     'x-expired-files',
@@ -223,6 +237,19 @@ export const screens: Screen[] = [
     'untrusted-certificate',
   ),
   extra('x-asked', 'Did you restore Home?', '#/', 'asked'),
+  extra(
+    'x-asked-server',
+    'Did you restore? Public server',
+    '#/server',
+    'asked',
+  ),
+  extra('x-paused-home', 'The restore is paused', '#/', 'unrecoverable'),
+  extra(
+    'x-home-full-link',
+    'Home full, and the link waits',
+    '#/',
+    'home-full-link',
+  ),
   extra('x-asked-no', 'Did not restore', '#/server/remove/exposed', 'asked'),
   extra('x-restored', 'Restore waits for a review', '#/', 'restored'),
   extra('x-many', 'Many conflicts', '#/', 'many'),
@@ -249,6 +276,51 @@ export const screens: Screen[] = [
     '#/devices/add/jun',
     'everyday',
     { steps: { connect: 'iPhone' }, named: true, agent: 'iphone' },
+  ),
+  extra(
+    'x-iphone-loaded',
+    'Add / iPhone, the profile was loaded',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'iPhone', then: 'loaded' }, named: true },
+  ),
+  extra(
+    'x-iphone-connected',
+    'Add / iPhone, connected',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'iPhone', then: 'connected' }, named: true },
+  ),
+  extra(
+    'x-davx-connected',
+    'Add / DAVx5, connected',
+    '#/devices/add/jun',
+    'local',
+    { steps: { connect: 'DAVx5', then: 'connected' } },
+  ),
+  extra(
+    'x-iphone-loaded-again',
+    'Add / iPhone, loaded, and the page opened again',
+    '#/devices/add/jun',
+    'everyday',
+    { steps: { connect: 'iPhone', then: 'loaded', reload: true }, named: true },
+  ),
+  extra(
+    'x-iphone-connected-again',
+    'Add / iPhone, connected, and the page opened again',
+    '#/devices/add/jun',
+    'everyday',
+    {
+      steps: { connect: 'iPhone', then: 'connected', reload: true },
+      named: true,
+    },
+  ),
+  extra(
+    'x-iphone-unsigned',
+    'Add / iPhone, without a certificate to sign with',
+    '#/devices/add/jun',
+    'unsigned',
+    { steps: { connect: 'iPhone' }, named: true },
   ),
   extra(
     'x-iphone-unfolded',

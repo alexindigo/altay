@@ -474,6 +474,7 @@ nav {
   gap: var(--s);
 }
 .server-line.outage,
+.server-line.waits,
 .server-line.retry {
   --signal: var(--warn);
 }
@@ -524,7 +525,9 @@ nav {
 .retry .wire:before,
 .retry .wire:after,
 .first .wire:before,
-.first .wire:after {
+.first .wire:after,
+.waits .wire:before,
+.waits .wire:after {
   border-top-style: dotted;
 }
 .record small {
@@ -990,6 +993,7 @@ code {
   .notice > .actions {
     grid-column: 2;
   }
+  .notice > button,
   .notice > .actions {
     margin-top: 8px;
   }
@@ -1153,6 +1157,11 @@ input[aria-invalid=true],
 }
 .address {
   font-size: 1.16rem;
+}
+/* A line ends between the server and the code, and inside one of them only when it is longer than the line. */
+.address span {
+  display: inline-block;
+  overflow-wrap: anywhere;
 }
 .handover ul,
 .fold ul {

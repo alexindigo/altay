@@ -2,7 +2,10 @@
 import { assertEquals } from '@std/assert';
 import type { Reserve } from '#altay/store/reserve.ts';
 import type { Id } from '#altay/contract/ids.ts';
-import { Administration } from '#altay/admin/administration.ts';
+import {
+  Administration,
+  type AdministrationOptions,
+} from '#altay/admin/administration.ts';
 import { createApi } from '#altay/admin/app.ts';
 import { createHandover, isHandoverRequest } from '#altay/admin/handover.ts';
 import type { RouteName } from '#altay/admin/handler.ts';
@@ -90,6 +93,7 @@ export function linkUp(now: number): LinkStatus {
     lastSync: now,
     inSync: true,
     problem: null,
+    waits: null,
     clockDifference: 0,
     changes: [{ at: now, state: 'up' }],
   };
@@ -212,6 +216,7 @@ export type WebOptions = {
   rounds?: number;
   name?: string | null;
   reserve?: Reserve;
+  sign?: AdministrationOptions['sign'];
 };
 
 export class Web implements AsyncDisposable {
@@ -237,7 +242,12 @@ export class Web implements AsyncDisposable {
   }
 
   static async open(
-    { rounds = 1, name = 'sync.vale.example', reserve }: WebOptions = {},
+    {
+      rounds = 1,
+      name = 'sync.vale.example',
+      reserve,
+      sign = () => null,
+    }: WebOptions = {},
   ): Promise<Web> {
     // Until everything is there, nobody else can close what is open.
     await using parts = new AsyncDisposableStack();
@@ -253,6 +263,7 @@ export class Web implements AsyncDisposable {
       installation: 'docker',
       rounds,
       cleanUp: () => web.cleanUps++,
+      sign,
     });
     parts.defer(() => home.close());
     const api = await createApi(home);
