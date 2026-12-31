@@ -15,7 +15,8 @@ import {
 import { type Database, row, run } from '#altay/store/database.ts';
 import { Draft } from '#altay/store/draft.ts';
 import type { Store } from '#altay/store/store.ts';
-import { newEntry, type Phone, propsNamed } from '../store/setup.ts';
+import { manage, newEntry, type Phone, propsNamed } from '../store/setup.ts';
+import type { SimNode } from './node.ts';
 
 /** Where the new record of each device was logged. */
 export type Logged = Map<Id, Position>;
@@ -61,8 +62,12 @@ async function change(
   });
 }
 
-export function addDevice(store: Store, phone: Phone): Promise<Logged> {
-  return change(store, { records: { devices: [phone] } });
+/** The pages know it too, so that Home notes when it is used. */
+export async function addDevice(node: SimNode, phone: Phone): Promise<Logged> {
+  const { store } = node;
+  const logged = await change(store, { records: { devices: [phone] } });
+  await manage(node, phone);
+  return logged;
 }
 
 export async function removeDevice(store: Store, device: Id): Promise<void> {

@@ -277,6 +277,14 @@ export async function addDevice(
   return { username: person.username, password, id: device.id };
 }
 
+/** What an app gets with this password. */
+export async function statusFor(node: Node, person: Login): Promise<number> {
+  const headers = { depth: '0' };
+  const answer = await node.send('PROPFIND', '/dav/', { person, headers });
+  await answer.body?.cancel();
+  return answer.status;
+}
+
 export async function calendarOf(node: Node, person: Login): Promise<string> {
   const path = `/dav/calendars/${person.username}/`;
   const found = await node.send('PROPFIND', path, {

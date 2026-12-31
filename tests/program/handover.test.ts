@@ -8,20 +8,13 @@ import {
   pair,
   PASSWORD,
   setUp,
+  statusFor,
   until,
 } from './household.ts';
 import { HOME_AT } from './network.ts';
 import { Phone } from './phones.ts';
 import type { Login } from './people.ts';
-import type { Node } from './phones.ts';
 import { event, HomeFolder } from './setup.ts';
-
-const statusFor = async (node: Node, person: Login) => {
-  const headers = { depth: '0' };
-  const answer = await node.send('PROPFIND', '/dav/', { person, headers });
-  await answer.body?.cancel();
-  return answer.status;
-};
 
 Deno.test('a phone gets the profile with and without encryption, and the log knows nothing of it', async () => {
   await using folder = new HomeFolder();
@@ -60,6 +53,8 @@ Deno.test('a phone gets the profile with and without encryption, and the log kno
 Deno.test('setting a device up again ends its old password at Home and at the Facade, also after a restore', async () => {
   await using house = new Household();
   const { home: folder } = house;
+  // Nothing tells Home that the device is used away.
+  folder.environment.ALTAY_LINK_NOTIFY = 'poll';
   const file = `${folder.dir}/backup.sqlite`;
   await house.startFacade();
   let old: Login;
@@ -79,11 +74,12 @@ Deno.test('setting a device up again ends its old password at Home and at the Fa
     const first = await add('iphone');
     old = first;
     other = await add('davx5');
-    // It is used away from home, and Home does not hear of that.
-    await until(
-      async () => await statusFor(house.away, old) === 207,
-      'the device at the Facade',
-    );
+    await until(async () => {
+      const { link } = await browser.call('GET /server');
+      return link.state === 'up' && link.inSync;
+    }, 'the end of the visit that brings both devices to the Facade');
+    // It is used away from home, and Home has not heard of that when somebody sets it up again.
+    assertEquals(await statusFor(house.away, old), 207);
     const path = [first.id];
     const page = await browser.call('GET /devices/:device', { path });
     assertEquals([page.lastSeen, page.hasAway], [null, true]);

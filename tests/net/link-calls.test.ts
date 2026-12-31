@@ -1,8 +1,11 @@
-import { assertEquals, assertThrows } from '@std/assert';
+import { assert, assertEquals, assertThrows } from '@std/assert';
 import {
   callFor,
   calls,
   enrollRequest,
+  MAX_BODY_BYTES,
+  MAX_PAGE_BYTES,
+  MAX_USES,
   position,
 } from '#altay/net/link-calls.ts';
 import { LinkError, linkErrorOf } from '#altay/net/link-error.ts';
@@ -101,8 +104,35 @@ Deno.test('position', () => {
 });
 
 Deno.test('changes names where the log goes on, and what was refused', () => {
-  const request = { after: null, rejected: [] };
+  const request = { after: null, rejected: [], seenTo: 0 };
   assertEquals(calls.changes.request(request), request);
+});
+
+Deno.test('changes says who uses the Facade: a device, a time, and nothing else', () => {
+  const page = {
+    entries: [],
+    through: null,
+    head: null,
+    ask: 0,
+    time: 1,
+    seenTo: 1,
+  };
+  const use = { device: HOME, time: 60_000 };
+  const read = (seen: unknown[]) => calls.changes.response({ ...page, seen });
+  assertEquals(read([{ ...use, app: 'iOS' }]), { ...page, seen: [use] });
+  const many = Array(MAX_USES).fill({ ...use, time: Date.UTC(2100, 0) });
+  assertEquals(read(many).seen.length, MAX_USES);
+  // They never make the largest page too large for Home.
+  const left = MAX_BODY_BYTES - MAX_PAGE_BYTES;
+  assert(JSON.stringify(read(many)).length < left);
+  for (
+    const wrong of [
+      [...many, use],
+      [{ ...use, device: 'x' }],
+      [{ ...use, time: -1 }],
+      [{ ...use, time: 1.5 }],
+    ]
+  ) assertThrows(() => read(wrong), BadShape);
 });
 
 Deno.test('putTls takes a DNS name in lower case', () => {

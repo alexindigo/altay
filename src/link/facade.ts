@@ -38,6 +38,8 @@ export class FacadeLink {
       return { done: this.#question, isSoon: this.#tell() };
     });
     this.#stopWatching = store.onGrowth(() => this.#tell());
+    // Somebody at Home may look at the page of this device. Later uses can wait for the next visit.
+    store.onFirstUse(() => this.#tell());
     this.handlers = {
       hello: this.#call(async (state, _call, guard) => {
         this.#run = store.run;
@@ -45,13 +47,16 @@ export class FacadeLink {
         this.#run = store.run;
         return answer;
       }),
-      changes: this.#call(async ({ after, rejected }, _call, guard) => {
+      changes: this.#call(async (request, _call, guard) => {
+        const { after, rejected } = request;
         await store.confirm(after, guard, rejected);
         const page = store.outgoing(after);
         if (page === 'full-needed') throw new LinkError('full_needed');
         this.#question = null;
         this.#toldAt = null;
-        return { ...page, ask: this.#needs.isWaiting ? this.#needs.last : 0 };
+        const { uses: seen, through: seenTo } = store.usesSince(request.seenTo);
+        const ask = this.#needs.isWaiting ? this.#needs.last : 0;
+        return { ...page, ask, time: store.now(), seen, seenTo };
       }),
       push: this.#call(async ({ after, answers, ...page }, _call, guard) => {
         await store.apply(page, after, guard);
@@ -100,6 +105,7 @@ export class FacadeLink {
   close(): void {
     this.#stopWatching();
     this.#store.catchUp(null);
+    this.#store.onFirstUse(null);
     this.#needs.giveUp();
   }
 

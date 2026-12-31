@@ -14,6 +14,13 @@ import { LinkError, LinkFailure } from '#altay/net/link-error.ts';
 import { LinkStore } from '#altay/store/link/link-store.ts';
 import { newId } from '#altay/crypto/ids.ts';
 import { type Parts, rest, withHome } from './with-home.ts';
+import {
+  addToHome,
+  lastSeen,
+  login,
+  manage,
+  newPhone,
+} from '../store/setup.ts';
 import { idle } from './idle.ts';
 import { SimTime } from './network.ts';
 
@@ -100,6 +107,41 @@ Deno.test('a read at the Facade has its answer about a second later', async () =
     assertEquals([link.status.checking, link.status.next], [
       false,
       time.now + EVERY_MS,
+    ]);
+  });
+});
+
+Deno.test('the first use of a device at the Facade is known at Home a second later, and later ones ring nothing', async () => {
+  await withWake(async (parts) => {
+    const { home, facade, arrive, visits, time } = parts;
+    time.now = home.clock.time;
+    const phone = await newPhone([]);
+    await addToHome(home, [], [phone]);
+    await manage(home, phone);
+    await listening(parts);
+    await pass(parts, 10 * DISTANCE_MS);
+    visits();
+    await login(facade, phone);
+    await arrive();
+    time.advance(DISTANCE_MS - 1);
+    await rest();
+    assertEquals([visits(), lastSeen(home, phone)?.known], [0, null]);
+    time.advance(1);
+    await rest();
+    assertEquals([visits(), lastSeen(home, phone)?.known], [
+      1,
+      facade.clock.time,
+    ]);
+    const first = facade.clock.time;
+    for (const node of [home, facade]) node.clock.tick(EVERY_MS);
+    await login(facade, phone);
+    await arrive();
+    await pass(parts, 10 * DISTANCE_MS);
+    assertEquals([visits(), lastSeen(home, phone)?.known], [0, first]);
+    await pass(parts, EVERY_MS);
+    assertEquals([visits(), lastSeen(home, phone)?.known], [
+      1,
+      first + EVERY_MS,
     ]);
   });
 });

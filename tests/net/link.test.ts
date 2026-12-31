@@ -96,6 +96,9 @@ Deno.test('pairing, then a session, over real connections', async () => {
           through: `${RUN}.1`,
           head: `${RUN}.1`,
           ask: 4,
+          time: 70_000,
+          seen: [{ device: HOME, time: 60_000 }],
+          seenTo: 3,
         };
       },
       all: (request) => {
@@ -118,9 +121,14 @@ Deno.test('pairing, then a session, over real connections', async () => {
     const page = await client.call('changes', {
       after: null,
       rejected: [`${RUN}.7`],
+      seenTo: 2,
     });
     assertEquals(page.entries, [{ at: `${RUN}.1`, type: 'started' }]);
-    assertEquals(page.ask, 4);
+    assertEquals([page.ask, page.seen, page.seenTo], [
+      4,
+      [{ device: HOME, time: 60_000 }],
+      3,
+    ]);
     const all = await client.call('all', { cursor: 'a b&c'.replace(' ', '+') });
     assertEquals(all.removed.devices, [HOME]);
     assertEquals(await client.call('getTls', {}), {
@@ -133,7 +141,7 @@ Deno.test('pairing, then a session, over real connections', async () => {
     });
     assertEquals(seen, [
       emptyState(),
-      { after: null, rejected: [`${RUN}.7`] },
+      { after: null, rejected: [`${RUN}.7`], seenTo: 2 },
       { cursor: 'a+b&c' },
     ]);
   });
@@ -313,14 +321,22 @@ Deno.test('hello ends a call that is still waiting', async () => {
           call.signal.addEventListener('abort', () => resolve())
         );
         after = call.current();
-        return { entries: [], through: null, head: null, ask: 0 };
+        return {
+          entries: [],
+          through: null,
+          head: null,
+          ask: 0,
+          time: 1,
+          seen: [],
+          seenTo: 0,
+        };
       },
     },
   }, async ({ client }) => {
     const [older, newer] = [client(), client()];
     await older.hello(emptyState());
     const call = refused(
-      older.call('changes', { after: null, rejected: [] }),
+      older.call('changes', { after: null, rejected: [], seenTo: 0 }),
     );
     await waiting.promise;
     await newer.hello(emptyState());
@@ -578,7 +594,7 @@ for (const ending of ['hello', 'unpair'] as const) {
         raw(peer, home, {
           path: '/link/v1/changes',
           headers: { 'altay-session': session },
-          body: '{"after":null,"wait":0,"rejected":[]}',
+          body: '{"after":null,"rejected":[],"seenTo":0}',
         })
       );
       await entered.promise;
@@ -625,13 +641,21 @@ Deno.test('strangers who hold connections do not keep Home out', async () => {
       changes: async () => {
         waiting.resolve();
         await release.promise;
-        return { entries: [], through: null, head: null, ask: 0 };
+        return {
+          entries: [],
+          through: null,
+          head: null,
+          ask: 0,
+          time: 1,
+          seen: [],
+          seenTo: 0,
+        };
       },
     },
   }, async ({ client, peer }) => {
     const home = client();
     await home.hello(emptyState());
-    const call = home.call('changes', { after: null, rejected: [] });
+    const call = home.call('changes', { after: null, rejected: [], seenTo: 0 });
     await waiting.promise;
     const strangers = [];
     for (let i = 0; i < STRANGERS_PER_ADDRESS * 3; i++) {
@@ -846,14 +870,22 @@ Deno.test('close ends waiting calls and waits for their handlers', async () => {
           call.signal.addEventListener('abort', () => resolve())
         );
         finished = true;
-        return { entries: [], through: null, head: null, ask: 0 };
+        return {
+          entries: [],
+          through: null,
+          head: null,
+          ask: 0,
+          time: 1,
+          seen: [],
+          seenTo: 0,
+        };
       },
     },
   }, async ({ client, server }) => {
     const home = client();
     await home.hello(emptyState());
     const call = refused(
-      home.call('changes', { after: null, rejected: [] }),
+      home.call('changes', { after: null, rejected: [], seenTo: 0 }),
     );
     await entered.promise;
     await server.close();
@@ -1088,7 +1120,7 @@ async function counted(
   await work(new LinkClient({ ...peer, url }, home), () => cable.made);
 }
 
-const CHANGES = { after: null, rejected: [] };
+const CHANGES = { after: null, rejected: [], seenTo: 0 };
 
 Deno.test('all calls of a visit go over one connection, also after a refusal', async () => {
   const handlers = {

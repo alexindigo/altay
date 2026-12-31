@@ -161,6 +161,8 @@ export class HomeLink {
   /** The highest `ask` of this session, and the highest that was answered. */
   #askSeen = 0;
   #askAnswered = 0;
+  /** The number in this session up to which Home has noted who uses the Facade. */
+  #seenTo = 0;
   /** The last full exchange had removals or marks that Home never made, or a page since then a false position. */
   #hadFalseMarks: boolean;
   #status: LinkStatus;
@@ -570,7 +572,7 @@ export class HomeLink {
 
   /** `hello`, and a full exchange if one is needed. */
   async #begin(calls: LinkCalls, guard: Guard): Promise<void> {
-    this.#askSeen = this.#askAnswered = 0;
+    this.#askSeen = this.#askAnswered = this.#seenTo = 0;
     const before = this.#timing.now();
     const answer = await calls.hello(this.#store.state());
     this.#lastHello = this.#timing.steady();
@@ -626,9 +628,15 @@ export class HomeLink {
       // Every need that came before this call is answered by it.
       const needs = this.#needs.last;
       this.#isWoken = false;
-      const page = await calls.call('changes', { after, rejected });
+      const page = await calls.call('changes', {
+        after,
+        rejected,
+        seenTo: this.#seenTo,
+      });
       await this.#store.reported(rejected, guard);
       await this.#store.apply(page, after, guard);
+      guard();
+      this.#noteUses(page);
       this.#askSeen = Math.max(this.#askSeen, page.ask);
       if (page.through !== page.head) continue;
       this.#needs.settle(needs);
@@ -636,6 +644,11 @@ export class HomeLink {
       // Asking again confirms what came, and says which of it Home refused.
       if (page.entries.length === 0) return;
     }
+  }
+
+  /** Without a call of its own: the next one confirms it. If that never comes, the Facade says it again. */
+  #noteUses({ seen, seenTo, time }: ResponseOf<'changes'>): void {
+    if (this.#store.noteUsesAway(seen, time)) this.#seenTo = seenTo;
   }
 
   /** This log, until nothing is left. */
