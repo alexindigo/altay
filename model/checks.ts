@@ -417,25 +417,34 @@ function checkAccess(w: World): void {
 
 export interface Seen {
   readonly shown: ReadonlyMap<string, string>; // per collection
+  readonly props: ReadonlyMap<string, Position | null>;
   readonly conflicts: ReadonlySet<string>;
   readonly tokens: ReadonlyMap<string, string>;
   /** What every phone would get with its token: names, or a full list. */
-  readonly answers: ReadonlyMap<string, readonly string[] | null>;
+  readonly answers: ReadonlyMap<
+    string,
+    { id: string; names: readonly string[] | null }
+  >;
 }
 
 /** Everything an app can get from Home now. */
 export function seenByApps(w: World): Seen {
   const node = w.home;
   const shown = new Map<string, string>();
+  const props = new Map<string, Position | null>();
   const tokens = new Map<string, string>();
   const conflicts = new Set<string>();
-  const answers = new Map<string, readonly string[] | null>();
+  const answers = new Map<
+    string,
+    { id: string; names: readonly string[] | null }
+  >();
   for (const id of node.s.held.keys()) {
     const v = node.view(id);
     const etags = [...v.visible.values()].map((r) =>
       `${r.name}=${r.rev}~${r.replaces.join('')}`
     );
-    shown.set(id, `${v.props?.rev} ${sorted(etags)}`);
+    shown.set(id, sorted(etags));
+    props.set(id, v.props?.rev ?? null);
     tokens.set(id, JSON.stringify(node.token(id)));
     for (const name of node.s.held.get(id)!.keys()) {
       const { shown, candidates } = node.choice(id, name);
@@ -447,17 +456,39 @@ export function seenByApps(w: World): Seen {
     for (const [path, { token }] of phone.paths) {
       if (!token) continue;
       const names = node.changes(token.id, token as Token);
-      answers.set(`${phone.index} ${path}`, names);
+      answers.set(`${phone.index} ${path}`, { id: token.id, names });
     }
   }
-  return { shown, conflicts, tokens, answers };
+  return { shown, props, conflicts, tokens, answers };
+}
+
+/**
+ * Accepted with amendment 38: a forged event names the properties that are
+ * shown. While it is there that has no effect. Once it is cleared its mark names
+ * them, and then the other ones in conflict with them are shown.
+ */
+function namedByLie(w: World, id: string, props: Position): boolean {
+  return [...w.home.s.cleared.get(id)?.keys() ?? []].some((rev) => {
+    const { kind, marks } = w.truth.get(rev)!;
+    return kind !== 'props' && marks.includes(props);
+  });
 }
 
 /** Clearing at Home: apps get the same as before, and conflicts only go. */
 export function checkClearing(w: World, before: Seen): void {
   const after = seenByApps(w);
+  const others = new Set<string>();
+  for (const [id, old] of before.props) {
+    const now = after.props.get(id);
+    if (now === old) continue;
+    if (now && old && namedByLie(w, id, old)) {
+      others.add(id);
+      w.count('other properties after a forged event was cleared');
+    } else w.fail('8-props', `${id}: ${old}, then ${now}`);
+  }
   for (const what of ['shown', 'tokens'] as const) {
     for (const [id, old] of before[what]) {
+      if (what === 'tokens' && others.has(id)) continue;
       const now = after[what].get(id);
       if (now !== old) w.fail(`8-${what}`, `${id}: ${old}, then ${now}`);
     }
@@ -465,8 +496,9 @@ export function checkClearing(w: World, before: Seen): void {
   for (const rev of after.conflicts) {
     if (!before.conflicts.has(rev)) w.fail('8-new-conflict', rev);
   }
-  for (const [who, old] of before.answers) {
-    const now = after.answers.get(who)!;
+  for (const [who, { id, names: old }] of before.answers) {
+    if (others.has(id)) continue;
+    const now = after.answers.get(who)!.names;
     if (now === null && old !== null) {
       // A phone away since before the version was hidden lists everything once.
       if (old.length === 0) w.fail('8-token', `phone${who} is refused`);
@@ -623,6 +655,10 @@ function checkSameAsBefore(w: World, node: Node): void {
         w.count('cleared version would be back, its winner is a conflict now');
       } else if (is && back.some((r) => newUnderName(w, is, r))) {
         w.count('another event has the name of a cleared one now');
+      } else if (
+        is?.kind === 'props' && then && namedByLie(w, id, then.rev)
+      ) {
+        w.count('other properties since a forged event was cleared');
       } else {
         w.fail('8-differs', `${node.role} shows ${is?.rev}, not ${then?.rev}`);
       }

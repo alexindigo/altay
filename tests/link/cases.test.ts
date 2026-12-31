@@ -2098,3 +2098,27 @@ for (
     await settled(w);
   });
 }
+
+test('74 a forged event names the winning color, and is deleted as a conflict', async (open) => {
+  const { w, h, f } = await apart(open);
+  const color = () => w.home.view(idOf(w)).props?.rev;
+  const first = color();
+  await w.setProps(h, P);
+  await w.after();
+  const atHome = color();
+  tick(w);
+  await w.setProps(f, P);
+  await w.after();
+  const later = w.facade.view(idOf(w)).props!.rev;
+  await w.forge(f, P, 1, 0);
+  await onlyToHome(w, () => conflicts(w, 'home', 'x').length > 0);
+  check(color() === later && atHome !== first, 'another one wins', w);
+  // The color of Home is not at the Facade yet, so only the forged event goes.
+  await w.clear(0);
+  check(color() === atHome, 'not what was accepted', w);
+  await w.setLink(true);
+  await w.calm();
+  await calendarIsThere(w, h, f);
+  check(color() === atHome, 'it has changed once more', w);
+  await settled(w);
+});

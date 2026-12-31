@@ -5,7 +5,7 @@ import { choose, type Held as Ranked } from '#altay/store/choose.ts';
 import { type Database, rows } from '#altay/store/database.ts';
 import { isAccepted, parseToken, tokenOf } from '#altay/store/token.ts';
 import { linkedNames } from '../store/linked-names.ts';
-import type { Held, Picture, SimNode } from './node.ts';
+import { type Held, type Picture, PROPS, type SimNode } from './node.ts';
 import { KEEP, type Truth, type World } from './world.ts';
 
 const sorted = (list: Iterable<string>) => [...list].sort().join(' ');
@@ -19,10 +19,11 @@ const heldIn = (node: SimNode, id: Id): Held[] =>
 export type Seen = {
   /** Per collection. */
   shown: Map<Id, string>;
+  props: Map<Id, Position | null>;
   tokens: Map<Id, string>;
   conflicts: Set<Position>;
   /** What every phone would get with its token: the names that changed, or `null` for a full list. */
-  answers: Map<string, string | null>;
+  answers: Map<string, { id: Id; answer: string | null }>;
 };
 
 export function seenByApps(w: World): Seen {
@@ -30,6 +31,7 @@ export function seenByApps(w: World): Seen {
   const { store } = node;
   const seen: Seen = {
     shown: new Map(),
+    props: new Map(),
     tokens: new Map(),
     conflicts: new Set(),
     answers: new Map(),
@@ -41,7 +43,8 @@ export function seenByApps(w: World): Seen {
         .map(({ name, rev, replaces }) =>
           `${name}=${rev}~${replaces.join('')}`
         );
-      seen.shown.set(id, `${props?.rev} ${sorted(etags)}`);
+      seen.shown.set(id, sorted(etags));
+      seen.props.set(id, props?.rev ?? null);
       seen.tokens.set(id, JSON.stringify(tokenOf(store, db, id)));
       for (const { rev } of hidden) seen.conflicts.add(rev);
       for (const name of names.keys()) {
@@ -53,7 +56,7 @@ export function seenByApps(w: World): Seen {
       for (const [path, { id, token }] of paths) {
         if (id === null || token === null) continue;
         const answer = changesSince(node, db, id, token);
-        seen.answers.set(`${index} ${path}`, answer);
+        seen.answers.set(`${index} ${path}`, { id, answer });
       }
     }
   });
@@ -81,11 +84,33 @@ function changesSince(
   return sorted(changed.map(({ object }) => object));
 }
 
+/**
+ * Accepted with amendment 38: a forged event names the properties that are shown. While it is there that has no effect.
+ * Once it is deleted as a conflict its mark names them, and then the other ones in conflict with them are shown.
+ */
+function wereNamedByLie(w: World, id: Id, props: Position): boolean {
+  const { mark } = w.truth.get(props)!;
+  return [...w.home.picture.cleared.get(id)?.keys() ?? []].some((rev) => {
+    const { kind, names } = w.truth.get(rev)!;
+    return kind !== 'props' && names.has(mark);
+  });
+}
+
 /** Home deletes conflicts: apps get the same as before, and conflicts only go. */
 export function checkClearing(w: World, before: Seen): void {
   const after = seenByApps(w);
+  const others = new Set<Id>();
+  for (const [id, old] of before.props) {
+    const now = after.props.get(id);
+    if (now === old) continue;
+    if (now && old && wereNamedByLie(w, id, old)) {
+      others.add(id);
+      w.count('other properties after a forged event was deleted');
+    } else w.fail('8-props', `${id}: ${old}, then ${now}`);
+  }
   for (const what of ['shown', 'tokens'] as const) {
     for (const [id, old] of before[what]) {
+      if (what === 'tokens' && others.has(id)) continue;
       const now = after[what].get(id);
       if (now !== old) w.fail(`8-${what}`, `${id}: ${old}, then ${now}`);
     }
@@ -93,9 +118,9 @@ export function checkClearing(w: World, before: Seen): void {
   for (const rev of after.conflicts) {
     if (!before.conflicts.has(rev)) w.fail('8-new-conflict', rev);
   }
-  for (const [who, old] of before.answers) {
-    const now = after.answers.get(who)!;
-    if (now === old) continue;
+  for (const [who, { id, answer: old }] of before.answers) {
+    const now = after.answers.get(who)!.answer;
+    if (now === old || others.has(id)) continue;
     if (now !== null) {
       w.fail('8-changes', `phone${who}: [${old}], then [${now}]`);
       continue;
@@ -250,6 +275,10 @@ function checkSameAsBefore(w: World, node: SimNode): void {
         w.count('deleted conflict would be back, its winner is one now');
       } else if (is && mine.some((one) => newUnderName(w, is, one))) {
         w.count('another event has the name of a deleted conflict now');
+      } else if (
+        name === PROPS && is && old && wereNamedByLie(w, id, old.rev)
+      ) {
+        w.count('other properties since a forged event was deleted');
       } else {
         const what = `${node.role} shows ${is?.rev}, not ${old?.rev}`;
         w.fail('8-differs', `${name}: ${what}`);
