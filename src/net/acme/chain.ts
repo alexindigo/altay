@@ -1,8 +1,8 @@
 // The request for a certificate, and what comes back.
 import { X509Certificate } from 'node:crypto';
 import {
+  isKeyOf,
   pinOf,
-  pinOfPrivateKey,
   readPrivateKey,
   signed,
   spkiOf,
@@ -72,25 +72,54 @@ export function lifetime(chain: string): { from: number; to: number } {
 
 export const chainPin = (chain: string) => pinOf(readChain(chain)[0].publicKey);
 
-/** Throws `invalidChain` unless a server with this name and key can use the chain now. */
-export function checkChain(
+export type ChainProblem =
+  | 'unreadable'
+  | 'other-key'
+  | 'other-name'
+  /** A certificate that is not signed by the next one. */
+  | 'not-linked'
+  | 'not-yet-valid'
+  | 'expired';
+
+/** Why a server with this name and key cannot use the chain now, or `null` when it can. */
+export function chainProblem(
   chain: string,
   name: string,
   keyPem: string,
   now: number,
-): void {
-  const certificates = readChain(chain);
+): ChainProblem | null {
+  let certificates: X509Certificate[];
+  try {
+    certificates = readChain(chain);
+  } catch {
+    return 'unreadable';
+  }
   const [own] = certificates;
-  const linked = certificates.every((one, i) => {
-    const issuer = certificates[i + 1];
-    return !issuer ||
-      issuer.ca && one.checkIssued(issuer) && one.verify(issuer.publicKey);
-  });
+  if (!isKeyOf(own, keyPem)) return 'other-key';
+  if (own.checkHost(name) === undefined) return 'other-name';
+  if (!certificates.every((one, i) => isIssuedBy(one, certificates[i + 1]))) {
+    return 'not-linked';
+  }
   const { from, to } = lifetime(chain);
-  if (
-    pinOf(own.publicKey) !== pinOfPrivateKey(keyPem) ||
-    own.checkHost(name) === undefined || !linked || now < from || now >= to
-  ) throw new AcmeProblem('invalidChain');
+  if (now < from) return 'not-yet-valid';
+  return now < to ? null : 'expired';
+}
+
+/** Nobody can say that of the last one, which has no issuer beside it. */
+function isIssuedBy(one: X509Certificate, issuer?: X509Certificate): boolean {
+  if (issuer === undefined) return true;
+  try {
+    return issuer.ca && one.checkIssued(issuer) && one.verify(issuer.publicKey);
+  } catch {
+    return false; // A kind of key that nobody here can check.
+  }
+}
+
+/** Throws `invalidChain` unless a server with this name and key can use the chain now. */
+export function checkChain(
+  ...what: Parameters<typeof chainProblem>
+): void {
+  if (chainProblem(...what) !== null) throw new AcmeProblem('invalidChain');
 }
 
 /**

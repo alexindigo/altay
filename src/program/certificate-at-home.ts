@@ -3,7 +3,12 @@
 import { rootCertificates } from 'node:tls';
 import type { Certificate } from '#altay/admin/types.ts';
 import type { LinkCalls } from '#altay/net/link-client.ts';
-import { checkChain, leadsTo, lifetime } from '#altay/net/acme/chain.ts';
+import {
+  type ChainProblem,
+  chainProblem,
+  leadsTo,
+  lifetime,
+} from '#altay/net/acme/chain.ts';
 import {
   createPrivateKeyPem,
   type Credential,
@@ -44,6 +49,8 @@ export type CertificateAtHomeOptions = {
   now?: () => number;
 };
 
+export type Unusable = 'no-certificate' | ChainProblem;
+
 export class CertificateAtHome {
   readonly #options: CertificateAtHomeOptions;
   readonly #now: () => number;
@@ -66,13 +73,17 @@ export class CertificateAtHome {
     return files?.credential ?? stored.read().served;
   }
 
-  /** The same, if an app accepts it now: for this name, not over, and with every certificate signed by the next one. */
+  /** The same, if an app accepts it now. */
   get usable(): Credential | null {
+    return this.unusable === null ? this.credential : null;
+  }
+
+  /** Why no app accepts it now: it has to be for this name, not over, and each certificate signed by the next one. */
+  get unusable(): Unusable | null {
     const { credential } = this;
-    const { name } = this.#options;
-    return credential !== null && isUsable(credential, name, this.#now())
-      ? credential
-      : null;
+    if (credential === null) return 'no-certificate';
+    const { cert, key } = credential;
+    return chainProblem(cert, this.#options.name, key, this.#now());
   }
 
   /** `serve` is told about every new one from now on. */
@@ -203,11 +214,10 @@ function readRoots(
   }
 }
 
-function isUsable(found: Credential, name: string, now: number): boolean {
-  try {
-    checkChain(found.cert, name, found.key, now);
-    return true;
-  } catch {
-    return false;
-  }
+function isUsable(
+  { cert, key }: Credential,
+  name: string,
+  now: number,
+): boolean {
+  return chainProblem(cert, name, key, now) === null;
 }

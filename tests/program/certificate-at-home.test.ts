@@ -1,4 +1,5 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
+import { generateKeyPairSync } from 'node:crypto';
 import { lifetime } from '#altay/net/acme/chain.ts';
 import {
   type Credential,
@@ -12,7 +13,10 @@ import {
   type CertificateAtHomeOptions,
   SOON_MS,
 } from '#altay/program/certificate-at-home.ts';
-import { validUntil } from '#altay/program/certificate-files.ts';
+import {
+  type CertificateFiles,
+  validUntil,
+} from '#altay/program/certificate-files.ts';
 import type { HomeCertificate } from '#altay/store/link/keep.ts';
 import { createAuthority, type Issue, issue } from '../net/acme/fake-ca.ts';
 import { authority, NAME } from './setup.ts';
@@ -496,12 +500,37 @@ Deno.test('each new request has a key of its own', async () => {
 Deno.test('a certificate can sign only while apps would accept it too', async () => {
   const world = new World();
   const none = world.certificate();
-  assertEquals(none.usable, null);
+  assertEquals([none.usable, none.unusable], [null, 'no-certificate']);
   const good = await authority.server({ dns: NAME });
   world.state.served = good;
   const certificate = world.certificate();
-  assertEquals(certificate.usable, good);
-  assertEquals(world.certificate('another.example').usable, null);
+  assertEquals([certificate.usable, certificate.unusable], [good, null]);
+  const other = world.certificate('another.example');
+  assertEquals([other.usable, other.unusable], [null, 'other-name']);
   world.now = lifetime(good.cert).to;
-  assertEquals(certificate.usable, null);
+  assertEquals([certificate.usable, certificate.unusable], [null, 'expired']);
+});
+
+Deno.test('certificate files with an RSA key are as good as any others', async () => {
+  const world = new World();
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const cert = await issue({
+    subject: 'server',
+    issuer: 'fake root',
+    issuerKey: authority.key,
+    spki: publicKey.export({ type: 'spki', format: 'der' }),
+    dns: NAME,
+    from: world.now - DAY,
+    to: world.now + DAY,
+  });
+  const key = String(privateKey.export({ type: 'pkcs1', format: 'pem' }));
+  const credential = { cert, key };
+  const files = { credential, watch: () => {} } as unknown as CertificateFiles;
+  const certificate = world.certificate(NAME, files);
+  assertEquals(certificate.usable, credential);
+  // Nobody waits for the Facade, so Home does not come again soon because of its failure.
+  world.status = { state: 'failed', error: 'connection', nextTry: 0 };
+  assertEquals(await world.ask(certificate), null);
 });

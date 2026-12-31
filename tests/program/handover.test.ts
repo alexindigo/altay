@@ -50,6 +50,28 @@ Deno.test('a phone gets the profile with and without encryption, and the log kno
   }
 });
 
+Deno.test('a profile that cannot be signed works all the same, and the log says why once', async () => {
+  await using folder = new HomeFolder();
+  // The files are for the name from before.
+  folder.environment.ALTAY_NAME = 'new.example.org';
+  const lines = await folder.run(async (home) => {
+    const browser = await setUp(home);
+    const { person } = await browser.signIn('anna', PASSWORD);
+    for (const kind of ['iphone', 'mac'] as const) {
+      const { profile } = await browser.call('POST /devices', {
+        body: { person: person.id, kind },
+      });
+      assertEquals(profile!.signed, false);
+      const answer = await home.send('GET', profile!.path, { person: null });
+      assert((await answer.text()).startsWith('<?xml '));
+    }
+  });
+  const said = lines.filter((line) => line.includes('profile-not-signed'));
+  assertEquals(said.map((line) => line.split(' ').slice(1).join(' ')), [
+    'warning profile-not-signed reason=other-name',
+  ]);
+});
+
 Deno.test('setting a device up again ends its old password at Home and at the Facade, also after a restore', async () => {
   await using house = new Household();
   const { home: folder } = house;

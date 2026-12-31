@@ -28,19 +28,54 @@ const SIGNED_DATA = oid('1.2.840.113549.1.7.2');
 const CONTENT_TYPE = oid('1.2.840.113549.1.9.3');
 const MESSAGE_DIGEST = oid('1.2.840.113549.1.9.4');
 const SIGNING_TIME = oid('1.2.840.113549.1.9.5');
-const SHA256 = sequence(oid('2.16.840.1.101.3.4.2.1'));
 const VERSION_1 = integer(Uint8Array.of(1));
 
-/** How the signature is made. Certificates for the web have keys of these two kinds. */
-function algorithmOf({ asymmetricKeyType }: KeyObject): Bytes {
-  switch (asymmetricKeyType) {
-    case 'ec':
-      return sequence(oid('1.2.840.10045.4.3.2')); // ecdsa-with-SHA256
-    case 'rsa':
-      return sequence(oid('1.2.840.113549.1.1.1'), NULL); // rsaEncryption
-    default:
-      throw new TypeError('a key that cannot sign this');
-  }
+/** How something is signed: the digest, and the names of it and of the signature (RFC 5754). */
+type Algorithm = { hash: string; digest: Bytes; signature: Bytes };
+
+const SHA256 = sequence(oid('2.16.840.1.101.3.4.2.1'));
+const SHA384 = sequence(oid('2.16.840.1.101.3.4.2.2'));
+const SHA512 = sequence(oid('2.16.840.1.101.3.4.2.3'));
+
+/** The names of the signatures are `rsaEncryption` and `ecdsa-with-SHA...`. */
+const RSA: Algorithm = {
+  hash: 'sha256',
+  digest: SHA256,
+  signature: sequence(oid('1.2.840.113549.1.1.1'), NULL),
+};
+/** By the curve: a digest is as strong as the key. */
+const EC: Record<string, Algorithm> = {
+  prime256v1: {
+    hash: 'sha256',
+    digest: SHA256,
+    signature: sequence(oid('1.2.840.10045.4.3.2')),
+  },
+  secp384r1: {
+    hash: 'sha384',
+    digest: SHA384,
+    signature: sequence(oid('1.2.840.10045.4.3.3')),
+  },
+  secp521r1: {
+    hash: 'sha512',
+    digest: SHA512,
+    signature: sequence(oid('1.2.840.10045.4.3.4')),
+  },
+};
+
+/** Phones do not know signatures with a key of this kind, such as Ed25519. */
+export class UnknownKeyKind extends TypeError {
+  override name = 'UnknownKeyKind';
+}
+
+function algorithmOf(
+  { asymmetricKeyType, asymmetricKeyDetails }: KeyObject,
+): Algorithm {
+  if (asymmetricKeyType === 'rsa') return RSA;
+  const found = asymmetricKeyType === 'ec'
+    ? EC[asymmetricKeyDetails?.namedCurve ?? '']
+    : undefined;
+  if (found === undefined) throw new UnknownKeyKind();
+  return found;
 }
 
 /** Its issuer and its number, exactly as the certificate has them: that is how a signature names it. */
@@ -74,28 +109,29 @@ export function signData(
 ): Bytes {
   const chain = readChain(cert);
   const privateKey = createPrivateKey(key);
+  const { hash, digest, signature } = algorithmOf(privateKey);
   const attribute = (type: Bytes, value: Bytes) => sequence(type, setOf(value));
   const attributes = inOrder([
     attribute(CONTENT_TYPE, DATA),
     attribute(SIGNING_TIME, timeOf(now)),
     attribute(
       MESSAGE_DIGEST,
-      octets(createHash('sha256').update(content).digest()),
+      octets(createHash(hash).update(content).digest()),
     ),
   ]);
   // Signed as a set, and sent as a field of the signature (5.4 there).
-  const signature = sign('sha256', setOf(...attributes), privateKey);
+  const made = sign(hash, setOf(...attributes), privateKey);
   const signer = sequence(
     VERSION_1,
     nameOf(chain[0]),
-    SHA256,
+    digest,
     tagged(0, ...attributes),
-    algorithmOf(privateKey),
-    octets(signature),
+    signature,
+    octets(made),
   );
   const signedData = sequence(
     VERSION_1,
-    setOf(SHA256),
+    setOf(digest),
     sequence(DATA, tagged(0, octets(content))),
     tagged(0, ...inOrder(withoutRoot(chain))),
     setOf(signer),

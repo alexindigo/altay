@@ -21,7 +21,8 @@ phones in sync while they are away. Start with Home. Section 6 adds the Facade.
 Home does not have to be reachable from the internet, and you should not make it
 so. With a Facade you need no certificate of your own: leave number 3 out. The
 certificate can come from Let's Encrypt with the DNS method, which needs no open
-port.
+port. Its key can be RSA with at least 2048 bits, or EC with P-256 or P-384, in
+any of the usual forms: `PRIVATE KEY`, `RSA PRIVATE KEY` or `EC PRIVATE KEY`.
 
 ## 2. Build
 
@@ -499,6 +500,12 @@ The log of a Facade also says `paired` when a Home was paired.
 one, it says `certificate-failed` with the reason, once and not at every try,
 and `validUntil` if an older certificate still works. It tries again by itself,
 normally within a day.
+
+`profile-not-signed` means that an iPhone or a Mac got a profile without the
+signature of Altay. It works all the same, only with a warning. The reason is
+said once: `other-name` is a certificate for another name, `not-linked` a file
+whose certificates do not belong together in this order, and `key-kind` a key
+that phones do not know, such as Ed25519.
 
 ## 11. Known limits
 
