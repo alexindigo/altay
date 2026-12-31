@@ -82,7 +82,7 @@ Deno.test('setting a device up again ends its old password at Home and at the Fa
     assertEquals(await statusFor(house.away, old), 207);
     const path = [first.id];
     const page = await browser.call('GET /devices/:device', { path });
-    assertEquals([page.lastSeen, page.hasAway], [null, true]);
+    assertEquals([page.lastSeen, page.link], [null, 'up']);
     await backUp(folder.data, file);
 
     const again = await browser.call('POST /devices/:device/setup', { path });

@@ -375,7 +375,20 @@ export const screens: Screen[] = [
     'x-unseen',
     'A device that Home has never seen',
     '#/devices/jun-new',
+    'unconnected-down',
+  ),
+  extra(
+    'x-unconnected-paired',
+    'A device that never connected, with a public server',
+    '#/devices/jun-new',
     'unconnected',
+  ),
+  extra(
+    'x-iphone-down',
+    'Add / iPhone, while the link is down',
+    '#/devices/add/jun',
+    'down',
+    { steps: { connect: 'iPhone' }, named: true },
   ),
   extra(
     'x-replaced',

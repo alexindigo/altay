@@ -338,7 +338,7 @@ export type MyDevice = {
   id: Id;
   name: string;
   kind: DeviceKind;
-  /** The last request to Home. Home does not hear about requests to the public server. */
+  /** The last request to Home or to the public server, which tells Home about it. */
   lastSeen: Timestamp | null;
 };
 
@@ -348,12 +348,12 @@ export type Device = MyDevice & { person: PersonRef };
 
 export type DeviceView = Device & { collections: AccessRow[] };
 
-/**
- * `hasAway`: there is a public server, and Home does not hear of requests there. So a device that Home has never seen
- * may be in use all the same.
- */
 export type Surroundings = {
-  hasAway: boolean;
+  /**
+   * The public server tells Home when a device signs in there. While it is `down`, a device that was never seen may be in
+   * use all the same.
+   */
+  link: Link['state'];
   /** `null`: it had none, or that was more than an hour ago, or before Home started. */
   profile: ProfileState | null;
 };

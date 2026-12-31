@@ -1,7 +1,8 @@
-// How far the setup of a device is, by what Home has seen: the profile was loaded, and the device has signed in. Home
-// hears nothing of a sign-in at the public server, so nobody says that a device has not connected.
+// How far the setup of a device is, by what Home has seen: the profile was loaded, and the device has signed in. The
+// public server tells Home of a sign-in there. While the two do not sync, nobody says that a device has not connected.
 import type {
   DeviceKind,
+  Link,
   MyDevicePage,
   Timestamp,
 } from '../../../src/admin/types.ts';
@@ -38,6 +39,12 @@ export function progressOf(
     : { step: 'loaded', at: loaded };
 }
 
+/** What is to be known about a sign-in away from home that Home has not heard of. */
+const lateWords = (link: Link['state']) =>
+  link === 'down'
+    ? ' Home does not sync with the public server now, so it hears of a sign-in there later.'
+    : '';
+
 const names: Record<DeviceKind, string> = {
   iphone: 'the iPhone',
   mac: 'the Mac',
@@ -53,10 +60,10 @@ export type ProgressWords = { title: string; text: string };
 
 export function progressWords(
   progress: Progress,
-  { kind, name, hasAway, time }: {
+  { kind, name, link, time }: {
     kind: DeviceKind;
     name: string;
-    hasAway: boolean;
+    link: Link['state'];
     time(at: Timestamp): string;
   },
 ): ProgressWords {
@@ -70,9 +77,7 @@ export function progressWords(
       text: `${name} signed in at ${time(progress.at)}. ${rest}`,
     };
   }
-  const hears = hasAway
-    ? `This page shows when ${own} has signed in at home, but not when it did so at the public server. Choose Done when the calendars have arrived.`
-    : `This page shows when ${own} has signed in.`;
+  const hears = `This page shows when ${own} has signed in.${lateWords(link)}`;
   if (progress.step === 'loaded') {
     return {
       title: 'Profile loaded',
@@ -86,10 +91,7 @@ export function progressWords(
 
 /** For the page of a device that Home has never seen, after the page with its password was closed. */
 export function unseenWords(
-  { kind, hasAway, profile }: Pick<
-    MyDevicePage,
-    'kind' | 'hasAway' | 'profile'
-  >,
+  { kind, link, profile }: Pick<MyDevicePage, 'kind' | 'link' | 'profile'>,
   time: (at: Timestamp) => string,
 ): ProgressWords {
   const loaded = profile?.loaded ?? null;
@@ -101,17 +103,17 @@ export function unseenWords(
         time(loaded)
       }. If it is not installed yet, do that in ${place}. This page shows when ${
         names[kind]
-      } has signed in${hasAway ? ' at home' : ''}.`,
+      } has signed in.${lateWords(link)}`,
     };
   }
   const fresh = place === undefined
     ? 'a new password'
     : 'a new password and a new profile';
-  return hasAway
+  return link === 'down'
     ? {
       title: 'Home has not seen this device yet',
       text:
-        `It may already be in use away from home, because Home does not hear of that. If it is not, set it up again to get ${fresh}.`,
+        `Home does not sync with the public server now, so the device may already be in use away from home. If it is not, set it up again to get ${fresh}.`,
     }
     : {
       title: 'Not connected yet',

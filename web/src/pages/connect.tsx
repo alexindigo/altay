@@ -129,7 +129,7 @@ function SetupPage(props: {
     progressWords(progress(), {
       kind: props.setup.device.kind,
       name: props.setup.device.name,
-      hasAway: device.data()?.hasAway ?? false,
+      link: device.data()?.link ?? 'none',
       time: app.formats.time,
     });
   createEffect(progress, (now) => {
