@@ -2,6 +2,7 @@ import { assertEquals } from '@std/assert';
 import {
   davx5Address,
   isOnlyHere,
+  signatureSeen,
   whereAmI,
 } from '../../web/src/client/handover.ts';
 
@@ -26,6 +27,16 @@ Deno.test('the page knows on which phone it is', () => {
       ['Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0', 0, 'other'],
     ])
   ) assertEquals(whereAmI({ userAgent, maxTouchPoints }), here, userAgent);
+});
+
+Deno.test('what iOS shows about the signature, as far as Home knows', () => {
+  const seen = (signed: boolean, verifiedUntil: number | null, now = 10) =>
+    signatureSeen({ signed, verifiedUntil }, now);
+  assertEquals(seen(true, 11), 'verified');
+  // The certificate ends while the page is open.
+  assertEquals(seen(true, 11, 11), 'not-verified');
+  assertEquals(seen(true, null), 'not-verified');
+  assertEquals(seen(false, null), 'not-signed');
 });
 
 Deno.test('some addresses lead every phone to itself', () => {

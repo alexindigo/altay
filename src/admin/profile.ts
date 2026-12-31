@@ -3,7 +3,7 @@
 import type { Id } from '#altay/contract/ids.ts';
 import type { Bytes } from '#altay/net/der.ts';
 import { cleanCode, newCode } from './handover-code.ts';
-import type { ProfileState, Timestamp } from './types.ts';
+import type { Profile, ProfileState, Timestamp } from './types.ts';
 
 /** Where apps find Altay. */
 export type Address = { name: string; port: number };
@@ -93,6 +93,8 @@ export const REMEMBER_MS = 60 * 60_000;
 
 /** As text, or signed. */
 export type ProfileFile = string | Bytes;
+
+export type SignedProfile = { file: Bytes } & Pick<Profile, 'verifiedUntil'>;
 
 type Waiting = {
   file: ProfileFile;

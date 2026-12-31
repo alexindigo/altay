@@ -1,7 +1,8 @@
 // The certificate that the operator gives Home as files. Programs that renew certificates replace the files
 // while Altay runs, so they are read again from time to time.
-import { createPrivateKey, X509Certificate } from 'node:crypto';
-import type { Credential } from '#altay/net/certificate.ts';
+import { X509Certificate } from 'node:crypto';
+import { createSecureContext } from 'node:tls';
+import { type Credential, isKeyOf } from '#altay/net/certificate.ts';
 import type { Log } from './log.ts';
 import { StartError } from './start-error.ts';
 
@@ -9,13 +10,15 @@ export type CertificatePaths = { certificate: string; key: string };
 
 export const REREAD_MS = 10 * 60_000;
 
-export type Problem = 'unreadable' | 'not-a-pair';
+export type Problem = 'unreadable' | 'not-a-pair' | 'refused';
 
 const HELP: Record<Problem, string> = {
   'unreadable':
     'The certificate files cannot be read. Check ALTAY_HTTPS_CERTIFICATE and ALTAY_HTTPS_KEY and who may read the files.',
   'not-a-pair':
     'The certificate files are not a certificate and its private key, as PEM files without a password.',
+  'refused':
+    'HTTPS does not work with these certificate files. An RSA key needs at least 2048 bits.',
 };
 
 /** Both files, only if they belong together. While they are being replaced they may not. */
@@ -28,30 +31,42 @@ export function readPair(paths: CertificatePaths): Credential | Problem {
   } catch {
     return 'unreadable';
   }
-  try {
-    const own = new X509Certificate(cert);
-    if (!own.checkPrivateKey(createPrivateKey(key))) return 'not-a-pair';
-    return isWholeChain(cert) ? { cert, key } : 'not-a-pair';
-  } catch {
+  const chain = certificatesIn(cert);
+  if (chain === null || !isKeyOf(new X509Certificate(chain), key)) {
     return 'not-a-pair';
   }
+  const pair = { cert: chain, key };
+  return isServed(pair) ? pair : 'refused';
 }
 
-/** The server says nothing about a broken certificate further down, but phones would refuse the chain. */
-function isWholeChain(cert: string): boolean {
-  const begun = cert.split('-----BEGIN CERTIFICATE-----').slice(1);
-  return begun.every((rest) => {
+/**
+ * The certificates without what some programs write around them, such as `openssl ca`. `null` when there is none, or a
+ * broken one: the server says nothing about one further down, but phones would refuse the chain.
+ */
+function certificatesIn(text: string): string | null {
+  const [, ...begun] = text.split('-----BEGIN CERTIFICATE-----');
+  const found = begun.map((rest) => {
     const [body, ...more] = rest.split('-----END CERTIFICATE-----');
-    if (more.length !== 1) return false;
-    try {
-      new X509Certificate(
-        `-----BEGIN CERTIFICATE-----${body}-----END CERTIFICATE-----\n`,
-      );
-      return true;
-    } catch {
-      return false;
-    }
+    return more.length === 1
+      ? `-----BEGIN CERTIFICATE-----${body}-----END CERTIFICATE-----\n`
+      : '';
   });
+  try {
+    for (const one of found) new X509Certificate(one);
+  } catch {
+    return null;
+  }
+  return found.length === 0 ? null : found.join('');
+}
+
+/** The server would throw at the start, or later at a renewal, so it is asked before. */
+function isServed(pair: Credential): boolean {
+  try {
+    createSecureContext(pair);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function validUntil({ cert }: Credential): number {

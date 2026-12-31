@@ -1,8 +1,9 @@
 import { assertEquals, assertRejects, assertThrows } from '@std/assert';
-import { X509Certificate } from 'node:crypto';
+import { generateKeyPairSync, X509Certificate } from 'node:crypto';
 import { rootCertificates } from 'node:tls';
 import {
   chainPin,
+  chainProblem,
   checkChain,
   createRequest,
   leadsTo,
@@ -58,6 +59,62 @@ Deno.test('checkChain refuses another key, name, time or issuer', async () => {
   invalid(() => checkChain(chain, NAME, key, NOW + 3650 * DAY));
   invalid(() => checkChain(cert + other.root, NAME, key, NOW));
   invalid(() => checkChain(authority.root + cert, NAME, key, NOW));
+});
+
+Deno.test('chainProblem says what is wrong', async () => {
+  const { chain, cert, key } = await setup();
+  const other = await createAuthority(NOW);
+  const end = NOW + 3650 * DAY;
+  const cases = [
+    [chain, NAME, key, NOW, null],
+    ['', NAME, key, NOW, 'unreadable'],
+    [chain, NAME, 'x', NOW, 'other-key'],
+    [chain, NAME, await createPrivateKeyPem(), NOW, 'other-key'],
+    [chain, 'x.example.org', key, NOW, 'other-name'],
+    [cert + other.root, NAME, key, NOW, 'not-linked'],
+    [cert + cert, NAME, key, NOW, 'not-linked'],
+    [chain, NAME, key, NOW - 2 * DAY, 'not-yet-valid'],
+    [chain, NAME, key, end - 1, null],
+    [chain, NAME, key, end, 'expired'],
+  ] as const;
+  for (const [text, name, own, now, problem] of cases) {
+    assertEquals(chainProblem(text, name, own, now), problem);
+  }
+});
+
+Deno.test('a chain is good with every kind of key that people have, and only with its own', async () => {
+  const { authority } = await setup();
+  const pairs = [
+    generateKeyPairSync('ec', { namedCurve: 'prime256v1' }),
+    generateKeyPairSync('ec', { namedCurve: 'secp384r1' }),
+    generateKeyPairSync('rsa', { modulusLength: 2048 }),
+    generateKeyPairSync('rsa', { modulusLength: 2048 }),
+  ];
+  const keys = pairs.map(({ privateKey }) =>
+    [
+      privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      privateKey.asymmetricKeyType === 'rsa'
+        ? privateKey.export({ type: 'pkcs1', format: 'pem' })
+        : privateKey.export({ type: 'sec1', format: 'pem' }),
+    ].map(String)
+  );
+  for (const [i, { publicKey }] of pairs.entries()) {
+    const cert = await issue({
+      subject: NAME,
+      dns: NAME,
+      issuer: 'fake root',
+      issuerKey: authority.key,
+      spki: publicKey.export({ type: 'spki', format: 'der' }),
+      from: NOW - DAY,
+      to: NOW + DAY,
+    });
+    for (const [j, forms] of keys.entries()) {
+      for (const key of forms) {
+        const problem = chainProblem(cert + authority.root, NAME, key, NOW);
+        assertEquals(problem, i === j ? null : 'other-key');
+      }
+    }
+  }
 });
 
 Deno.test('leadsTo wants the signature of a known authority, and not only its name', async () => {

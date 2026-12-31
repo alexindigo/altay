@@ -111,11 +111,19 @@ The address works for 15 minutes, and only for 5 after the profile was loaded.
 **New address** makes another one and ends the one before. If the iPhone says
 that the address does not work, its time was over.
 
-Altay signs the profile with its certificate, so that iOS does not warn. If the
-certificate cannot be used for that, iOS mentions that the profile is not
-signed, and it works all the same. Some months later, **Settings** may show the
-profile as not verified, because the certificate of that time has ended. The
-accounts go on.
+Altay signs the profile with its certificate, so that iOS does not warn. It does
+in two cases, and tapping **Install** again is right in both:
+
+- **Not Verified:** the iPhone does not know who has made the certificate of
+  Altay, or the certificate has ended. If you have an authority of your own,
+  install its certificate on the iPhone first, because Calendar and Contacts
+  need it too. Then switch it on under **Settings**, **General**, **About**,
+  **Certificate Trust Settings**.
+- **Not Signed:** the certificate of Altay cannot be used for signing. Its log
+  says why.
+
+Some months later, **Settings** may show an installed profile as **Not
+Verified**, because the certificate of that time has ended. The accounts go on.
 
 If Safari cannot open the address, or shows an empty page, the iPhone is not in
 your home network. If you have opened the pages as `localhost`, there is no

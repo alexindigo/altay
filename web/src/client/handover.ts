@@ -1,5 +1,7 @@
 // How a profile or a password gets from this page to the phone: from which address, and whether this is the phone.
 
+import type { Profile } from '../../../src/admin/types.ts';
+
 /** What this browser runs on, as far as it matters for setting an app up. */
 export type Here = 'iphone' | 'android' | 'other';
 
@@ -10,6 +12,19 @@ export function whereAmI(
   if (/\b(iPhone|iPad|iPod)\b/.test(userAgent)) return 'iphone';
   if (/\bMacintosh\b/.test(userAgent) && maxTouchPoints > 1) return 'iphone';
   return /\bAndroid\b/.test(userAgent) ? 'android' : 'other';
+}
+
+/** What iOS says about the signature of a profile, as far as Home can know it. */
+export type SignatureSeen = 'verified' | 'not-verified' | 'not-signed';
+
+export function signatureSeen(
+  { signed, verifiedUntil }: Pick<Profile, 'signed' | 'verifiedUntil'>,
+  now: number,
+): SignatureSeen {
+  if (!signed) return 'not-signed';
+  return verifiedUntil !== null && now < verifiedUntil
+    ? 'verified'
+    : 'not-verified';
 }
 
 /** These lead every machine to itself. */

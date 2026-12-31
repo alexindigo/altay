@@ -13,7 +13,7 @@ import {
   spkiOf,
 } from '#altay/net/certificate.ts';
 import { oid, readElements, setOf, timeOf } from '#altay/net/der.ts';
-import { signData } from '#altay/net/signed-data.ts';
+import { signData, UnknownKeyKind } from '#altay/net/signed-data.ts';
 import { createAuthority, DAY, issue } from './acme/fake-ca.ts';
 
 const NOW = Date.now();
@@ -28,14 +28,20 @@ function read(der: Uint8Array) {
   const [whole] = inside(der);
   const [type, wrapped] = inside(whole.content);
   assertEquals(type.raw, oid('1.2.840.113549.1.7.2'));
-  const [version, , encapsulated, certificates, signers] = inside(
+  const [version, digests, encapsulated, certificates, signers] = inside(
     inside(wrapped.content)[0].content,
   );
   assertEquals([...version.content], [1]);
   const [, held] = inside(encapsulated.content);
   const [signer] = inside(signers.content);
-  const [, name, , attributes, algorithm, signature] = inside(signer.content);
+  const [, name, digest, attributes, algorithm, signature] = inside(
+    signer.content,
+  );
   return {
+    /** Before the content, and beside the signature. */
+    digests: [inside(digests.content)[0], digest].map(({ content }) =>
+      inside(content)[0].raw
+    ),
     content: inside(held.content)[0].content,
     certificates: inside(certificates.content).map(({ raw }) =>
       new X509Certificate(raw)
@@ -73,21 +79,33 @@ async function chainFor(
 }
 
 const pkcs8 = { type: 'pkcs8', format: 'pem' } as const;
-const pairs = {
-  'P-256': () => generateKeyPairSync('ec', { namedCurve: 'prime256v1' }),
-  'P-384': () => generateKeyPairSync('ec', { namedCurve: 'secp384r1' }),
-  RSA: () => generateKeyPairSync('rsa', { modulusLength: 2048 }),
-};
+const sec1 = { type: 'sec1', format: 'pem' } as const;
+const pkcs1 = { type: 'pkcs1', format: 'pem' } as const;
+const EC = '1.2.840.10045.4.3.';
+const SHA = '2.16.840.1.101.3.4.2.';
+const RSA = '1.2.840.113549.1.1.1';
+const kinds = [
+  ['prime256v1', pkcs8, 'sha256', `${SHA}1`, `${EC}2`],
+  ['prime256v1', sec1, 'sha256', `${SHA}1`, `${EC}2`],
+  ['secp384r1', pkcs8, 'sha384', `${SHA}2`, `${EC}3`],
+  ['secp384r1', sec1, 'sha384', `${SHA}2`, `${EC}3`],
+  ['secp521r1', sec1, 'sha512', `${SHA}3`, `${EC}4`],
+  [2048, pkcs8, 'sha256', `${SHA}1`, RSA],
+  [3072, pkcs1, 'sha256', `${SHA}1`, RSA],
+] as const;
 
-for (const [kind, make] of Object.entries(pairs)) {
-  Deno.test(`a signature with a key of the kind ${kind}`, async () => {
-    const { publicKey, privateKey } = make();
+for (const [kind, form, hash, digestName, signatureName] of kinds) {
+  Deno.test(`a signature with a key of the kind ${kind}, as ${form.type}`, async () => {
+    const { publicKey, privateKey } = typeof kind === 'number'
+      ? generateKeyPairSync('rsa', { modulusLength: kind })
+      : generateKeyPairSync('ec', { namedCurve: kind });
     const spki = publicKey.export({ type: 'spki', format: 'der' });
-    const credential = await chainFor(
-      spki,
-      privateKey.export(pkcs8).toString(),
-    );
+    // deno-lint-ignore no-explicit-any
+    const key = String(privateKey.export(form as any));
+    const credential = await chainFor(spki, key);
     const found = read(signData(content, credential, NOW));
+    assertEquals(found.digests, [oid(digestName), oid(digestName)]);
+    assertEquals(found.algorithm, oid(signatureName));
     assertEquals(new Uint8Array(found.content), content);
     // Everybody who trusts the root has it.
     assertEquals(
@@ -103,7 +121,7 @@ for (const [kind, make] of Object.entries(pairs)) {
       BigInt(`0x${number.content.toHex()}`),
       BigInt(`0x${own.serialNumber}`),
     );
-    const digest = createHash('sha256').update(content).digest();
+    const digest = createHash(hash).update(content).digest();
     const values = found.attributes.map((one) =>
       inside(inside(one)[0].content)
     );
@@ -118,7 +136,7 @@ for (const [kind, make] of Object.entries(pairs)) {
     );
     assertEquals(valueOf('1.2.840.113549.1.9.5').raw, timeOf(NOW));
     assert(
-      verify('sha256', setOf(...found.attributes), publicKey, found.signature),
+      verify(hash, setOf(...found.attributes), publicKey, found.signature),
     );
     // Any other content has another digest, so nothing else can be put in its place.
     assertEquals(found.attributes.length, 3);
@@ -131,7 +149,7 @@ Deno.test('a key that no phone knows signs nothing', async () => {
     publicKey.export({ type: 'spki', format: 'der' }),
     privateKey.export(pkcs8).toString(),
   );
-  assertThrows(() => signData(content, credential, NOW), TypeError);
+  assertThrows(() => signData(content, credential, NOW), UnknownKeyKind);
   assertThrows(() => signData(content, { ...credential, cert: '' }, NOW));
   assertThrows(() => signData(content, { ...credential, key: '' }, NOW));
 });

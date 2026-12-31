@@ -113,6 +113,35 @@ Deno.test('from the code in the log to a phone that syncs', async () => {
         async () => (await load()).status === 404,
         'the end of the address after Done',
       );
+
+      // Somebody loads the profile, and then types the password after all: into Calendar first, then into Contacts.
+      await computer.goto(`${named}/#/devices/add`);
+      await computer.title('Add a device');
+      await computer.click('Set up iPhone');
+      await computer.title('Connect iPhone');
+      const textOf = (selector: string) =>
+        computer.evaluate<string>(
+          `document.querySelector('${selector}').textContent`,
+        );
+      const { pathname } = new URL(await textOf('.address'));
+      const loaded = await fetch(`${at}${pathname}`);
+      assertEquals(loaded.status, 200);
+      await loaded.body?.cancel();
+      await computer.sees('Profile loaded');
+      await computer.click('Set it up by hand instead');
+      for (const kind of ['calendars', 'contacts']) {
+        const typed = { username: 'ada', password: await textOf('.secret') };
+        const account = await home.send('PROPFIND', `/dav/${kind}/ada/`, {
+          headers: { depth: '0' },
+          person: typed,
+        });
+        assertEquals(account.status, 207);
+        await account.body?.cancel();
+        await computer.sees('Connected');
+        await computer.sees('Choose Done when everything has arrived.');
+      }
+      await computer.click('Done');
+      await computer.title('Devices');
       assertEquals([...computer.errors, ...phone.errors], []);
       assertEquals([...computer.outside, ...phone.outside], []);
       await computer.close();

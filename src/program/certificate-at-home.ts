@@ -3,7 +3,12 @@
 import { rootCertificates } from 'node:tls';
 import type { Certificate } from '#altay/admin/types.ts';
 import type { LinkCalls } from '#altay/net/link-client.ts';
-import { checkChain, leadsTo, lifetime } from '#altay/net/acme/chain.ts';
+import {
+  type ChainProblem,
+  chainProblem,
+  leadsTo,
+  lifetime,
+} from '#altay/net/acme/chain.ts';
 import {
   createPrivateKeyPem,
   type Credential,
@@ -44,6 +49,8 @@ export type CertificateAtHomeOptions = {
   now?: () => number;
 };
 
+export type Unusable = 'no-certificate' | ChainProblem;
+
 export class CertificateAtHome {
   readonly #options: CertificateAtHomeOptions;
   readonly #now: () => number;
@@ -66,13 +73,30 @@ export class CertificateAtHome {
     return files?.credential ?? stored.read().served;
   }
 
-  /** The same, if an app accepts it now: for this name, not over, and with every certificate signed by the next one. */
+  /** The same, if an app accepts it now. */
   get usable(): Credential | null {
+    return this.unusable === null ? this.credential : null;
+  }
+
+  /** Why no app accepts it now: it has to be for this name, not over, and each certificate signed by the next one. */
+  get unusable(): Unusable | null {
     const { credential } = this;
-    const { name } = this.#options;
-    return credential !== null && isUsable(credential, name, this.#now())
-      ? credential
-      : null;
+    if (credential === null) return 'no-certificate';
+    const { cert, key } = credential;
+    return chainProblem(cert, this.#options.name, key, this.#now());
+  }
+
+  /**
+   * Until when others trust it, as far as Home can tell. `null`: nobody accepts it, or the system does not know its
+   * authority. If nobody can say which authorities there are, nothing is held against it.
+   */
+  get verifiedUntil(): number | null {
+    const { usable } = this;
+    if (usable === null) return null;
+    const { cert } = usable;
+    const isKnown = this.#roots.length === 0 ||
+      leadsTo(cert, this.#roots, this.#now());
+    return isKnown ? lifetime(cert).to : null;
   }
 
   /** `serve` is told about every new one from now on. */
@@ -203,11 +227,10 @@ function readRoots(
   }
 }
 
-function isUsable(found: Credential, name: string, now: number): boolean {
-  try {
-    checkChain(found.cert, name, found.key, now);
-    return true;
-  } catch {
-    return false;
-  }
+function isUsable(
+  { cert, key }: Credential,
+  name: string,
+  now: number,
+): boolean {
+  return chainProblem(cert, name, key, now) === null;
 }

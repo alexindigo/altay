@@ -12,7 +12,7 @@ import type {
   MyDevicePage,
   Profile,
 } from '../../../src/admin/types.ts';
-import { isOnlyHere, whereAmI } from '../client/handover.ts';
+import { isOnlyHere, signatureSeen, whereAmI } from '../client/handover.ts';
 import {
   type Progress,
   progressOf,
@@ -217,7 +217,7 @@ function SetupPage(props: {
       until: app.formats.time(state.until),
       ended: state.until <= now(),
       loaded: state.loaded !== null,
-      signed: one.signed,
+      signature: signatureSeen(one, now()),
       renewal: renewal.state(),
       onRenew: () => void renew(),
     };

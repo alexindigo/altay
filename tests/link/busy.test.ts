@@ -322,3 +322,26 @@ Deno.test('what waits at Home is never older than the last visit that sent somet
     assertEquals(link.status.waitingSince, waitingSince);
   });
 });
+
+Deno.test('what was saved while a visit was still connecting does not seem newer than it is', async () => {
+  await withApps(async (parts) => {
+    const { home, link, time, connecting, visitEnds } = parts;
+    await parts.save(home);
+    void link.checkNow();
+    let savedAt = 0;
+    connecting.run = async () => {
+      connecting.run = null;
+      time.advance(5);
+      savedAt = time.now;
+      await parts.save(home);
+      time.advance(5);
+    };
+    time.advance(DISTANCE_MS);
+    const begun = time.now;
+    await visitEnds();
+    // The first one has crossed, and the second one waits.
+    assertEquals(parts.held(parts.facade).length, 1);
+    assert(savedAt > begun);
+    assertEquals(link.status.waitingSince, begun);
+  }, { limits: ONE });
+});

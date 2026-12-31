@@ -161,7 +161,15 @@ export function createHome(home: Household, now: () => number = () => NOW) {
     home.profileMs = undefined;
     profiles.set(code, { device: id, until });
     states.set(id, { loaded: null, until });
-    return { path: `/p/${code}`, until, signed: !home.unsigned };
+    return { path: `/p/${code}`, until, ...signature() };
+  }
+
+  function signature(): Pick<Profile, 'signed' | 'verifiedUntil'> {
+    const { signature } = home;
+    if (signature === 'none') return { signed: false, verifiedUntil: null };
+    if (signature === 'unknown') return { signed: true, verifiedUntil: null };
+    const left = signature === 'ends' ? 1500 : 60 * DAY;
+    return { signed: true, verifiedUntil: now() + left };
   }
 
   function renewProfile(one: StoredDevice, password: string): Profile {
