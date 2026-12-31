@@ -38,7 +38,13 @@ import { Draft } from './draft.ts';
 import { isSealable, moveItem, toResult } from './edit.ts';
 import type { Database } from './database.ts';
 import { readNode, saltOf } from './log.ts';
-import { currentKeyring, type Device, findPlace, openPlace } from './place.ts';
+import {
+  currentKeyring,
+  type Device,
+  findPlace,
+  openEntry,
+  WithoutPropertiesError,
+} from './place.ts';
 import { StorageFullError, type Store } from './store.ts';
 
 /** A new Facade has nothing to show until its first full exchange ends. Apps get 503. */
@@ -74,14 +80,34 @@ function noteUse(store: Store, db: Database, device: Id): boolean {
 
 const PATH = /^[a-z0-9-]{1,64}$/;
 
+export type VaultOptions = {
+  /** An app has asked for a collection that nobody has removed, and it has no properties. Once for each of them. */
+  onWithoutProperties?: () => void;
+};
+
 export class StoreVault implements Vault {
   readonly #store: Store;
   readonly #content: Content;
 
-  constructor(store: Store, content: Content) {
+  /** Which collections without properties somebody was told about. */
+  readonly #told = new Set<Id>();
+  readonly #onWithoutProperties: () => void;
+
+  constructor(
+    store: Store,
+    content: Content,
+    { onWithoutProperties = () => {} }: VaultOptions = {},
+  ) {
     this.#store = store;
     this.#content = content;
+    this.#onWithoutProperties = onWithoutProperties;
   }
+
+  #tellOnce = (id: Id): void => {
+    if (this.#told.has(id)) return;
+    this.#told.add(id);
+    this.#onWithoutProperties();
+  };
 
   async unlock(
     username: string,
@@ -107,7 +133,7 @@ export class StoreVault implements Vault {
     if (found === null) return null;
     const { isNoted, ...device } = found;
     if (!isNoted && !this.#storeFirstUse(device.id)) return null;
-    return new StoredSession(store, this.#content, device);
+    return new StoredSession(store, this.#content, device, this.#tellOnce);
   }
 
   #storeFirstUse(device: string): boolean {
@@ -126,8 +152,15 @@ class StoredSession implements Session {
   readonly #store: Store;
   readonly #content: Content;
   readonly #device: Device;
+  readonly #onWithoutProperties: (id: Id) => void;
 
-  constructor(store: Store, content: Content, device: Device) {
+  constructor(
+    store: Store,
+    content: Content,
+    device: Device,
+    onWithoutProperties: (id: Id) => void,
+  ) {
+    this.#onWithoutProperties = onWithoutProperties;
     this.#store = store;
     this.#content = content;
     this.#device = device;
@@ -136,12 +169,24 @@ class StoredSession implements Session {
     this.username = device.username;
   }
 
+  /** Reads for an app, and says so when something has no properties. */
+  async #look<T>(work: (db: Database) => Promise<T>): Promise<T> {
+    try {
+      return await this.#store.read(work);
+    } catch (error) {
+      if (error instanceof WithoutPropertiesError) {
+        this.#onWithoutProperties(error.collection);
+      }
+      throw error;
+    }
+  }
+
   collections(): Promise<Collection[]> {
-    return this.#store.read(async (db) => {
+    return this.#look(async (db) => {
       const found: Collection[] = [];
       const keyring = await currentKeyring(db, this.#device);
       for (const entry of keyring.collections) {
-        const place = await openPlace(db, entry);
+        const place = await openEntry(db, entry);
         if (place === null) continue;
         found.push(
           await describe(this.#store, this.#content, this.#device, db, place),
@@ -179,7 +224,7 @@ class StoredSession implements Session {
   }
 
   #find(path: string): Promise<Collection | 'not-found' | 'unknown'> {
-    return this.#store.read(async (db) => {
+    return this.#look(async (db) => {
       const place = await findPlace(db, this.#device, path);
       if (place === 'unknown') return place;
       if (place === 'gone') return 'not-found';

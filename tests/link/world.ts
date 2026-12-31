@@ -4,6 +4,7 @@ import { idle, seedRandom } from './idle.ts';
 import type { Id, Mark, Position } from '#altay/contract/ids.ts';
 import type {
   ClearedMark,
+  Plain,
   RefusedEntry,
   Revision,
   State,
@@ -39,12 +40,14 @@ import { markOf, newId } from '#altay/crypto/ids.ts';
 import {
   event,
   forge,
+  forgeAll,
   newPhone,
   type Phone as Secret,
   USER,
 } from '../store/setup.ts';
 import * as admin from './admin.ts';
 import {
+  checkKeyrings,
   checkPropsStay,
   checkRemovedDevices,
   checkSameState,
@@ -109,6 +112,8 @@ export type Truth = {
   unreadable: boolean;
   /** Versions its author built on. */
   knew: ReadonlySet<Position>;
+  /** What it says that it replaces, also when that is a lie. */
+  names: ReadonlySet<Mark>;
   acked: boolean;
   /** Home has had it, as far as Home itself can know. */
   atHome: boolean;
@@ -571,6 +576,7 @@ export class World implements Names {
       invalid: writing.invalid && kind !== 'deleted',
       unreadable: false,
       knew,
+      names: new Set(splitMarks(replaces)),
       acked: false,
       atHome: role === 'home',
       atFacade: role === 'facade',
@@ -614,6 +620,8 @@ export class World implements Names {
     if (role === 'home' && !this.#isTakeOver(node)) {
       for (const rev of fresh) this.#conflictCleared(node, before, rev);
     }
+    // Its test knows which marks are false, and this does not.
+    if (this.attack !== null) return;
     for (const rev of fresh) checkCleared(this, node, rev);
   }
 
@@ -1508,6 +1516,7 @@ export class World implements Names {
     await this.home.readKeyrings();
     await this.facade.readKeyrings();
     checkRemovedDevices(this);
+    checkKeyrings(this);
     for (const { reports } of [this.home]) {
       for (const error of reports) {
         this.fail('0-link', String((error as Error).stack ?? error));
@@ -1949,7 +1958,13 @@ export class World implements Names {
         (_, i) => markOf(`${home.store.run}.${seq + 1 + i}`),
       ),
     );
+    const { props } = node.view(id);
+    const isOverProps = (at >> 4) % 3 === 0 && props !== null;
     const over = names.slice(0, most).map((one) => visible.get(one)!);
+    if (isOverProps) {
+      over.unshift(props);
+      this.count('forged version that names the properties');
+    }
     const entry = node.keyringOf(phone.device)!.collections
       .find((one) => one.id === id)!;
     const marks = over.flatMap(({ mark, replaces }) => [mark, ...replaces]);
@@ -1973,6 +1988,42 @@ export class World implements Names {
       this.count('forged version that names what Home writes next');
     }
     await this.after();
+  }
+
+  /** Somebody who took over the Facade writes any versions, which lose against everything. */
+  async forgeAll(
+    phone: Phone,
+    path: string,
+    versions: { plain: Plain; replaces: Mark[] }[],
+  ): Promise<Position[]> {
+    const entry = this.facade.keyringOf(phone.device)!.collections
+      .find((one) => one.path === path)!;
+    const naming = {
+      name: (kind: string) => kind === 'props' ? PROPS : 'forged',
+      base: () => [],
+    };
+    const { result } = await this.#write(
+      this.facade,
+      () => naming,
+      () => forgeAll(this.facade, entry, versions),
+    );
+    await this.after();
+    return result;
+  }
+
+  /** What an app gets for this path, and which paths it is told of. */
+  async told(role: Role, phone: Phone, path: string) {
+    const { password } = this.#secrets.get(phone.device)!;
+    const session = (await this.node(role).vault.unlock(USER, password))!;
+    const found = await session.collection(path);
+    return {
+      found: typeof found === 'string'
+        ? found
+        : 'kind' in found
+        ? found.kind
+        : 'there',
+      listed: (await session.collections()).map((one) => one.path).sort(),
+    };
   }
 
   /** It must be harmless (8.5). */

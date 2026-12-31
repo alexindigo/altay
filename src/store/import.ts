@@ -11,7 +11,7 @@ import { fromBase64 } from '#altay/crypto/bytes.ts';
 import { type CollectionKeys, collectionKeys } from '#altay/crypto/keys.ts';
 import { openRevision } from '#altay/crypto/revision.ts';
 import { rootsOf } from './access.ts';
-import { extendMarks, isCleared } from './cleared.ts';
+import { deleteCleared, extendMarks, isCleared } from './cleared.ts';
 import { noteConflicts } from './conflicts.ts';
 import { type Database, row, run } from './database.ts';
 import { Draft } from './draft.ts';
@@ -132,6 +132,9 @@ export function applyImport(
     const touched = holdRevisions(db, collection, added, now);
     noteConflicts(store, db, collection, touched, now);
     extendMarks(db, collection, now);
+    if (added.some(({ revision }) => revision.kind === 'props')) {
+      deleteCleared(store, db, collection);
+    }
   }
 }
 

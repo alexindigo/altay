@@ -6,6 +6,7 @@ import type {
   CollectionRoots,
   CollectionType,
   KeyringEntry,
+  Plain,
   Props,
   Revision,
 } from '#altay/contract/revision.ts';
@@ -468,16 +469,29 @@ export async function forge(
   item: NewItem,
   replaces: Mark[],
 ): Promise<Position> {
+  const plain = { kind: 'item', name, uid: uidIn(item), ...item } as const;
+  const [rev] = await forgeAll({ store }, roots, [{ plain, replaces }]);
+  return rev;
+}
+
+/** Any versions, in one transaction, and older than everything. The last key is used. */
+export async function forgeAll(
+  { store }: { store: Store },
+  roots: CollectionRoots & { id: Id },
+  versions: readonly { plain: Plain; replaces: Mark[] }[],
+): Promise<Position[]> {
   return await store.write(async (db) => {
     const draft = new Draft(store, db);
     const { key } = roots.seals.at(-1)!;
-    const { revision } = await draft.seal(
-      await collectionKeys(roots),
-      { collection: roots.id, key, replaces, time: 1 },
-      { kind: 'item', name, uid: uidIn(item), ...item },
-    );
+    const keys = await collectionKeys(roots);
+    const made: Position[] = [];
+    for (const { plain, replaces } of versions) {
+      const edit = { collection: roots.id, key, replaces, time: 1 };
+      const { revision } = await draft.seal(keys, edit, plain);
+      made.push(revision.rev);
+    }
     store.commit(() => applyDraft(store, db, draft, store.clock()));
-    return revision.rev;
+    return made;
   });
 }
 
@@ -619,6 +633,22 @@ export function dump(node: TestNode): Promise<string> {
     return JSON.stringify(
       names.map(({ name }) => [name, rows(db, `SELECT * FROM ${name}`)]),
     );
+  });
+}
+
+/** Takes the properties of a collection away behind the back of the rules, which never do that. */
+export function loseProps(store: Store, collection: Id): void {
+  store.commitNow((db) => {
+    const these = `SELECT rev FROM revisions
+      WHERE collection = ? AND kind = 'props'`;
+    run(
+      db,
+      `UPDATE objects SET shown = NULL, holder = NULL, visible = 0
+       WHERE shown IN (${these})`,
+      collection,
+    );
+    run(db, `DELETE FROM log WHERE rev IN (${these})`, collection);
+    run(db, `DELETE FROM revisions WHERE rev IN (${these})`, collection);
   });
 }
 

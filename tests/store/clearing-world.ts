@@ -467,26 +467,6 @@ async function sendLog(
   await confirm(world, side, revs, page.at(-1)!.seq);
 }
 
-/**
- * What beats a conflict is in the log before the mark of it. For events the store copes with any order. But for a moment
- * without properties a calendar would not exist, so their marks wait until the Facade has what is shown at Home, or
- * something that replaces it.
- */
-export async function canComeNow(
-  world: World,
-  { rev }: ClearedMark,
-): Promise<boolean> {
-  if (world.known.get(rev)?.kind !== 'props') return true;
-  const { shown } = await choiceAt(world, 'home');
-  const { mark } = [...shown.values()].find(({ kind }) => kind === 'props')!;
-  const { id } = world.entry;
-  return await nodeAt(world, 'facade').read((db) =>
-    heldIn(db, id).some((one) =>
-      one.mark === mark || one.replaces.includes(mark)
-    )
-  );
-}
-
 /** Any of what one side holds, in any order, some of it twice. */
 async function sendSome(
   random: Random,
@@ -500,22 +480,17 @@ async function sendSome(
     : [];
   const early = random.chance(50);
   const to = otherSide(side);
-  const sendMarks = async () => {
-    const ready = await Array.fromAsync(
-      marks,
-      async (mark) => await canComeNow(world, mark) ? [mark] : [],
-    );
-    const page = { marks: ready.flat() };
-    if (page.marks.length > 0) await arrive(world, to, page);
+  const send = async () => {
+    if (marks.length > 0) await arrive(world, to, { marks });
   };
-  if (early) await sendMarks();
+  if (early) await send();
   const order = [...some, ...some.slice(0, 2)];
   while (order.length > 0) {
     await arrive(world, to, {
       revisions: order.splice(0, 1 + random.below(5)),
     });
   }
-  if (!early) await sendMarks();
+  if (!early) await send();
   if (random.chance(70)) await confirm(world, side, some.map(({ rev }) => rev));
 }
 

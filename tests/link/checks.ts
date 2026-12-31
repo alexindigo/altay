@@ -154,6 +154,21 @@ export function checkPropsStay(
   }
 }
 
+/** What an app may use has properties, from the first moment on: they come before the record of the device (8.3). */
+export function checkKeyrings(w: World): void {
+  for (const node of [w.home, w.facade]) {
+    const { devices, removedCollections } = node.picture;
+    for (const device of devices.keys()) {
+      for (const id of node.accessOf(device).values()) {
+        if (removedCollections.has(id) || node.view(id).props !== null) {
+          continue;
+        }
+        w.fail('4-keyring', `${device} at ${node.role} has ${id} without any`);
+      }
+    }
+  }
+}
+
 /** Splits check 4 by cause, so that one cause does not hide another. */
 function reason(
   w: World,
@@ -310,9 +325,7 @@ function checkAcknowledged(w: World): void {
     for (const [name, list] of names) {
       for (const { rev } of list) held.add(rev);
       const choice = w.home.choice(id, name);
-      if (choice.shown && choice.shown.kind !== 'deleted') {
-        shown.add(choice.shown.rev);
-      }
+      if (choice.shown?.kind === 'item') shown.add(choice.shown.rev);
       for (const { rev } of choice.candidates) listed.add(rev);
     }
   }

@@ -277,7 +277,10 @@ export function checkConflictsCleared(w: World): void {
   for (const node of nodesOf(w)) checkSameAsBefore(w, node);
 }
 
-/** After the clean-up of both nodes: no deleted conflict, and nothing that it had replaced long ago. */
+/**
+ * After the clean-up of both nodes: no deleted conflict, and nothing that it had replaced long ago. Properties only leave
+ * because of newer ones (7.4).
+ */
 export function checkNothingLeft(w: World): void {
   for (const node of nodesOf(w)) {
     for (const [id, all] of node.picture.cleared) {
@@ -290,7 +293,8 @@ export function checkNothingLeft(w: World): void {
         db,
         `SELECT r.rev FROM revisions r
          JOIN cleared_marks m ON m.collection = r.collection AND m.mark = r.mark
-         WHERE r.place = 'held' AND r.shared <= ?1 AND m.since <= ?1`,
+         WHERE r.place = 'held' AND r.kind <> 'props'
+           AND r.shared <= ?1 AND m.since <= ?1`,
         node.clock() - KEEP,
       )
     );
@@ -317,7 +321,9 @@ export function checkNotTooEarly(
       const t = w.truth.get(rev)!;
       const isRejected = t.invalid || t.unreadable;
       if (left.has(rev) || isRejected || cleared.get(id)?.has(rev)) continue;
-      const newer = [...w.truth.values()].filter((one) => one.knew.has(rev));
+      const newer = [...w.truth.values()].filter((one) =>
+        one.knew.has(rev) || one.names.has(t.mark)
+      );
       if (isOld(t) && (t.kind === 'deleted' || newer.some(isOld))) continue;
       w.fail('10-early', `${rev} leaves the history of ${node.role} too early`);
     }

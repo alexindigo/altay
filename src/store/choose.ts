@@ -49,11 +49,19 @@ export function candidatesOf<T extends Held>(
   held: readonly T[],
   cleared: Iterable<Mark> = [],
 ): T[] {
-  const replaced = new Set<Mark>(cleared);
-  for (const { mark, replaces } of held) {
-    for (const other of replaces) if (other !== mark) replaced.add(other);
+  const always = new Set<Mark>(cleared);
+  const [byAny, byProps] = [new Set<Mark>(), new Set<Mark>()];
+  for (const { mark, replaces, kind } of held) {
+    for (const other of replaces) {
+      if (other === mark) continue;
+      byAny.add(other);
+      if (kind === 'props') byProps.add(other);
+    }
   }
-  return held.filter(({ mark }) => !replaced.has(mark));
+  // Properties only by other ones, or a forged event could take them away.
+  return held.filter(({ mark, kind }) =>
+    !always.has(mark) && !(kind === 'props' ? byProps : byAny).has(mark)
+  );
 }
 
 /** For all held revisions of one collection. */
@@ -65,6 +73,11 @@ export function choose<T extends Held>(
   const shown = new Map<string, T>();
   for (const [object, versions] of Map.groupBy(candidates, (r) => r.object)) {
     shown.set(object, best(versions)!);
+  }
+  // Without properties a calendar would not exist, so one version of them always wins.
+  const props = held.filter(({ kind }) => kind === 'props');
+  if (props.length > 0 && !shown.has(props[0].object)) {
+    shown.set(props[0].object, best(candidatesOf(props)) ?? best(props)!);
   }
   const conflicts = candidates.filter((version) =>
     version.kind !== 'deleted' && shown.get(version.object) !== version

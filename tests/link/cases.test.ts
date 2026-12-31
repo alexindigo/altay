@@ -1,9 +1,11 @@
 // The fixed cases of section 13 of the Home-Facade API and of the model of the protocol, with two real stores. Each
 // states what the design promises. The numbers are those of the model.
 import { DISTANCE_MS } from '#altay/link/timing.ts';
-import type { Position } from '#altay/contract/ids.ts';
+import type { Mark, Position } from '#altay/contract/ids.ts';
+import type { Plain } from '#altay/contract/revision.ts';
+import { markOf } from '#altay/crypto/ids.ts';
 import { run } from '#altay/store/database.ts';
-import type { Role } from '#altay/store/log.ts';
+import { readNode, type Role } from '#altay/store/log.ts';
 import { tokenOf } from '#altay/store/token.ts';
 import type { Held } from './node.ts';
 import { type Phone, revOf, World } from './world.ts';
@@ -2001,3 +2003,98 @@ test('72 a backup without a deletion, and right after it one with it', async (op
   bothShow(w, 'x', undefined);
   await settled(w);
 });
+
+const LIE: Record<Plain['kind'], Plain> = {
+  item: {
+    kind: 'item',
+    name: 'forged',
+    contentType: 'text/calendar',
+    uid: null,
+    body: 'x',
+  },
+  deleted: { kind: 'deleted', name: 'forged' },
+  props: {
+    kind: 'props',
+    props: {
+      displayName: 'forged',
+      color: null,
+      order: null,
+      description: null,
+      timezone: null,
+      components: ['VEVENT'],
+    },
+  },
+};
+
+type Lie = { plain: Plain; replaces: Mark[] };
+
+/** What a Facade can write that somebody has taken over, so that nothing of the properties is left to show. */
+async function lies(w: World, what: string): Promise<Lie[]> {
+  const { mark } = w.facade.view(idOf(w)).props!;
+  const { seq } = w.facade.look(readNode);
+  const next = (by: number) => markOf(`${w.facade.store.run}.${seq + by}`);
+  const circle = [
+    { plain: LIE.props, replaces: [mark, await next(2)] },
+    { plain: LIE.props, replaces: [mark, await next(1)] },
+  ];
+  if (what === 'two that name each other') return circle;
+  const kind = what === 'a deletion' ? 'deleted' : 'item';
+  const one = { plain: LIE[kind], replaces: [mark] };
+  return what === 'all of it' ? [...circle, one] : [one];
+}
+
+/** Both nodes have the calendar, and so does a phone at each of them. */
+async function calendarIsThere(w: World, ...phones: Phone[]): Promise<void> {
+  const [home, facade] = [w.home, w.facade].map((one) =>
+    one.view(idOf(w)).props?.rev
+  );
+  check(home !== undefined && home === facade, `${home}, ${facade}`, w);
+  for (const phone of phones) {
+    const { found, listed } = await w.told(phone.at, phone, P);
+    const isThere = found === 'there' && listed.includes(P);
+    check(isThere, `${phone.at}: ${found}, listed ${listed}`, w);
+    await w.sync(phone, P);
+    await w.calm(); // It may wait for the other node.
+    check(phone.paths.has(P), 'the phone has dropped the calendar', w);
+  }
+}
+
+for (
+  const what of [
+    'an event',
+    'a deletion',
+    'two that name each other',
+    'all of it',
+  ]
+) {
+  test(`73 forged: ${what} replaces the properties of a calendar`, async (open) => {
+    const { w, h, f, x } = await apart(open);
+    await w.setLink(true);
+    await syncAll(w);
+    const before = w.home.view(idOf(w)).props!.rev;
+    await w.forgeAll(f, P, await lies(w, what));
+    await w.calm();
+    await calendarIsThere(w, h, f);
+    const isSame = w.home.view(idOf(w)).props!.rev === before;
+    check(isSame || what !== 'an event', 'other properties', w);
+    await w.clear(0);
+    await w.calm();
+    await calendarIsThere(w, h, f);
+    await w.jump(181);
+    await w.calm();
+    for (const role of ['home', 'facade', 'home', 'facade'] as Role[]) {
+      await w.cleanUp(role);
+      await w.calm();
+    }
+    await calendarIsThere(w, h, f);
+    bothShow(w, 'x', x);
+    // Whoever changes the color ends it.
+    await w.setProps(h, P);
+    await w.calm();
+    const made = w.home.view(idOf(w)).props!.rev;
+    check(made !== before, 'not changed', w);
+    check(w.facade.view(idOf(w)).props!.rev === made, 'not there', w);
+    await calendarIsThere(w, h, f);
+    await settled(w);
+  });
+}
