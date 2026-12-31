@@ -117,7 +117,8 @@ in two cases, and tapping **Install** again is right in both:
 - **Not Verified:** the iPhone does not know who has made the certificate of
   Altay, or the certificate has ended. If you have an authority of your own,
   install its certificate on the iPhone first, because Calendar and Contacts
-  need it too.
+  need it too. Then switch it on under **Settings**, **General**, **About**,
+  **Certificate Trust Settings**.
 - **Not Signed:** the certificate of Altay cannot be used for signing. Its log
   says why.
 
