@@ -110,6 +110,21 @@ Deno.test('only GET gets a profile, and nothing else begins its last minutes', a
   assertEquals((await ask(profile!.path)).status, 200);
 });
 
+Deno.test('the dev pages allow only same-origin fonts and keep their protection', async () => {
+  const answer = await createDevServer()(new Request('http://altay.home/dev/'));
+  assertEquals(answer.status, 200);
+  assertEquals(
+    answer.headers.get('content-security-policy'),
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
+      "font-src 'self'; connect-src 'self'; base-uri 'none'; " +
+      "form-action 'none'; frame-ancestors 'none'",
+  );
+  assertEquals(answer.headers.get('x-content-type-options'), 'nosniff');
+  assertEquals(answer.headers.get('referrer-policy'), 'no-referrer');
+  assertEquals(answer.headers.get('cache-control'), 'no-store');
+  await answer.body?.cancel();
+});
+
 Deno.test('without a certificate there is no new address, and the old one stays', () => {
   const { call, profile, home } = start('everyday');
   const { device, password, profile: first } = call('POST /devices', {

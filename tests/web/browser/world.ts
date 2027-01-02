@@ -6,6 +6,7 @@ import {
   HOME,
   type Page,
   startChromium,
+  type View,
 } from './chromium.ts';
 
 export type Start = {
@@ -22,7 +23,7 @@ export type World = {
   /** Opens a page in a window of its own. */
   open(
     start: Start,
-    options?: { phone?: boolean; dark?: boolean },
+    options?: View & { beforeLoad?: string },
   ): Promise<Page>;
 };
 

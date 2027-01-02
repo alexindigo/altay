@@ -1,5 +1,12 @@
 // Which page is shown, and what is around it.
-import { createEffect, createMemo, Match, Show, Switch } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  Match,
+  onCleanup,
+  Show,
+  Switch,
+} from 'solid-js';
 import {
   address,
   allowedRoute,
@@ -182,6 +189,7 @@ function Missing() {
 export type ThemeOwner = {
   current(): Theme;
   choose(theme: Theme): void;
+  surface(signedIn: boolean): void;
 };
 
 function SignedInPages(props: {
@@ -198,8 +206,10 @@ function SignedInPages(props: {
   // Another page: the failed sign-out is old news.
   createEffect(route, () => leaving.clear(), { defer: true });
   const admin = () => props.person.role === 'admin';
+  props.theme.surface(true);
+  onCleanup(() => props.theme.surface(false));
   return (
-    <>
+    <div class='signed-in'>
       <Header
         person={props.person.name}
         tabs={currentTabs(props.person.role, route())}
@@ -244,7 +254,7 @@ function SignedInPages(props: {
           {(present) => <Page route={present} />}
         </Show>
       </main>
-    </>
+    </div>
   );
 }
 

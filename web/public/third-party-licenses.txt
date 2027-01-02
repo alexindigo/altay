@@ -1,5 +1,13 @@
 The web pages of Altay include parts of the following software.
 
+== Instrument Sans, the signed-in typeface
+
+Copyright 2022 The Instrument Sans Project Authors
+(https://github.com/Instrument/instrument-sans)
+
+SIL Open Font License, Version 1.1 (SIL OFL 1.1).
+The full license accompanies these pages at InstrumentSans-OFL.txt.
+
 == Tabler Icons (@tabler/icons), some of the outline icons
 
 MIT License
