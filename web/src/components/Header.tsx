@@ -1,21 +1,28 @@
 import type { JSX } from '@solidjs/web';
 import { createUniqueId, For, onCleanup } from 'solid-js';
 import { firstName } from '../client/format.ts';
+import { navigationIcon } from '../client/tabs.ts';
 import { type Choice, Dropdown } from './Dropdown.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 import { Link } from './Link.tsx';
 import { Avatar } from './Row.tsx';
 
-export function Brand() {
+const mark = new URL('../ridgeline/altay-128.png', import.meta.url).href;
+
+export function Brand(props: { signedIn?: boolean }) {
   return (
     <span class='brand'>
-      <svg viewBox='0 0 50 42' aria-hidden='true'>
-        <path
-          fill='currentColor'
-          d='M0 37 19 3l8 14 6-10 17 30H39L33 24l-8 13H14l8-13-3-5L9 37Z'
-        />
-      </svg>
-      altay
+      {props.signedIn
+        ? <img src={mark} alt='' width='128' height='128' />
+        : (
+          <svg viewBox='0 0 50 42' aria-hidden='true'>
+            <path
+              fill='currentColor'
+              d='M0 37 19 3l8 14 6-10 17 30H39L33 24l-8 13H14l8-13-3-5L9 37Z'
+            />
+          </svg>
+        )}
+      {props.signedIn ? 'Altay' : 'altay'}
     </span>
   );
 }
@@ -36,14 +43,14 @@ export function Header(props: {
   return (
     <header class='top'>
       <div class='wrap bar'>
-        <Brand />
+        <Brand signedIn />
         <nav aria-label='Main'>
           <For each={props.tabs} keyed={(tab) => tab.to}>
             {(tab) => (
               <Link
                 to={tab().to}
                 style='tab'
-                icon={tab().icon}
+                icon={navigationIcon(tab().icon)}
                 current={tab().current}
               >
                 {tab().text}
@@ -82,9 +89,11 @@ function Account(props: { person: string; children: JSX.Element }) {
   return (
     <details class='account' ref={menu}>
       <summary aria-label={`Account of ${props.person}`}>
-        <Avatar name={props.person} />
-        <span class='name'>{firstName(props.person)}</span>
-        <Icon name='more' />
+        <span class='profile'>
+          <Avatar name={props.person} />
+          <span class='name'>{firstName(props.person)}</span>
+          <Icon name='ridge-down' />
+        </span>
       </summary>
       <div
         class='menu'

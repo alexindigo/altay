@@ -24,6 +24,14 @@ const AGENTS = {
 };
 export type Agent = keyof typeof AGENTS;
 
+export type View = {
+  phone?: boolean;
+  dark?: boolean;
+  width?: number;
+  height?: number;
+  deviceScaleFactor?: number;
+};
+
 type Reply = { id?: number; sessionId?: string; method?: string } & {
   result?: unknown;
   error?: { message: string };
@@ -204,10 +212,9 @@ export async function startChromium(
   const browser = sender();
 
   /** A window with its own cookies and storage. */
-  async function open(options: {
-    phone?: boolean;
-    dark?: boolean;
+  async function open(options: View & {
     agent?: Agent;
+    beforeLoad?: string;
   } = {}): Promise<Page> {
     const { browserContextId } = await browser('Target.createBrowserContext');
     const { targetId } = await browser('Target.createTarget', {
@@ -265,12 +272,18 @@ export async function startChromium(
       send('Log.enable'),
       send('Network.enable'),
       send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' }),
+      send('Emulation.setLocaleOverride', { locale: 'en-US' }),
       ...options.agent
         ? [send('Emulation.setUserAgentOverride', {
           userAgent: AGENTS[options.agent],
         })]
         : [],
     ]);
+    if (options.beforeLoad) {
+      await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: options.beforeLoad,
+      });
+    }
     const page = new Page(send, errors, outside, questions, async () => {
       listeners.delete(sessionId as string);
       await browser('Target.disposeBrowserContext', { browserContextId });
@@ -340,16 +353,12 @@ export class Page {
 
   /** The size of the window, and what the system says about colors. The page has to follow both. */
   async show(
-    { phone = false, dark = false, width }: {
-      phone?: boolean;
-      dark?: boolean;
-      width?: number;
-    },
+    { phone = false, dark = false, width, height, deviceScaleFactor }: View,
   ): Promise<void> {
     await this.#send('Emulation.setDeviceMetricsOverride', {
       width: width ?? (phone ? 390 : 1280),
-      height: phone ? 844 : 900,
-      deviceScaleFactor: 1,
+      height: height ?? (phone ? 844 : 900),
+      deviceScaleFactor: deviceScaleFactor ?? 1,
       mobile: phone,
     });
     await this.#send('Emulation.setEmulatedMedia', {

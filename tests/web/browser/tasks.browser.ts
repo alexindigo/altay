@@ -935,6 +935,12 @@ Deno.test('tasks', async (t) => {
       await page.fill('Web password', 'first');
       await page.click('Sign in');
       await page.title('My devices');
+      assertEquals(
+        await page.evaluate(
+          `[...document.querySelectorAll('nav a')].map((a) => [a.textContent, a.getAttribute('aria-current')])`,
+        ),
+        [['Devices', 'page'], ['Calendars', null]],
+      );
       await page.click('Account of Nina Alexandrov-Winterbourne');
       await page.click('Change password');
       await page.title('Web password');
@@ -1066,6 +1072,12 @@ Deno.test('tasks', async (t) => {
       hash: '#/people/theo',
     }, async (page) => {
       await page.title('My devices');
+      assertEquals(
+        await page.evaluate(
+          `[...document.querySelectorAll('nav a')].map((a) => [a.textContent, a.getAttribute('aria-current')])`,
+        ),
+        [['Devices', 'page'], ['Calendars', null]],
+      );
       const asked = await page.evaluate<string[]>(
         `performance.getEntriesByType('resource').map(({ name }) => new URL(name).pathname).filter((path) => path.startsWith('/api/'))`,
       );
@@ -1085,8 +1097,13 @@ Deno.test('tasks', async (t) => {
     }, async (page) => {
       await page.sees('<img src=x');
       assertEquals(
-        await page.evaluate(`document.querySelectorAll('img').length`),
-        0,
+        await page.evaluate(`(() => {
+          const images = [...document.querySelectorAll('img')];
+          return images.length === 1 && images[0].matches('.brand img') &&
+            images[0].alt === '' && new URL(images[0].src).origin === location.origin &&
+            document.querySelectorAll('main img').length === 0;
+        })()`),
+        true,
       );
       assertEquals(
         await page.evaluate('document.title'),
@@ -1096,12 +1113,47 @@ Deno.test('tasks', async (t) => {
 
     await task('the theme is remembered as it was chosen', {}, async (page) => {
       const dark = `document.documentElement.classList.contains('dark')`;
+      const paint = `(() => {
+        const html = document.documentElement;
+        const header = document.querySelector('.top');
+        return [getComputedStyle(document.body).backgroundColor,
+          getComputedStyle(header).backgroundColor,
+          getComputedStyle(header).color,
+          getComputedStyle(document.querySelector('.signed-in')).fontFamily,
+          html.style.colorScheme,
+          document.querySelector('meta[name="theme-color"]').content];
+      })()`;
+      const lightPaint = [
+        'rgb(245, 248, 252)',
+        'rgb(255, 255, 255)',
+        'rgb(17, 40, 73)',
+        '"Instrument Sans", system-ui, sans-serif',
+        'light',
+        '#ffffff',
+      ];
+      const darkPaint = [
+        'rgb(0, 20, 52)',
+        'rgb(0, 22, 56)',
+        'rgb(247, 251, 255)',
+        '"Instrument Sans", system-ui, sans-serif',
+        'dark',
+        '#001638',
+      ];
       assertEquals(await page.evaluate(dark), false);
+      assertEquals(await page.evaluate(paint), lightPaint);
+      await page.show({ dark: true });
+      assertEquals(await page.evaluate(paint), darkPaint);
+      await page.click('Account of Mara Vale');
+      await page.choose('Appearance', 'Light');
+      assertEquals(await page.evaluate(paint), lightPaint);
+      await page.reload();
+      assertEquals(await page.evaluate(paint), lightPaint);
       await page.click('Account of Mara Vale');
       await page.choose('Appearance', 'Dark');
-      assertEquals(await page.evaluate(dark), true);
+      await page.show({ dark: false });
+      assertEquals(await page.evaluate(paint), darkPaint);
       await page.reload();
-      assertEquals(await page.evaluate(dark), true);
+      assertEquals(await page.evaluate(paint), darkPaint);
       await page.click('Account of Mara Vale');
       await page.choose('Appearance', 'As the system');
       assertEquals(
@@ -1109,6 +1161,23 @@ Deno.test('tasks', async (t) => {
         'system',
       );
       assertEquals(await page.evaluate(dark), false);
+      assertEquals(await page.evaluate(paint), lightPaint);
+      await page.show({ dark: true });
+      assertEquals(await page.evaluate(paint), darkPaint);
+      await page.click('Settings');
+      await page.title('Settings');
+      assertEquals(await page.evaluate(paint), darkPaint);
+      await page.click('Account of Mara Vale');
+      await page.click('Sign out');
+      await page.title('Sign in at home');
+      assertEquals(
+        await page.evaluate(
+          `[document.documentElement.hasAttribute('data-signed-in'),
+          getComputedStyle(document.body).backgroundColor,
+          document.querySelector('meta[name="theme-color"]').content]`,
+        ),
+        [false, 'rgb(11, 23, 40)', '#0b1728'],
+      );
     });
   });
 });

@@ -4,7 +4,7 @@ import { deviceAccess } from '../../web/src/client/access.ts';
 import { passwordLines } from '../../web/src/client/format.ts';
 import { exampleMember, handOverOf } from '../../web/src/client/people.ts';
 import { parseRoute } from '../../web/src/client/routes.ts';
-import { currentTabs } from '../../web/src/client/tabs.ts';
+import { currentTabs, navigationIcon } from '../../web/src/client/tabs.ts';
 import { screens } from '../../web/dev/screens.ts';
 import { scenarios } from '../../web/dev/household.ts';
 
@@ -92,4 +92,52 @@ Deno.test('the build is asked for exactly the icons that have a name', async () 
 Deno.test('every screen has its scenario, and its own name', () => {
   assertEquals(screens.filter(({ scenario }) => !scenarios[scenario]), []);
   assertEquals(new Set(screens.map(({ name }) => name)).size, screens.length);
+});
+
+Deno.test('Ridgeline navigation preserves the original non-navigation icons', () => {
+  assertEquals(
+    currentTabs('admin', parseRoute('#/')).map(({ icon }) =>
+      navigationIcon(icon)
+    ),
+    [
+      'ridge-overview',
+      'ridge-devices',
+      'ridge-cal',
+      'ridge-people',
+      'ridge-fork',
+    ],
+  );
+  assertEquals(navigationIcon('back'), 'back');
+  assertEquals(navigationIcon('more'), 'more');
+  assertEquals(navigationIcon('ok'), 'ok');
+});
+
+Deno.test('the finite local glyph catalog keeps every approved outline', async () => {
+  const source = await Deno.readTextFile(
+    new URL('../../web/src/components/Icon.tsx', import.meta.url),
+  );
+  const local = source.slice(
+    source.indexOf('const marks'),
+    source.indexOf('declare global'),
+  );
+  assertEquals(
+    [...local.matchAll(/'ridge-([a-z]+)'/g)].map(([, name]) => name),
+    [
+      'overview',
+      'devices',
+      'cal',
+      'people',
+      'fork',
+      'down',
+      'warn',
+      'refresh',
+      'arrow',
+      'ok',
+      'xmark',
+      'right',
+      'phone',
+      'laptop',
+    ],
+  );
+  assertEquals(/<use|<script|<image|href=/.test(local), false);
 });
