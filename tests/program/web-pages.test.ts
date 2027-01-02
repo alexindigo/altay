@@ -4,17 +4,22 @@ import type { PublicHandler } from '#altay/net/public-server.ts';
 import { openPages } from '#altay/program/web-pages.ts';
 
 async function withPages(
-  files: Record<string, string>,
+  files: Record<string, string | Uint8Array>,
   work: (pages: PublicHandler | null, folder: URL) => Promise<void>,
 ): Promise<void> {
   const dir = await Deno.makeTempDir();
   try {
-    for (const [name, text] of Object.entries(files)) {
+    for (const [name, content] of Object.entries(files)) {
       const path = `${dir}/${name}`;
       await Deno.mkdir(path.slice(0, path.lastIndexOf('/')), {
         recursive: true,
       });
-      await Deno.writeTextFile(path, text);
+      await Deno.writeFile(
+        path,
+        typeof content === 'string'
+          ? new TextEncoder().encode(content)
+          : content,
+      );
     }
     const folder = toFileUrl(`${dir}/`);
     await work(await openPages(folder), folder);
@@ -66,12 +71,58 @@ Deno.test('the pages are served with their type and protection', async () => {
   });
 });
 
+Deno.test('local artwork and fonts keep their bytes, types and protection', async () => {
+  const assets = [
+    ['assets/ridge-dark.png', 'image/png', new Uint8Array([137, 80, 0, 255])],
+    ['assets/regular.ttf', 'font/ttf', new Uint8Array([0, 1, 128, 255])],
+  ] as const;
+  const files = {
+    'index.html': '',
+    ...Object.fromEntries(assets.map(([name, , bytes]) => [name, bytes])),
+  };
+  await withPages(files, async (pages) => {
+    for (const [name, type, bytes] of assets) {
+      const path = `/${name}`;
+      const get = await ask(pages!, path);
+      assertEquals(get.status, 200);
+      assertEquals(await get.bytes(), bytes);
+      assertEquals(get.headers.get('content-type'), type);
+      assertEquals(get.headers.get('x-content-type-options'), 'nosniff');
+      assertEquals(get.headers.get('referrer-policy'), 'no-referrer');
+      assertEquals(get.headers.get('cache-control'), 'no-cache');
+      assertEquals(
+        get.headers.get('content-security-policy'),
+        "default-src 'none'; script-src 'self'; " +
+          "style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; " +
+          "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      );
+      const etag = get.headers.get('etag');
+      assertEquals(typeof etag, 'string');
+      const head = await ask(pages!, path, { method: 'HEAD' });
+      assertEquals(head.status, 200);
+      assertEquals(await head.bytes(), new Uint8Array());
+      assertEquals([...head.headers], [...get.headers]);
+      const cached = await ask(pages!, path, {
+        headers: { 'if-none-match': etag! },
+      });
+      assertEquals(cached.status, 304);
+      assertEquals(await cached.bytes(), new Uint8Array());
+      assertEquals([...cached.headers], [...get.headers]);
+    }
+  });
+});
+
 Deno.test('nothing else is served', async () => {
-  const files = { 'index.html': '', 'notes.md': 'mine' };
+  const files = {
+    'index.html': '',
+    'notes.md': 'mine',
+    'assets/unknown.bin': new Uint8Array([0, 255]),
+  };
   await withPages(files, async (pages) => {
     for (
       const path of [
         '/notes.md',
+        '/assets/unknown.bin',
         '/assets/',
         '/../deno.json',
         '/..%2fdeno.json',
